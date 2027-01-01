@@ -583,6 +583,7 @@ fn root_style_rewrite_obeys_the_shared_selector_match_budget() {
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -607,6 +608,7 @@ fn root_style_rewrite_charges_scoped_css_expansion_before_allocation() {
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -630,6 +632,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_removing_root_attributes(
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -652,6 +655,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_existing_style() 
         source,
         1.0,
         true,
+        false,
         false,
         SourceRootStyle::default(),
         true,
@@ -682,6 +686,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_replacing_existing_style(
         1.0,
         true,
         false,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -706,6 +711,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_stylesheet_text()
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut budget,
@@ -728,6 +734,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_scope_attributes(
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut full_budget,
@@ -745,6 +752,7 @@ fn root_style_rewrite_rejects_budget_exhaustion_before_copying_scope_attributes(
         1.0,
         false,
         true,
+        false,
         SourceRootStyle::default(),
         true,
         &mut limited_budget,
@@ -3025,10 +3033,28 @@ fn descendant_overrides_share_the_selector_rewrite_budget() {
     }];
     let mut budget = SelectorFreezeBudget::new();
     budget.bytes = 1;
-    assert!(super::with_element_style_overrides(source, &styles, true, &mut budget).is_err());
+    assert!(
+        super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default()
+        )
+        .is_err()
+    );
     let mut budget = SelectorFreezeBudget::new();
     budget.checks = 1;
-    assert!(super::with_element_style_overrides(source, &styles, true, &mut budget).is_err());
+    assert!(
+        super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -3043,12 +3069,19 @@ fn descendant_rewrites_fail_cleanly_at_intermediate_resource_limits() {
         &styles,
         true,
         &mut SelectorFreezeBudget::new(),
+        &mut Default::default(),
     )
     .unwrap();
     for bytes in (0..10_000).step_by(17) {
         let mut budget = SelectorFreezeBudget::new();
         budget.bytes = bytes;
-        match super::with_element_style_overrides(source, &styles, true, &mut budget) {
+        match super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default(),
+        ) {
             Ok(prepared) => assert_eq!(prepared, expected),
             Err(SvgError::InvalidDocument(message)) => {
                 assert!(
@@ -3062,7 +3095,13 @@ fn descendant_rewrites_fail_cleanly_at_intermediate_resource_limits() {
     for checks in 0..30 {
         let mut budget = SelectorFreezeBudget::new();
         budget.checks = checks;
-        match super::with_element_style_overrides(source, &styles, true, &mut budget) {
+        match super::with_element_style_overrides(
+            source,
+            &styles,
+            true,
+            &mut budget,
+            &mut Default::default(),
+        ) {
             Ok(prepared) => assert_eq!(prepared, expected),
             Err(SvgError::InvalidDocument(message)) => {
                 assert!(
@@ -3086,7 +3125,7 @@ fn descendant_scope_names_reject_exhausted_collision_suffixes() {
         declarations: "color:blue",
     }];
     assert!(matches!(
-        super::with_element_style_overrides(&source, &styles, true, &mut SelectorFreezeBudget::new()),
+        super::with_element_style_overrides(&source, &styles, true, &mut SelectorFreezeBudget::new(), &mut Default::default()),
         Err(SvgError::InvalidDocument(message))
             if message.contains("selector freezing resource limit")
     ));
@@ -3375,6 +3414,24 @@ fn draw_ten_by_ten(body: &str) -> Result<raikiri_traits::DecodedImage, SvgError>
 }
 
 #[test]
+fn abort_builds_reject_backend_regions_before_parsing() {
+    for body in HUGE_BOX_FEATURES.iter().map(|entry| entry.1).chain([
+        "<rect filter='blur(1px)'/>",
+        "<rect style='filt&#101;r:blur(1px)'/>",
+        "<style>rect { filter: blur(1px) }</style>",
+    ]) {
+        let source = format!("<svg>{body}</svg>");
+        assert!(super::check_backend_regions(&source, true).is_err());
+    }
+    super::check_backend_regions(
+        "<svg><style>.filter { fill:red }</style><rect style='fill:red'/></svg>",
+        true,
+    )
+    .unwrap();
+    assert!(super::check_backend_regions("<", true).is_err());
+}
+
+#[test]
 fn huge_boxes_with_bounding_box_features_are_refused() {
     for (name, body) in HUGE_BOX_FEATURES {
         let Err(SvgError::InvalidDocument(message)) = draw_ten_by_ten(body) else {
@@ -3447,4 +3504,87 @@ fn preflight_stops_a_self_referencing_use_in_no_namespace() {
             .to_string()
             .contains("selector matching resource limit")
     );
+}
+
+#[test]
+fn a_recorded_transform_scopes_the_svg_style_sheet_away() {
+    let source = "<svg xmlns='http://www.w3.org/2000/svg'><style>rect{transform:scale(2);transform-origin:center}</style><rect/></svg>";
+    let styles = [super::SvgElementStyle {
+        element_index: 2,
+        declarations: "transform:none",
+    }];
+    let mut transforms = Default::default();
+    let out = super::with_element_style_overrides(
+        source,
+        &styles,
+        true,
+        &mut SelectorFreezeBudget::new(),
+        &mut transforms,
+    )
+    .unwrap();
+    assert!(transforms.contains_key(&2));
+    let xml = roxmltree::Document::parse(&out).unwrap();
+    let rect = xml.descendants().find(|n| n.has_tag_name("rect")).unwrap();
+    let style = xml.descendants().find(|n| n.has_tag_name("style")).unwrap();
+    // The rule now needs a scope attribute that the overridden rect lacks.
+    assert!(
+        style
+            .text()
+            .unwrap()
+            .contains("data-raikiri-svg-transform-scope"),
+        "{out}"
+    );
+    assert!(
+        rect.attribute("data-raikiri-svg-transform-scope").is_none(),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_host_that_draws_the_root_filter_takes_it_from_every_root_declaration() {
+    let source = "<svg filter=\"url(#a)\" style=\"filter:blur(1px);fill:red\"><style>svg { filter:blur(2px) }</style><rect/></svg>";
+    let rewritten = with_root_style_overrides(
+        source,
+        1.0,
+        false,
+        false,
+        true,
+        SourceRootStyle::default(),
+        true,
+        &mut SelectorFreezeBudget::new(),
+    )
+    .unwrap();
+    let tree = usvg::Tree::from_str(&rewritten, &usvg::Options::default()).unwrap();
+    assert!(tree.root().filters().is_empty(), "{rewritten}");
+    assert!(!rewritten.contains("url(#a)"), "{rewritten}");
+    assert!(rewritten.contains("fill:red"), "{rewritten}");
+}
+
+/// The RGBA of the pixel at (`x`, `y`) of `source` drawn at its own size.
+fn clip_shape_pixel(source: &str, x: usize, y: usize) -> [u8; 4] {
+    let svg = SvgDocument::parse(source.as_bytes()).unwrap();
+    let image = svg
+        .rasterize(
+            SvgViewport {
+                width: 120.0,
+                height: 20.0,
+            },
+            SvgRootStyle::default(),
+            None,
+        )
+        .unwrap();
+    let at = (y * 120 + x) * 4;
+    image.rgba[at..at + 4].try_into().unwrap()
+}
+
+#[test]
+fn a_use_is_clipped_in_the_space_it_draws_its_content_in() {
+    let source = r##"<svg xmlns="http://www.w3.org/2000/svg" color="black" width="120" height="20"><defs><rect id="r" width="10" height="10" fill="lime"/></defs><use href="#r" x="50" clip-path="inset(0)"/></svg>"##;
+    assert_eq!(clip_shape_pixel(source, 55, 5), [0, 255, 0, 255]);
+}
+
+#[test]
+fn a_rewritten_clip_keeps_the_selectors_that_matched_it() {
+    let source = r#"<svg xmlns="http://www.w3.org/2000/svg" color="black" width="120" height="20"><style>[clip-path="inset(0)"] { fill: lime }</style><rect width="10" height="10" clip-path="inset(0)"/></svg>"#;
+    assert_eq!(clip_shape_pixel(source, 5, 5), [0, 255, 0, 255]);
 }

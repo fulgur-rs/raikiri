@@ -11,9 +11,11 @@ fn diagnostics_include_checkpoint_copies_and_the_final_resume() {
         &mut record,
     )
     .checkpoint_bytes(512);
+    // Cross a third checkpoint even when the first resume doubles the
+    // interval, so the snapshots together exceed the finished document.
     let html = format!(
         "<!doctype html><style>p {{ break-after: page }}</style><body>{}</body>",
-        "<p>snapshot text</p>".repeat(80)
+        "<p>snapshot text</p>".repeat(110)
     );
     stream.feed(html.as_bytes()).expect("feed");
     let expected_calls = stream.input.sink().snapshot_calls.get();

@@ -3,12 +3,16 @@
 //! the inline engine, which lays the text of in-flow pseudo-elements out in
 //! their paragraphs, and the painter, which draws the rest as overlays.
 
+mod auto_quotes;
 /// Marker resolution shared by inline layout and painting.
 #[doc(hidden)]
 pub mod markers;
 
+pub(crate) use auto_quotes::{QuoteMarks, auto_quote_marks, page_quote_marks};
+
 use crate::Document;
 use crate::target::{CompactCounterSnapshots, CounterSnapshot, CounterSnapshots};
+use crate::target_values::{target_counter_text, target_url};
 use raikiri_style::property::{
     ContentComponent, CounterStyle, DisplayValue, FloatValue, PositionValue, QuoteKeyword,
     WhiteSpaceCollapse,
@@ -296,8 +300,9 @@ fn content_is_empty_text(cv: &raikiri_style::ComputedValues) -> bool {
 }
 
 /// Whether layout lays out the content of the `pseudo` of `element`: as
-/// [`is_generated_item`] for a flex or grid container, else as
-/// [`is_in_flow_generated_text`] or [`is_generated_float`].
+/// [`is_generated_item`] or `is_generated_out_of_flow` for a flex or grid
+/// container, else as [`is_in_flow_generated_text`], [`is_generated_float`]
+/// or `is_generated_out_of_flow`.
 #[doc(hidden)]
 pub fn is_laid_out_generated_content(
     cascade: &CascadeResult,
@@ -309,9 +314,11 @@ pub fn is_laid_out_generated_content(
         .is_flex_or_grid_container()
     {
         is_generated_item(cascade, element, pseudo)
+            || is_generated_out_of_flow(cascade, element, pseudo)
     } else {
         is_in_flow_generated_text(cascade, element, pseudo)
             || is_generated_float(cascade, element, pseudo)
+            || is_generated_out_of_flow(cascade, element, pseudo)
     }
 }
 
@@ -348,12 +355,19 @@ fn in_flow_generated(
     else {
         return false;
     };
-    cv.display != DisplayValue::None
-        && (ignore_float || cv.float == FloatValue::None)
+    (ignore_float || cv.float == FloatValue::None)
         && matches!(
             cv.position,
             PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
         )
+        && generates_content_box(cv)
+}
+
+/// Whether a `::before` or `::after` styled by `cv` generates a box with
+/// content: its `display` is not `none`, and its `content` is neither `none`
+/// nor `normal` (CSS Content 3 §2: either generates no box).
+fn generates_content_box(cv: &raikiri_style::ComputedValues) -> bool {
+    cv.display != DisplayValue::None
         && !cv.content.is_empty()
         && !cv
             .content
@@ -367,10 +381,36 @@ fn in_flow_generated(
                     | ContentComponent::AttrFallback { .. }
                     | ContentComponent::Counter { .. }
                     | ContentComponent::Counters { .. }
+                    | ContentComponent::TargetCounter { .. }
+                    | ContentComponent::TargetCounters { .. }
                     | ContentComponent::Quote(_)
                     | ContentComponent::Image { .. }
             )
         })
+}
+
+/// Whether the `::before` or `::after` of `element` is an absolutely
+/// positioned or fixed box with content (CSS 2.1 §9.6): it is out of flow,
+/// whatever its `float`, which computes to `none` (CSS 2.1 §9.7). A
+/// `display: contents` pseudo-element has no box, so `position` does not
+/// apply to it (CSS Display 3 §2.5). Its element lays it out as a
+/// layout-only box of its own, placed against its containing block like an
+/// absolutely positioned child (see `generated_items` in
+/// [`crate::layout::table::anonymous`]).
+pub(crate) fn is_generated_out_of_flow(
+    cascade: &CascadeResult,
+    element: usize,
+    pseudo: PseudoElem,
+) -> bool {
+    matches!(pseudo, PseudoElem::Before | PseudoElem::After)
+        && cascade
+            .pseudo
+            .get(&(StyleNodeId::new(element as u64), pseudo))
+            .is_some_and(|cv| {
+                matches!(cv.position, PositionValue::Absolute | PositionValue::Fixed)
+                    && cv.display != DisplayValue::Contents
+                    && generates_content_box(cv)
+            })
 }
 
 /// Whether `text` is white space that `collapse` removes from the line it is
@@ -482,8 +522,8 @@ pub(crate) fn is_line_making_generated_text(
 
 /// Whether layout can place the images of the `::before` or `::after` of
 /// `element`: layout lays the pseudo-element out (see
-/// [`is_laid_out_generated_content`]), a float only where its element gives
-/// it a box, and its element generates boxes, being in
+/// [`is_laid_out_generated_content`]), a float or an out-of-flow box only
+/// where its element gives it a box, and its element generates boxes, being in
 /// the document with neither itself nor an ancestor `display: none`
 /// (CSS Display 3 §2.5). Preparing or prefetching images that no box shows
 /// would only spend resources that visible images need.
@@ -505,9 +545,11 @@ pub fn content_images_are_placed(
         .is_flex_or_grid_container()
     {
         is_generated_item(cascade, element, pseudo)
+            || is_generated_out_of_flow(cascade, element, pseudo)
     } else {
         is_in_flow_generated_text(cascade, element, pseudo)
-            || (is_generated_float(cascade, element, pseudo)
+            || ((is_generated_float(cascade, element, pseudo)
+                || is_generated_out_of_flow(cascade, element, pseudo))
                 && crate::layout::table::anonymous::lays_out_generated_floats(
                     document, cascade, element,
                 ))
@@ -1108,19 +1150,6 @@ pub fn format_counters_component<C: CounterSnapshotLookup + ?Sized>(
     }
 }
 
-/// The `quotes: auto` fallback glyph for one nesting depth: open quotes
-/// use outer marks at depth zero and inner marks below, and likewise for
-/// close quotes.
-fn fallback_quote(depth: usize, open: bool) -> &'static str {
-    if open {
-        if depth == 0 { "“" } else { "‘" }
-    } else if depth == 0 {
-        "”"
-    } else {
-        "’"
-    }
-}
-
 /// The quote nesting depth that generated text has reached, shared by normal
 /// content, list markers and page-margin boxes so the three resolve quotes
 /// alike.
@@ -1171,13 +1200,13 @@ impl QuoteDepth {
     /// [`Self::advance`] says (CSS Content 3 §2.4.2).
     ///
     /// A depth past the last pair of an explicit `quotes` list repeats that
-    /// pair. An empty list is `auto` when `quotes_auto` is set and `none`
-    /// otherwise.
+    /// pair. An empty list is `auto` when `auto` gives that value's marks
+    /// (outer marks at depth zero, inner marks below) and `none` otherwise.
     pub(crate) fn apply<'q, T: AsRef<str>>(
         &mut self,
         keyword: QuoteKeyword,
         quotes: &'q [(T, T)],
-        quotes_auto: bool,
+        auto: Option<&'static QuoteMarks>,
     ) -> &'q str {
         let Some(level) = self.advance(keyword) else {
             return "";
@@ -1186,8 +1215,9 @@ impl QuoteDepth {
         match quotes.get(level).or_else(|| quotes.last()) {
             Some((open, _)) if opens => open.as_ref(),
             Some((_, close)) => close.as_ref(),
-            None if quotes_auto => fallback_quote(level, opens),
-            None => "",
+            None => auto.map_or("", |marks| {
+                marks[usize::from(level > 0) * 2 + usize::from(!opens)]
+            }),
         }
     }
 }
@@ -1281,7 +1311,30 @@ fn content_components_visit<T: AsRef<str>, C: CounterSnapshotLookup + ?Sized>(
                 ));
             }
             ContentComponent::Quote(keyword) => {
-                text.push_str(depth.apply(*keyword, quotes, quotes_auto));
+                let auto = quotes_auto.then(|| auto_quote_marks(document, node_id));
+                text.push_str(depth.apply(*keyword, quotes, auto));
+            }
+            ContentComponent::TargetCounter { url, name, style } => {
+                let url = target_url(document, node_id, url);
+                text.push_str(&target_counter_text(
+                    document, url, name, None, style, registry,
+                ));
+            }
+            ContentComponent::TargetCounters {
+                url,
+                name,
+                separator,
+                style,
+            } => {
+                let url = target_url(document, node_id, url);
+                text.push_str(&target_counter_text(
+                    document,
+                    url,
+                    name,
+                    Some(separator),
+                    style,
+                    registry,
+                ));
             }
             _ => {}
         }

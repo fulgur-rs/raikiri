@@ -5,6 +5,7 @@ use super::{
 };
 use crate::RenderError;
 use crate::SvgRendering;
+use crate::computed::ComputedImageRendering;
 use crate::svg_rendering::SvgSettings;
 use raikiri_style::property::StringFetchMode;
 use raikiri_style::{ComputedValues, PageCascadeResult};
@@ -71,6 +72,7 @@ pub struct InlineSvg {
 /// One laid-out page, borrowed from a [`super::DocumentLayout`].
 #[derive(Clone, Copy)]
 pub struct Page<'a> {
+    pub(super) caches: Option<&'a super::DocumentCaches>,
     pub(super) document_index: u32,
     pub(super) window_node_ids: bool,
     pub(super) slice: &'a raikiri_dom::PageSlice,
@@ -201,6 +203,9 @@ pub struct PlacedImage {
     pub url: url::Url,
     /// What to draw: pixels, or a scene of the size of [`Self::rect`].
     pub content: ImageContent,
+    /// Computed CSS `image-rendering` of the box that owns this image,
+    /// including the pseudo-element for generated content.
+    pub image_rendering: ComputedImageRendering,
     /// Object rectangle, as for [`RasterImage::rect`].
     pub rect: PaintRect,
     /// Content-edge clip or marker rectangle, as for [`RasterImage::clip`].
@@ -223,6 +228,7 @@ struct Placement {
     /// not [`Self::node`]: the `::before` or `::after` pseudo-element whose
     /// `content` is the image. `None` leaves it to the element of `node`.
     rendering: Option<SvgRendering>,
+    image_rendering: Option<ComputedImageRendering>,
 }
 
 impl Placement {
@@ -442,6 +448,7 @@ impl<'a> Page<'a> {
             clip: raikiri_traits::PaintClip::new(clip),
             clip_owner: Some(fragment.node()),
             rendering: None,
+            image_rendering: Some(computed.image_rendering),
         })
     }
 
@@ -477,6 +484,10 @@ impl<'a> Page<'a> {
             node: placement.node,
             url: placement.url,
             content,
+            image_rendering: placement.image_rendering.unwrap_or_else(|| {
+                self.computed(placement.node)
+                    .map_or(ComputedImageRendering::Auto, |style| style.image_rendering)
+            }),
             rect: placement.rect,
             clip: placement.clip,
             clip_owner: placement.clip_owner,
@@ -572,6 +583,7 @@ impl<'a> Page<'a> {
             clip: raikiri_traits::PaintClip::new(rect),
             clip_owner,
             rendering: None,
+            image_rendering: None,
         })
     }
 
@@ -696,13 +708,11 @@ impl<'a> Page<'a> {
             .unwrap_or_else(|| raster_size(&rect));
         // The pseudo-element owns the image, so what it names itself wins
         // over what the element it was generated for names.
-        let rendering = owner
-            .and_then(|owner| {
-                self.cascade
-                    .pseudo
-                    .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))
-            })
-            .and_then(|style| SvgRendering::declared_by(style.as_ref()));
+        let style = owner.and_then(|owner| {
+            self.cascade
+                .pseudo
+                .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))
+        });
         Some(Placement {
             node: image.owner,
             url: url.clone(),
@@ -710,7 +720,8 @@ impl<'a> Page<'a> {
             rect,
             clip: raikiri_traits::PaintClip::new(content),
             clip_owner: Some(image.owner),
-            rendering,
+            rendering: style.and_then(|style| SvgRendering::declared_by(style.as_ref())),
+            image_rendering: style.map(|style| style.image_rendering),
         })
     }
 
@@ -895,12 +906,14 @@ impl<'a> Page<'a> {
             .unwrap_or(false)
             .then_some(computed.opacity);
         let color = computed.color;
-        let node_styles = raikiri_dom::inline_svg_style::inline_svg_element_declarations(
-            self.document,
-            self.cascade,
-            id,
-        )
-        .map_err(raikiri_svg::SvgError::InvalidDocument)?;
+        let node_styles =
+            raikiri_dom::inline_svg_style::inline_svg_element_declarations_in_viewport(
+                self.document,
+                self.cascade,
+                id,
+                (self.geometry.page_box.width, self.geometry.page_box.height),
+            )
+            .map_err(raikiri_svg::SvgError::InvalidDocument)?;
         let element_styles: Vec<_> = node_styles
             .iter()
             .map(|node| raikiri_svg::SvgElementStyle {
@@ -923,6 +936,7 @@ impl<'a> Page<'a> {
                     .get(id)
                     .copied()
                     .unwrap_or(false),
+                host_controls_root_filter: false,
                 visible: computed.visibility == raikiri_style::property::Visibility::Visible,
             },
             [color.r, color.g, color.b, color.a],
@@ -1041,10 +1055,10 @@ impl<'a> Page<'a> {
     /// not a group here: its line is listed with the rest of its paragraph
     /// and drawn opaque. [`Self::paint_order_for_text_runs`] lists the group.
     pub fn paint_order(&self) -> Vec<PaintEvent<'a>> {
-        self.project_events(self.document.page_paint_order(
+        self.project_events(self.document.page_paint_order_cached(
             self.cascade,
             self.slice.page_index,
-            self.slice.page_name.as_deref(),
+            self.caches.map(|c| &c.negative_levels),
         ))
     }
 
@@ -1100,17 +1114,14 @@ impl<'a> Page<'a> {
         &self,
         runs: &[PositionedGlyphRun<'a>],
     ) -> Vec<PaintEvent<'a>> {
-        if self.window_node_ids {
-            self.project_events(self.document.page_paint_order_with_node_map(
-                self.cascade,
-                self.slice.page_index,
-                runs,
-                |node| self.local_id(node),
-            ))
-        } else {
-            self.document
-                .page_paint_order_for_text_runs(self.cascade, self.slice.page_index, runs)
-        }
+        let events = self.document.page_paint_order_with_cached_runs(
+            self.cascade,
+            self.slice.page_index,
+            runs,
+            |node| self.local_id(node),
+            self.caches.map(|c| &c.run_negative_levels),
+        );
+        self.project_events(events)
     }
 
     /// The element whose inline opacity group draws `run`, a run of
@@ -1148,14 +1159,39 @@ impl<'a> Page<'a> {
     /// others after [`Self::paint_order`], in front of it.
     ///
     /// Generated content is resolved for this page: `counter(page)`,
-    /// `counter(pages)`, quotes, `string()` as the value on this page, and
-    /// the document-wide value of `element()`. Each box's text is available
+    /// `counter(pages)`, quotes, and the assignments selected on this page
+    /// for `string()` and `element()`. Each box's text is available
     /// as glyph runs through [`MarginBox::text_runs`].
     ///
     /// On a page streamed before the number of pages is known,
     /// `counter(pages)` shows a placeholder and each box lists it in
     /// [`MarginBox::deferred`]; see [`crate::StreamPage::page`].
     pub fn margin_boxes(&self) -> Vec<MarginBox> {
+        let context = self.margin_box_context();
+        let (document, cascade) = self.source_context();
+        raikiri_dom::page_margin_boxes_with_values(
+            document,
+            cascade,
+            self.style,
+            self.geometry.page_box,
+            context,
+            self.margin_values,
+        )
+    }
+
+    /// The value of the `page` counter on this page, as `counter(page)`
+    /// shows it in the page context (CSS Paged Media 3 §6.1).
+    pub(crate) fn page_number(&self) -> i32 {
+        raikiri_dom::page_counter(
+            self.source_context().1,
+            self.style,
+            self.margin_box_context(),
+        )
+    }
+
+    /// The page context in which the margin boxes of this page resolve
+    /// their counters.
+    fn margin_box_context(&self) -> raikiri_dom::MarginBoxPageContext {
         // The first page is a right page, as in the page context queries.
         let page_is_left = self.index() % 2 == 1;
         let paired_page_increment = self.paired_style.and_then(|paired| {
@@ -1176,15 +1212,7 @@ impl<'a> Page<'a> {
         if self.page_count_deferred {
             context = context.with_deferred_page_count();
         }
-        let (document, cascade) = self.source_context();
-        raikiri_dom::page_margin_boxes_with_values(
-            document,
-            cascade,
-            self.style,
-            self.geometry.page_box,
-            context,
-            self.margin_values,
-        )
+        context
     }
 
     /// The laid-out document, its cascade, the page box and the page's
@@ -1235,13 +1263,17 @@ impl<'a> Page<'a> {
         } else {
             self.page_count
         };
-        raikiri_dom::root_box(
+        let mut root = raikiri_dom::root_box(
             self.document,
             self.cascade,
             self.geometry.page_box,
             self.slice.content_origin_y,
             page_count,
-        )
+        )?;
+        if self.window_node_ids {
+            root.node = self.source_id(root.node);
+        }
+        Some(root)
     }
 
     /// The running element (`position: running(<name>)`) that a page margin

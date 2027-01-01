@@ -20,10 +20,10 @@ use crate::property::{
     FontKerning, FontLanguageOverride, FontOpticalSizing, FontShorthand, FontShorthandSize,
     FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures, FontVariantNumeric,
     FontVariantPosition, FontVariationSettings, GapShorthand, GridAreaShorthand, GridAutoFlowValue,
-    GridLineShorthand, GridShorthand, Length, LengthOrAuto, Outline, OverflowXY,
+    GridLineShorthand, GridShorthand, Length, LengthOrAuto, MaskShorthand, Outline, OverflowXY,
     PlaceContentShorthand, PlaceItemsShorthand, PlaceSelfShorthand, PropertyKey, PropertyValue,
-    Sides, StartEnd, TextDecorationShorthand, TextEmphasisShorthand, consume_deferred_value,
-    initial_grid_auto_track_list, parse_consumer_text_value,
+    Sides, StartEnd, TextBoxShorthand, TextDecorationShorthand, TextEmphasisShorthand,
+    consume_deferred_value, initial_grid_auto_track_list, parse_consumer_text_value,
 };
 
 /// One property declaration = value + `!important` flag.
@@ -246,6 +246,12 @@ impl KeyClass {
 pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
     use PropertyKey::*;
     let longhands: &'static [PropertyKey] = match key {
+        CornerShape => &[
+            CornerTopLeftShape,
+            CornerTopRightShape,
+            CornerBottomRightShape,
+            CornerBottomLeftShape,
+        ],
         BorderRadius => &[
             BorderRadiusTopLeft,
             BorderRadiusTopRight,
@@ -342,6 +348,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
             TextDecorationColor,
         ],
         TextEmphasis => &[TextEmphasisStyle, TextEmphasisColor],
+        TextBox => &TextBoxShorthand::LONGHANDS,
         Outline => &[OutlineWidth, OutlineStyle, OutlineColor],
         // `font` sets 6 grammar longhands plus 10 reset-only subproperties.
         // `font-variant-caps` is already a grammar longhand; `size` is one
@@ -380,6 +387,7 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         // `BackgroundShorthand`'s own field order. Each key lands in its own
         // `SpecifiedValues` field, so the order does not affect the result.
         BackgroundPosition => &[BackgroundPositionX, BackgroundPositionY],
+        Mask => &MaskShorthand::LONGHANDS,
         Background => &[
             BackgroundColor,
             BackgroundImage,
@@ -519,9 +527,25 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | BackgroundPositionY
         | BackgroundImage
         | ObjectFit
+        | ImageRendering
         | ObjectPosition
         | Opacity
         | Isolation
+        | TransformBox
+        | ShapeOutside
+        | ShapeMargin
+        | ShapeImageThreshold
+        | CornerTopLeftShape
+        | CornerTopRightShape
+        | CornerBottomRightShape
+        | CornerBottomLeftShape
+        | TextBoxTrim
+        | TextBoxEdge
+        | OffsetPath
+        | OffsetDistance
+        | OffsetPosition
+        | OffsetAnchor
+        | OffsetRotate
         | BoxDecorationBreak
         | MixBlendMode
         | BackgroundBlendMode
@@ -529,10 +553,23 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | ContainerType
         | WillChange
         | MaskImage
+        | MaskPosition
+        | MaskSize
+        | MaskRepeat
+        | MaskOrigin
+        | MaskClip
+        | MaskComposite
+        | MaskMode
         | ClipPath
+        | BorderShape
+        | InitialLetter
         | Transform
+        | Translate
+        | Rotate
+        | Scale
         | TransformOrigin
         | Filter
+        | BackdropFilter
         | LineBreak
         | TextJustify
         | TextAlignAll
@@ -622,9 +659,49 @@ pub(crate) const fn classify(key: PropertyKey) -> KeyClass {
         | FontFeatureSettings
         | InlineSize
         | BlockSize
-        | TextOverflow => {
+        | TextOverflow
+        | LineClamp
+        | WebkitBoxOrient
+        | RowRuleWidth
+        | RowRuleStyle
+        | RowRuleColor
+        | ColumnRuleBreak
+        | RowRuleBreak
+        | ColumnRuleEdgeInsetStart
+        | ColumnRuleEdgeInsetEnd
+        | ColumnRuleInteriorInsetStart
+        | ColumnRuleInteriorInsetEnd
+        | RowRuleEdgeInsetStart
+        | RowRuleEdgeInsetEnd
+        | RowRuleInteriorInsetStart
+        | RowRuleInteriorInsetEnd
+        | ColumnRuleVisibilityItems
+        | RowRuleVisibilityItems
+        | RuleOverlap => {
             return KeyClass::Longhand;
         }
+        RowRule
+        | Rule
+        | RuleColor
+        | RuleStyle
+        | RuleWidth
+        | RuleBreak
+        | RuleVisibilityItems
+        | ColumnRuleEdgeInset
+        | ColumnRuleInteriorInset
+        | RowRuleEdgeInset
+        | RowRuleInteriorInset
+        | ColumnRuleInsetStart
+        | ColumnRuleInsetEnd
+        | RowRuleInsetStart
+        | RowRuleInsetEnd
+        | ColumnRuleInset
+        | RowRuleInset
+        | RuleEdgeInset
+        | RuleInteriorInset
+        | RuleInsetStart
+        | RuleInsetEnd
+        | RuleInset => crate::property::gap_rule_longhand_keys(key),
     };
     KeyClass::Shorthand { longhands }
 }
@@ -791,6 +868,13 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
             push_longhand(PropertyValue::ListStylePosition(value.position));
             push_longhand(PropertyValue::ListStyleImage(value.image.clone()));
         }
+        PropertyValue::CornerShape(shapes) => {
+            let [top_left, top_right, bottom_right, bottom_left] = shapes;
+            push_longhand(PropertyValue::CornerTopLeftShape(top_left));
+            push_longhand(PropertyValue::CornerTopRightShape(top_right));
+            push_longhand(PropertyValue::CornerBottomRightShape(bottom_right));
+            push_longhand(PropertyValue::CornerBottomLeftShape(bottom_left));
+        }
         PropertyValue::BorderRadius(ref radius) => {
             push_longhand(PropertyValue::BorderRadiusTopLeft(radius.top_left));
             push_longhand(PropertyValue::BorderRadiusTopRight(radius.top_right));
@@ -866,6 +950,10 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         }
         PropertyValue::TextEmphasis(ref shorthand) => {
             expand_text_emphasis(shorthand, push_longhand)
+        }
+        PropertyValue::TextBox(shorthand) => {
+            push_longhand(PropertyValue::TextBoxTrim(shorthand.trim));
+            push_longhand(PropertyValue::TextBoxEdge(shorthand.edge));
         }
         PropertyValue::Outline(outline) => expand_outline(outline, push_longhand),
         PropertyValue::TextWrapShorthand(shorthand) => {
@@ -1119,12 +1207,28 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // / opacity (CSS Color 4 §3.3): likewise have no expansion longhands
         // (standalone properties without shorthands).
         | PropertyValue::ObjectFit(_)
+        | PropertyValue::ImageRendering(_)
         | PropertyValue::ObjectPosition(_)
         | PropertyValue::TransformOrigin(..)
         | PropertyValue::Opacity(_)
         // isolation / mix-blend-mode (CSS Compositing and Blending Level 1
         // §3.4.2/§3.4.1) — same shape as object-fit/opacity above.
         | PropertyValue::Isolation(_)
+        | PropertyValue::TransformBox(_)
+        | PropertyValue::ShapeOutside(_)
+        | PropertyValue::ShapeMargin(_)
+        | PropertyValue::ShapeImageThreshold(_)
+        | PropertyValue::CornerTopLeftShape(_)
+        | PropertyValue::CornerTopRightShape(_)
+        | PropertyValue::CornerBottomRightShape(_)
+        | PropertyValue::CornerBottomLeftShape(_)
+        | PropertyValue::TextBoxTrim(_)
+        | PropertyValue::TextBoxEdge(_)
+        | PropertyValue::OffsetPath(_)
+        | PropertyValue::OffsetDistance(_)
+        | PropertyValue::OffsetPosition(_)
+        | PropertyValue::OffsetAnchor(_)
+        | PropertyValue::OffsetRotate(_)
         | PropertyValue::BoxDecorationBreak(_)
         | PropertyValue::MixBlendMode(_)
         | PropertyValue::BackgroundBlendMode(_)
@@ -1135,13 +1239,38 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // shape as isolation/mix-blend-mode above (`mask`/`mask-border`
         // shorthands stay unimplemented, pre-existing silent drop).
         | PropertyValue::MaskImage(_)
+        | PropertyValue::MaskPosition(_)
+        | PropertyValue::MaskSize(_)
+        | PropertyValue::MaskRepeat(_)
+        | PropertyValue::MaskOrigin(_)
+        | PropertyValue::MaskClip(_)
+        | PropertyValue::MaskComposite(_)
+        | PropertyValue::MaskMode(_)
         | PropertyValue::ClipPath(_)
+        | PropertyValue::BorderShape(_)
+        | PropertyValue::InitialLetter(_)
         // transform (CSS Transforms Level 1 §4) / filter (CSS Filter
         // Effects Level 1 §5) — same shape as mask-image/clip-path above.
         | PropertyValue::Transform(_)
+        | PropertyValue::Translate(_)
+        | PropertyValue::Rotate(_)
+        | PropertyValue::Scale(_)
         | PropertyValue::Filter(_)
+        | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
+        | PropertyValue::LineClamp(_)
+        | PropertyValue::WebkitBoxOrient(_)
+        | PropertyValue::RowRuleWidth(_)
+        | PropertyValue::RowRuleStyle(_)
+        | PropertyValue::RowRuleColor(_)
+        | PropertyValue::ColumnRuleBreak(_)
+        | PropertyValue::RowRuleBreak(_)
+        | PropertyValue::GapRuleInset(..)
+        | PropertyValue::GapRuleList(_)
+        | PropertyValue::ColumnRuleVisibilityItems(_)
+        | PropertyValue::RowRuleVisibilityItems(_)
+        | PropertyValue::RuleOverlap(_)
         | PropertyValue::BorderCollapse(_)
         | PropertyValue::BorderSpacing(_)
         | PropertyValue::CaptionSide(_)
@@ -1182,6 +1311,11 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         | PropertyValue::ColumnRuleStyle(_)
         | PropertyValue::ColumnRuleColor(_)
         | PropertyValue::FontFeatureSettings(_) => expand_none(d, push),
+        PropertyValue::GapRuleShorthand(ref shorthand) => {
+            for longhand in shorthand.longhands.iter() {
+                push_longhand(longhand.clone());
+            }
+        }
         PropertyValue::ColumnRule(rule) => {
             push_longhand(PropertyValue::ColumnRuleWidth(rule.width));
             push_longhand(PropertyValue::ColumnRuleStyle(rule.style));
@@ -1231,6 +1365,7 @@ pub(crate) fn expand_shorthand_into(d: &ParsedDeclaration, mut push: impl FnMut(
         // `Sides<..>`/`FlexShorthand`/`GapShorthand` by-value pattern the
         // other shorthand arms use.
         PropertyValue::Background(ref shorthand) => expand_background(shorthand, push_longhand),
+        PropertyValue::Mask(ref shorthand) => expand_mask(shorthand, push_longhand),
     }
 }
 
@@ -2089,6 +2224,17 @@ pub(crate) fn expand_font(shorthand: &FontShorthand, mut push: impl FnMut(Proper
     push(PropertyValue::FontFeatureSettings(
         FontFeatureSettings::Normal,
     ));
+}
+
+/// Cold helper expanding `mask` into the mask layer longhands (CSS Masking 1
+/// §7.10), one item per layer each.
+#[inline(never)]
+pub(crate) fn expand_mask(shorthand: &MaskShorthand, mut push: impl FnMut(PropertyValue)) {
+    for key in MaskShorthand::LONGHANDS {
+        if let Some(value) = shorthand.longhand(key) {
+            push(value);
+        }
+    }
 }
 
 /// Cold helper expanding `background` into nine longhands (color/image/repeat/

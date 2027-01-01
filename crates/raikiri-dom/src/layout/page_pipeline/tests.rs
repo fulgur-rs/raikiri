@@ -7,6 +7,7 @@ mod positioned_followers_tests;
 mod rebreak_context_tests;
 
 thread_local! {
+    pub(super) static FLOW_BOX_READS: Cell<usize> = const { Cell::new(0) };
     pub(super) static PRECEDING_WALKS: Cell<usize> = const { Cell::new(0) };
     pub(super) static GEOMETRY_COMPARISONS: Cell<usize> = const { Cell::new(0) };
     pub(super) static SIBLING_ADJACENCY_WORK: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
@@ -1150,6 +1151,52 @@ fn page_layout_control_accepts_a_page_height_box_after_fractional_forced_breaks(
     .expect("seven-page fractional forced-break layout");
 
     assert_eq!(pages.len(), 7);
+}
+
+#[test]
+fn a_lone_line_must_fit_with_its_bottom_padding_at_a_fractional_page_end() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    for (height, padding, expected_pages) in [(41.0, 0, 1), (40.75, 0, 2), (41.0, 1, 2)] {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", Some("display:block"));
+        let body = doc.append_element(Some(html), "body", Some("display:block;margin:0"));
+        for bottom in [0, padding] {
+            let style =
+                format!("display:block;margin:0;font:10px/20.5px Ahem;padding-bottom:{bottom}px");
+            let p = doc.append_element(Some(body), "p", Some(&style));
+            doc.append_text(p, "a");
+        }
+        let rules = build_rule_tree(&doc);
+        let cascade = cascade(&doc, &rules).expect("cascade");
+        let mut page = page_box_800x600();
+        page.height = height;
+        let pages = layout_pages(with_ahem(&mut doc), &cascade, page).expect("pagination");
+        assert_eq!(pages.len(), expected_pages);
+    }
+}
+
+#[test]
+fn fractional_line_at_a_late_page_start_keeps_the_next_forced_break() {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut doc = Document::new();
+    let html = doc.append_element(Some(0), "html", Some("display:block"));
+    let body = doc.append_element(Some(html), "body", Some("display:block"));
+    for _ in 0..300 {
+        let p = doc.append_element(
+            Some(body),
+            "p",
+            Some("display:block;margin:0;font:14px/1.4 Ahem;break-after:page"),
+        );
+        doc.append_text(p, "Hello");
+    }
+    let rules = build_rule_tree(&doc);
+    let cascade = cascade(&doc, &rules).expect("cascade");
+    let mut page = page_box_800x600();
+    page.height = 971.33887;
+    let pages = layout_pages(with_ahem(&mut doc), &cascade, page).expect("pagination");
+    assert_eq!(pages.len(), 300);
 }
 
 #[test]
@@ -4275,6 +4322,21 @@ fn relayout_keeps_an_authored_width_root_at_its_width() {
 }
 
 #[test]
+fn relayout_clamps_auto_line_clamp_at_the_maximum_height() {
+    use crate::layout::relayout_text_for_width;
+    let (mut doc, cascade, root) = ahem_paragraph(
+        "aaaa bbbb cccc",
+        "line-height:10px;max-height:25px;line-clamp:auto",
+    );
+    lay_out(&mut doc, &cascade);
+    assert_eq!(stored_lines(&doc, root).lines.len(), 1);
+    // Broken again into three lines, only the two that end within the 25px
+    // maximum height are kept.
+    relayout_text_for_width(with_ahem(&mut doc), &cascade, 50.0);
+    assert_eq!(stored_lines(&doc, root).lines.len(), 2);
+}
+
+#[test]
 fn relayout_follows_the_page_width_for_an_auto_width_root() {
     use crate::layout::relayout_text_for_width;
     let (mut doc, cascade, root) = ahem_paragraph("aaaa bbbb cccc", "");
@@ -5356,6 +5418,20 @@ fn a_wide_atomic_moves_to_the_next_line() {
         lines.iter().map(line_text).collect::<Vec<_>>(),
         ["aa", "", "bb"]
     );
+}
+
+#[test]
+fn a_clamped_paragraph_with_an_inline_block_keeps_its_first_lines() {
+    // "aa " leaves 70px, the 90px atomic starts the second line and " bb" the
+    // third; `line-clamp: 2` keeps the first two, broken where they were.
+    let (mut doc, cascade, _atomic, root) =
+        ahem_paragraph_with_atomic("aa ", "width:90px;height:10px", " bb", "line-clamp:2");
+    lay_out(&mut doc, &cascade);
+    let lines = &stored_lines(&doc, root).lines;
+    assert_eq!(lines.iter().map(line_text).collect::<Vec<_>>(), ["aa", ""]);
+    // 10px, then the atomic's line: 10px above the baseline and the strut's
+    // 2px descent below it.
+    assert_eq!(doc.nodes[root].layout.size.height, 22.0);
 }
 
 #[test]
@@ -22482,4 +22558,294 @@ fn prebreak_skips_sparse_paragraphs() {
             }
             assert_eq!(HITS.with(|hits| hits.get()), 0);
         });
+}
+
+#[test]
+fn generated_prefix_walks_stay_bounded_for_plain_block_siblings() {
+    for (count, hidden) in [(99, 0), (199, 0), (199, 128)] {
+        let mut ids = Vec::new();
+        PRECEDING_WALKS.set(0);
+        let (doc, pages) = paged_body_with_ifc(|doc, body| {
+            let style = doc.append_element(Some(0), "style", None::<&str>);
+            doc.append_text(style, "main::before { content: 'X' }");
+            let root = doc.append_element(
+                Some(body),
+                "main",
+                Some("display:block;font:10px/10px Ahem"),
+            );
+            for _ in 0..hidden {
+                doc.append_element(Some(root), "p", Some("display:none"));
+            }
+            for _ in 0..count {
+                if hidden > 0 {
+                    doc.append_text(root, "\n  ");
+                }
+                let id = doc.append_element(Some(root), "p", Some("display:block;margin:0"));
+                doc.append_text(id, "X");
+                ids.push(id);
+            }
+        });
+        assert_eq!(pages, (count + 1) / 10);
+        for (i, id) in ids.into_iter().enumerate() {
+            assert_eq!(page_flow_y(&doc, id), (i + 1) as f32 * 10.0);
+        }
+        assert!(
+            PRECEDING_WALKS.get() < 16,
+            "walks: {}",
+            PRECEDING_WALKS.get()
+        );
+    }
+}
+
+#[test]
+fn page_sides_repeat_the_pair_without_reassociating_fractional_steps() {
+    let steps: Vec<_> = (0..2048)
+        .map(|page| match page {
+            0 => 37.5,
+            p if p % 2 == 1 => 143.1,
+            _ => 200.125,
+        })
+        .collect();
+    let explicit = PageOrigins::new(&steps, 100.0);
+    let sides = PageOrigins::new(&steps[..3], 100.0).with_tail(PageTail::Sides);
+    let cached = || sides.tail.as_ref().unwrap().borrow().len();
+    assert_eq!(cached(), 0);
+    assert_eq!(sides.origin(8), explicit.origin(8));
+    assert_eq!(cached(), 5);
+    for page in 0..2000 {
+        let start = explicit.origin(page);
+        assert_eq!(sides.origin(page), start);
+        assert_eq!(sides.step_at(page), explicit.step_at(page));
+        for y in [start.next_down(), start, start.next_up()] {
+            assert_eq!(sides.page_index_for_y(y), explicit.page_index_for_y(y));
+            assert_eq!(sides.page_index_for_end(y), explicit.page_index_for_end(y));
+        }
+    }
+    assert!(cached() < 4096);
+}
+
+#[test]
+fn page_sides_keep_named_pages_before_the_repeating_pair() {
+    for head in [
+        &[37.5, 60.0, 50.0, 200.0][..],
+        &[37.5, 60.0, 70.0, 200.0, 50.0],
+    ] {
+        let mut steps = head.to_vec();
+        steps.extend(head[head.len() - 2..].iter().cycle().take(20));
+        let explicit = PageOrigins::new(&steps, 100.0);
+        let sides = PageOrigins::new(head, 100.0).with_tail(PageTail::Sides);
+        for page in 0..steps.len() as u32 {
+            assert_eq!(sides.origin(page), explicit.origin(page));
+            assert_eq!(sides.step_at(page), explicit.step_at(page));
+            let y = explicit.origin(page);
+            assert_eq!(sides.page_index_for_y(y), explicit.page_index_for_y(y));
+            assert_eq!(sides.page_index_for_end(y), explicit.page_index_for_end(y));
+        }
+        let last = head.len() + PageLayoutControl::MAX_CUMULATIVE_STEPS;
+        assert_eq!(
+            sides.origin(last as u32 + 1),
+            sides.origin(last as u32) + head[head.len() - 2]
+        );
+    }
+}
+
+#[test]
+fn page_sides_bound_distant_probes_and_require_all_three_entries() {
+    let steps = [50.0, 125.0, 150.0];
+    let sides = PageOrigins::new(&steps, 100.0).with_tail(PageTail::Sides);
+    let limit = PageLayoutControl::MAX_CUMULATIVE_STEPS;
+    let last = (steps.len() + limit) as u32;
+    let end = sides.origin(last);
+    assert_eq!(sides.origin(last + 1), end + 125.0);
+    assert_eq!(sides.origin(last + 2), end + 275.0);
+    assert_eq!(sides.page_index_for_y(end + 125.0), last + 1);
+    assert_eq!(sides.page_index_for_end(end + 125.0), last);
+    assert!(sides.origin(u32::MAX).is_finite());
+    assert_eq!(sides.tail.as_ref().unwrap().borrow().len(), limit);
+
+    let short = PageOrigins::new(&steps[..2], 100.0).with_tail(PageTail::Sides);
+    assert_eq!(short.step_at(4), 125.0);
+    assert_eq!(short.origin(5), 550.0);
+    assert!(short.tail.is_none());
+}
+
+#[test]
+fn page_sides_scale_percentage_widths_after_the_first_pair() {
+    for steps in [&[600.0, 300.0, 400.0][..], &[]] {
+        check_page_side_widths(
+            steps,
+            &[800.0, 400.0, 600.0],
+            [400.0, 200.0, 300.0, 200.0, 300.0],
+        );
+        check_page_side_widths(
+            steps,
+            &[800.0, 500.0, 400.0, 600.0],
+            [400.0, 250.0, 200.0, 300.0, 200.0],
+        );
+    }
+}
+
+fn check_page_side_widths(steps: &[f32], widths: &[f32], expected: [f32; 5]) {
+    use raikiri_style::{build_rule_tree, cascade};
+
+    let mut document = Document::new();
+    let html = document.append_element(Some(0), "html", Some("display:block"));
+    let body = document.append_element(Some(html), "body", Some("display:block;margin:0"));
+    let blocks = (0..5)
+        .map(|page| {
+            let style = if page == 0 {
+                "display:block;width:50%;height:50px"
+            } else {
+                "display:block;width:50%;height:50px;break-before:page"
+            };
+            document.append_element(Some(body), "div", Some(style))
+        })
+        .collect::<Vec<_>>();
+    let rules = build_rule_tree(&document);
+    let styles = cascade(&document, &rules).expect("cascade");
+    let control = PageLayoutControl::new(None).with_page_sides();
+    let pages = layout_pages_with_options(
+        &mut document,
+        &styles,
+        page_box_800x600(),
+        crate::PageLayoutOptions {
+            page_steps: steps,
+            page_widths: widths,
+            control: Some(&control),
+            ..Default::default()
+        },
+    )
+    .expect("alternating page sizes");
+    assert_eq!(pages.len(), 5);
+    assert_eq!(
+        blocks
+            .iter()
+            .map(|&id| document.nodes[id].layout.size.width)
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
+fn page_sides_check_the_unrounded_end_when_successive_origins_coincide() {
+    let left = 1_048_576.0;
+    let right = 0.125;
+    let steps = [
+        128.0, left, right, left, right, left, right, left, right, left,
+    ];
+    let explicit = PageOrigins::new(&steps, 128.0);
+    let sides = PageOrigins::new(&steps[..3], 128.0).with_tail(PageTail::Sides);
+    // Earlier lookups must not depend on how far the cache has grown.
+    assert_eq!(sides.origin(10), explicit.origin(10));
+    // The short right page no longer advances the rounded coordinate.
+    // The previous left page can tolerate one more ULP, but this right
+    // page cannot. Check the boundary next to the actual end first.
+    let boundary = explicit.origin(6);
+    assert_eq!(boundary, explicit.origin(7));
+    let end = boundary.next_up();
+    assert_eq!(explicit.page_index_for_end(end), 7);
+    assert_eq!(sides.page_index_for_end(end), 7);
+}
+
+#[test]
+fn cumulative_tail_matches_explicit_fractional_boundaries_in_both_directions() {
+    let control = PageLayoutControl::new(None).with_cumulative_tail();
+    let pages = PageOrigins::new(&[37.5, 605.31], 100.0).with_tail(control.tail);
+    let mut steps = vec![605.31; 1001];
+    steps[0] = 37.5;
+    let explicit = PageOrigins::new(&steps, 100.0);
+    let cached = || pages.tail.as_ref().unwrap().borrow().len();
+    assert_eq!(cached(), 0);
+    assert_eq!(pages.origin(7), explicit.origin(7));
+    assert_eq!(cached(), 5);
+    assert_eq!(pages.origin(4), explicit.origin(4));
+    assert_eq!(cached(), 5);
+    for index in 3..1000 {
+        let y = explicit.origin(index);
+        assert_eq!(pages.origin(index), y);
+        for position in [y.next_down(), y, y.next_up()] {
+            assert_eq!(
+                pages.page_index_for_y(position),
+                explicit.page_index_for_y(position)
+            );
+            assert_eq!(
+                pages.page_index_for_end(position),
+                explicit.page_index_for_end(position)
+            );
+        }
+    }
+    assert!(cached() < 2048);
+}
+
+#[test]
+fn cumulative_tail_bounds_distant_lookups_and_keeps_origins_monotone() {
+    let control = PageLayoutControl::new(None).with_cumulative_tail();
+    let pages = PageOrigins::new(&[605.31], 100.0).with_tail(control.tail);
+    assert!(pages.origin(u32::MAX).is_finite());
+    let limit = PageLayoutControl::MAX_CUMULATIVE_STEPS;
+    assert_eq!(pages.tail.as_ref().unwrap().borrow().len(), limit);
+    let last = limit as u32 + 1;
+    assert!(pages.origin(last + 1) > pages.origin(last));
+    assert_eq!(pages.page_index_for_y(pages.origin(last)), last);
+    assert_eq!(pages.page_index_for_y(f32::MAX), u32::MAX);
+}
+
+#[test]
+fn pagination_height_bounds_keep_auto_and_resolved_limits_distinct() {
+    for (css, expected) in [
+        ("", (0.0, f32::INFINITY)),
+        ("min-height:20px", (30.0, f32::INFINITY)),
+        ("max-height:25%", (0.0, 60.0)),
+        ("min-height:40%;max-height:20px", (90.0, 90.0)),
+        ("box-sizing:border-box;max-height:25%", (0.0, 50.0)),
+    ] {
+        let mut doc = Document::new();
+        let parent = doc.append_element(Some(0), "div", Some("display:block;height:200px"));
+        let child = doc.append_element(
+            Some(parent),
+            "div",
+            Some(&format!("display:block;padding:5px;{css}")),
+        );
+        crate::layout::test_support::with_bridged_session(&mut doc, |session| {
+            session.nodes[parent].layout.size.height = 200.0;
+            session.nodes[child].layout.padding.top = 5.0;
+            session.nodes[child].layout.padding.bottom = 5.0;
+            assert_eq!(border_box_height_bounds(session, child), expected, "{css}");
+        });
+    }
+}
+
+#[test]
+fn orthogonal_flex_checks_the_item_axis_and_wrapping() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(0), "div", Some("display:block"));
+    let cases = [
+        ("display:block;writing-mode:vertical-rl", false),
+        ("display:flex", false),
+        ("display:flex;writing-mode:vertical-rl", true),
+        (
+            "display:flex;writing-mode:vertical-rl;flex-direction:column",
+            false,
+        ),
+        (
+            "display:flex;writing-mode:vertical-rl;flex-direction:column;flex-wrap:wrap",
+            true,
+        ),
+    ]
+    .map(|(css, expected)| {
+        (
+            doc.append_element(Some(root), "div", Some(css)),
+            css,
+            expected,
+        )
+    });
+    crate::layout::test_support::with_bridged_session(&mut doc, |session| {
+        for (id, css, expected) in cases {
+            assert_eq!(
+                orthogonal_flex_container(session, root, id),
+                expected,
+                "{css}"
+            );
+        }
+    });
 }

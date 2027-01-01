@@ -15,7 +15,10 @@ mod element_hook_tests;
 mod fixed_range_tests;
 mod head_checkpoint_tests;
 mod open_table_skip_tests;
+mod print_cascade_tests;
+mod running_resume_tests;
 mod snapshot_reuse_tests;
+mod string_assignment_tests;
 mod xhtml_tests;
 
 const PAGED: &str = "<style>div { break-after: page }</style>\
@@ -47,11 +50,43 @@ struct Record {
     paint_lines: Vec<Vec<NodeId>>,
     fragment_rects: Vec<Vec<raikiri_traits::PaintRect>>,
     stage_before: Option<u32>,
+    register_on_discard: Option<shodo::font::FontCollection>,
+    register_on_decline: Option<shodo::font::FontCollection>,
+    register_on_request: Option<shodo::font::FontCollection>,
+    register_on_ranges_request: Option<shodo::font::FontCollection>,
+    discard_calls: u32,
+    register_on_part: Option<(TablePart, shodo::font::FontCollection)>,
+    abort_on_discard: Option<AbortController>,
     staged: Vec<u32>,
     discarded: usize,
     fail_finish: bool,
     fail_on_page: Option<u32>,
     abort_on_page: Option<(u32, AbortController)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TablePart {
+    Prefix,
+    Page,
+    Suffix,
+}
+
+fn register_latin(fonts: &shodo::font::FontCollection) {
+    let face = include_bytes!(
+        "../../../../raikiri-paint/tests/data/noto-sans-latin/NotoSans-LatinSubset.ttf"
+    );
+    fonts.register(face.to_vec()).unwrap();
+}
+
+impl Record {
+    fn accept_part(&mut self, part: TablePart) {
+        if let Some((target, fonts)) = &self.register_on_part
+            && part == *target
+        {
+            register_latin(fonts);
+            self.register_on_part = None;
+        }
+    }
 }
 
 impl PageSink for &mut Record {
@@ -98,6 +133,10 @@ impl PageSink for &mut Record {
     }
 
     fn wants_table_sample(&self) -> bool {
+        if let Some(fonts) = &self.register_on_request {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         if let Some(controller) = &self.abort_before_sample {
             controller.abort();
         }
@@ -105,6 +144,10 @@ impl PageSink for &mut Record {
     }
 
     fn wants_table_sample_ranges(&self) -> bool {
+        if let Some(fonts) = &self.register_on_ranges_request {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         if let Some(controller) = &self.abort_on_range_request {
             controller.abort();
         }
@@ -121,6 +164,10 @@ impl PageSink for &mut Record {
         ending: &DocumentLayout,
         rows: &mut TableTextRows<'_>,
     ) -> std::io::Result<Option<u32>> {
+        if self.register_on_discard.is_some() {
+            self.sample_rows = rows.row_count();
+            return Ok(None);
+        }
         if self.accept_ranges {
             let count = rows.row_count();
             self.mixed_ranges
@@ -143,6 +190,11 @@ impl PageSink for &mut Record {
                 count.div_ceil(middle)
             };
             self.staged.extend((0..pages).map(|i| i as u32));
+            self.accept_part(if rows.ends_table() {
+                TablePart::Suffix
+            } else {
+                TablePart::Prefix
+            });
             if let Some(controller) = &self.abort_after_range {
                 controller.abort();
             }
@@ -193,6 +245,7 @@ impl PageSink for &mut Record {
         self.offered_table_pages += 1;
         if self.stage_before.is_some_and(|limit| page.index() < limit) {
             self.staged.push(page.index());
+            self.accept_part(TablePart::Page);
             if let Some((index, controller)) = &self.abort_on_page
                 && *index == page.index()
             {
@@ -203,11 +256,24 @@ impl PageSink for &mut Record {
             }
             Ok(true)
         } else {
+            if let Some(fonts) = self.register_on_decline.take() {
+                let face =
+                    include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+                fonts.register(face.to_vec()).unwrap();
+            }
             Ok(false)
         }
     }
 
     fn discard_staged_table_pages(&mut self) {
+        self.discard_calls += 1;
+        if let Some(controller) = &self.abort_on_discard {
+            controller.abort();
+        }
+        if let Some(fonts) = self.register_on_discard.take() {
+            let face = include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+            fonts.register(face.to_vec()).unwrap();
+        }
         self.discarded += self.staged.len();
         self.staged.clear();
     }
@@ -281,6 +347,154 @@ fn completed(status: StreamStatus<StreamSummary>) -> StreamSummary {
 }
 
 #[test]
+fn resuming_inside_a_clipped_paragraph_keeps_its_forced_page_and_widows() {
+    // Each article takes two pages. The clip hides the end of the
+    // sixth line, which still counts toward the three widows.
+    let head = "<!doctype html><style>@page{size:200px 120px;margin:0}\
+                body,p{margin:0;font:20px/30px serif}\
+                p{height:177px;overflow:hidden;orphans:1;widows:3}\
+                article+article{break-before:page}</style><body>";
+    let article = "<article><p>A<br>B<br>C<br>D<br>E<br>F</p></article>";
+    let html = format!("{head}{}", article.repeat(3));
+    let cut = head.len() + 2 * article.len() + "<article><p>".len();
+    let (pages, early, summary) = stream_with_summary(&html, cut, cut);
+    assert!(early > 0);
+    assert_eq!(summary.page_count, 6);
+    assert_eq!(pages, batch_pages(&html));
+}
+
+#[test]
+fn cloned_padding_cannot_pull_a_visible_line_past_its_ancestor_clip() {
+    // The block before the text makes this a run within a paragraph.
+    // A later break for the cloned bottom padding would move the
+    // indicated line onto a page where the section clips it away.
+    for (height, top, clip, block, count, widows, page, visible) in [
+        (40, 9, 28, 1, 3, 3, 0, "L2"),
+        (52, 26, 78, 9, 8, 2, 1, "L4"),
+    ] {
+        let lines = (0..count)
+            .map(|n| format!("L{n}"))
+            .collect::<Vec<_>>()
+            .join("<br>");
+        let html = format!(
+            "<!doctype html><style>@page{{size:200px {height}px;margin:0}}\
+             body,p{{margin:0;font:8px/10px serif}}section{{overflow:clip;height:{clip}px}}\
+             p{{orphans:2;widows:{widows};padding-bottom:3px;box-decoration-break:clone}}\
+             </style><body><div style='height:{top}px'></div><section><p>\
+             <span style='display:block;height:{block}px'></span>{lines}</p></section>\
+             <div style='height:5px'>Z</div>"
+        );
+        let layout = batch_layout(&html);
+        let pages = layout
+            .pages()
+            .filter(|p| p.text_runs().iter().any(|run| run.text == visible))
+            .map(|p| p.index())
+            .collect::<Vec<_>>();
+        assert_eq!(pages, [page], "line {visible}");
+        let cut = html.find("</section>").unwrap();
+        let (streamed, _, _) = stream_with_summary(&html, cut, cut);
+        assert_eq!(streamed, batch_pages(&html));
+    }
+}
+
+#[test]
+fn moving_a_paragraph_rechecks_its_widows_against_the_clip() {
+    // The opening block ends at the first page edge or 20px before it.
+    // In both cases the orphans move the paragraph onto the next page.
+    // With three widows the third line must follow the last two, even
+    // though the clip then hides all three.
+    for (before, block, owner) in [(60, 40, "section"), (50, 30, "p")] {
+        for (widows, third) in [(1, 1), (3, 2)] {
+            let html = format!(
+                "<!doctype html><style>@page{{size:120px 100px;margin:0}}\
+                 body{{margin:0;font:12px/20px serif}}p{{margin:0;orphans:3;widows:{widows}}}\
+                 {owner}{{height:102px;overflow:hidden}}</style>\
+                 <div style='height:{before}px'>Q</div><section><p><span>\
+                 <span style='display:block;height:{block}px'></span>\
+                 L1<br>L2<br>L3<br>L4<br>L5</span></p></section><div>Z</div>"
+            );
+            let layout = batch_layout(&html);
+            let pages = layout
+                .pages()
+                .filter(|page| page.text_runs().iter().any(|run| run.text == "L3"))
+                .map(|page| page.index())
+                .collect::<Vec<_>>();
+            assert_eq!(pages, [third], "clip on {owner}, widows {widows}");
+            let cut = html.find("</section>").unwrap();
+            let (streamed, _, summary) = stream_with_summary(&html, cut, cut);
+            assert_eq!(summary.page_count, 3);
+            assert_eq!(streamed, batch_pages(&html));
+        }
+    }
+}
+
+#[test]
+fn fractional_page_ends_hold_after_flushing_on_alternating_pages() {
+    let fonts = crate::FontCollectionBuilder::new()
+        .system_fonts(false)
+        .font_bytes(
+            "Ahem",
+            include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf").as_slice(),
+        )
+        .build()
+        .unwrap();
+    let resources = RenderResources::new().fonts(fonts);
+    // Each page holds five lines. The last line ends exactly at the
+    // bottom of a left page, even after a checkpoint inside the main box.
+    let mut html = String::from(
+        "<!doctype html><style>@page{size:200px 119.995px;margin:0}\
+             @page:left{size:200px 100px}body,p{margin:0;font:10px/20px Ahem}</style><body><main>",
+    );
+    let mut stop = 0;
+    for n in 0..240 {
+        html.push_str(&format!("<p>{n:04}</p>"));
+        if n == 22 {
+            stop = html.len();
+        }
+    }
+    html.push_str("</main>");
+    let doc = crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap();
+    let LayoutStatus::Completed(batch) = layout(
+        &doc,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        LayoutOptions::new().resources(&resources),
+    )
+    .unwrap() else {
+        panic!("aborted")
+    };
+    assert_eq!(batch.page_count(), 48);
+
+    let expected: PageLog = batch
+        .pages()
+        .map(|page| {
+            let runs = page.text_runs();
+            assert_eq!(runs.len(), 5);
+            for (i, run) in runs.iter().enumerate() {
+                let n = page.index() as usize * 5 + i;
+                assert_eq!(run.text, format!("{n:04}"));
+            }
+            (page.index(), page.fragments().map(|f| f.node()).collect())
+        })
+        .collect();
+    let sink = Shared::default();
+    let mut stream = StreamingLayout::new(
+        &resources,
+        PageDefaults::default(),
+        LayoutConfig::default(),
+        sink.clone(),
+    );
+    let (prefix, tail) = html.as_bytes().split_at(stop);
+    stream.feed(prefix).unwrap();
+    stream.flush_pages().unwrap();
+    assert!(!sink.0.borrow().is_empty());
+    stream.feed(tail).unwrap();
+    let summary = completed(stream.finish().unwrap());
+    assert_eq!(summary.page_count, 48);
+    assert_eq!(*sink.0.borrow(), expected);
+}
+
+#[test]
 fn streamed_pages_match_batch_layout_for_any_chunk_size() {
     let expected = batch_pages(PAGED);
     assert_eq!(expected.len(), 3);
@@ -292,6 +506,43 @@ fn streamed_pages_match_batch_layout_for_any_chunk_size() {
         assert_eq!(summary.page_count, 3);
         assert!(record.finished);
     }
+}
+
+#[test]
+fn delivered_nodes_share_words_without_filling_gaps_or_aliasing_ids() {
+    let mut nodes = DeliveredNodes::default();
+    let ids = [0, 1, 63, 64, 65, 127, 127, u64::MAX];
+    nodes.extend(ids.map(NodeId));
+    for id in ids {
+        assert!(nodes.contains(NodeId(id)));
+    }
+    for id in [2, 62, 66, 126, 128, u64::MAX - 1] {
+        assert!(!nodes.contains(NodeId(id)));
+    }
+    assert_eq!(nodes.words.len(), 3);
+}
+
+#[test]
+fn event_buckets_only_cover_pages_with_events() {
+    let layout = batch_layout(PAGED);
+    let (empty, _) = events_by_first_page(&layout, Vec::new());
+    assert!(empty.is_empty());
+
+    let root = layout.page_at(0).fragments().next().unwrap().node();
+    let event = |value| property_event(root.0 as usize, ConsumerPropertyValue::Integer(value));
+    let events = vec![
+        event(2),
+        property_event(999, ConsumerPropertyValue::Integer(0)),
+        event(1),
+    ];
+    let (buckets, unplaced) = events_by_first_page(&layout, events);
+    assert_eq!(buckets.len(), 1);
+    let placed = &buckets[&0];
+    assert_eq!(placed.len(), 2);
+    assert!(matches!(placed[0].value, ConsumerPropertyValue::Integer(2)));
+    assert!(matches!(placed[1].value, ConsumerPropertyValue::Integer(1)));
+    assert_eq!(unplaced.len(), 1);
+    assert_eq!(unplaced[0].node_id, NodeId(999));
 }
 
 #[test]
@@ -1151,7 +1402,7 @@ fn rebuilding_page_count_margin_boxes_stops_on_abort() {
         panic!("aborted");
     };
     let pages = laid_out.page_count();
-    let (rebuilt, running, _) = page_count_margin_boxes(&laid_out, pages, None)
+    let (rebuilt, running, _) = page_count_margin_boxes(&laid_out, pages, None, |_, _| Ok(false))
         .expect("layout")
         .expect("not aborted");
     assert_eq!(rebuilt.len(), pages as usize);
@@ -1159,7 +1410,7 @@ fn rebuilding_page_count_margin_boxes_stops_on_abort() {
     let controller = AbortController::new();
     controller.abort();
     assert!(
-        page_count_margin_boxes(&laid_out, pages, Some(&controller.signal))
+        page_count_margin_boxes(&laid_out, pages, Some(&controller.signal), |_, _| Ok(false))
             .expect("layout")
             .is_none()
     );
@@ -1189,7 +1440,7 @@ fn rebuilt_running_layouts_are_shared_across_pages_and_boxes() {
     assert!(pages > 1);
     // The two boxes have one width, so every box of every page shares one
     // layout.
-    let (_, running, layouts) = page_count_margin_boxes(&laid_out, pages, None)
+    let (_, running, layouts) = page_count_margin_boxes(&laid_out, pages, None, |_, _| Ok(false))
         .expect("layout")
         .expect("not aborted");
     assert_eq!(running.len(), 2 * pages as usize);
@@ -1914,6 +2165,218 @@ fn compact_table_selects_windows_at_eof() {
     check_table_windows(TABLE_WINDOW_ROWS + 1, false);
 }
 
+#[test]
+fn hidden_subtree_does_not_place_a_bookmark_or_force_a_page() {
+    let html = "<div style='bookmark-level:1'>one</div>\
+                <section hidden><h2 style='bookmark-level:2;break-before:page'>two</h2></section>";
+    for chunk in [1, html.len()] {
+        let mut record = Record::default();
+        let summary = completed(stream(html, chunk, &mut record, LayoutConfig::default()).unwrap());
+        assert_eq!(summary.page_count, 1);
+        assert_eq!(record.events[0].len(), 1);
+        assert_eq!(summary.unplaced_events.len(), 1);
+    }
+}
+
+fn changing_table_font_html(rows: usize) -> String {
+    format!(
+        "<!doctype html><style>@page{{size:240px 160px;margin:0}}table{{width:64px;border-spacing:0}}tr{{break-inside:avoid}}td{{font-family:Ahem,'Noto Sans';font-size:10px;line-height:10px}}</style><!--{}--><table>{}</table>",
+        " ".repeat(61000),
+        "<tr><td>iiii iiii</td></tr>".repeat(rows),
+    )
+}
+
+fn changing_table_font_resources() -> RenderResources<'static> {
+    let fonts = crate::FontCollectionBuilder::new()
+        .system_fonts(false)
+        .font_bytes(
+            "Noto Sans",
+            include_bytes!(
+                "../../../../raikiri-paint/tests/data/noto-sans-latin/NotoSans-LatinSubset.ttf"
+            )
+            .as_slice(),
+        )
+        .build()
+        .unwrap();
+    RenderResources::new().fonts(fonts)
+}
+
+#[test]
+fn table_window_delivery_includes_pages_added_after_staging() {
+    let render = |html: &str, staged: Option<u32>, sample: bool| {
+        let resources = changing_table_font_resources();
+        let shared = resources.inline_engine_fonts();
+        let mut record = Record {
+            expected_document: Some(
+                crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap(),
+            ),
+            stage_before: staged,
+            inspect_sample: sample,
+            ..Default::default()
+        };
+        match staged {
+            Some(0) if sample => record.register_on_request = Some(shared),
+            Some(0) => record.register_on_decline = Some(shared),
+            Some(_) => record.register_on_discard = Some(shared),
+            None => {
+                let face =
+                    include_bytes!("../../../../raikiri-dom/tests/data/text-autospace/Ahem.ttf");
+                shared.register(face.to_vec()).unwrap();
+            }
+        }
+        let mut config = LayoutConfig::default();
+        config.limits.max_document_pages = Some(90);
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
+        for piece in html.as_bytes().chunks(8192) {
+            stream.feed(piece).unwrap();
+        }
+        assert!(stream.table_input.is_some());
+        let summary = completed(stream.finish().unwrap());
+        assert_eq!(summary.page_count as usize, record.pages.len());
+        assert!(record.staged.is_empty() && record.finished);
+        if sample && staged == Some(0) {
+            assert_eq!(record.offered_table_pages, 0);
+            assert_eq!(record.sample_rows, 0);
+        } else if sample {
+            assert_eq!(record.sample_rows, 612);
+        } else {
+            assert_eq!(record.discarded, staged.unwrap_or(0) as usize);
+            assert_eq!(record.offered_table_pages, 1 + staged.unwrap_or(0) as usize);
+        }
+        record
+    };
+    // In the third table only the first 400 rows wrap in the new font.
+    // The overlap rows can match even when earlier pages have changed.
+    let mixed = changing_table_font_html(400).replace(
+        "</table>",
+        &format!("{}</table>", "<tr><td>iiii</td></tr>".repeat(212)),
+    );
+    for (html, sample) in [
+        (changing_table_font_html(200), false),
+        (changing_table_font_html(TABLE_WINDOW_ROWS + 100), false),
+        (mixed, true),
+        // Stale narrow columns would make the second window alone
+        // exceed the page budget, although the revised table fits.
+        (
+            changing_table_font_html(995)
+                .replacen(&" ".repeat(3000), "", 1)
+                .replace("width:64px", "width:auto")
+                .replace("iiii iiii", "iiii iiii iiii iiii"),
+            false,
+        ),
+    ] {
+        let expected = render(&html, None, false);
+        for count in [0, 2] {
+            let actual = render(&html, Some(count), sample);
+            assert_eq!(actual.pages.len(), expected.pages.len());
+            assert_eq!(actual.pages, expected.pages);
+            assert_eq!(actual.paint_lines, expected.paint_lines);
+            assert_eq!(actual.fragment_rects, expected.fragment_rects);
+        }
+    }
+}
+
+#[test]
+fn table_window_font_refresh_respects_aborts_and_the_page_limit() {
+    let html = changing_table_font_html(200);
+    for abort in [false, true] {
+        let resources = changing_table_font_resources();
+        let controller = AbortController::new();
+        let mut config = LayoutConfig::default();
+        config.limits.max_document_pages = Some(20);
+        config.signal = Some(controller.signal.clone());
+        let mut record = Record {
+            stage_before: Some(2),
+            register_on_discard: Some(resources.inline_engine_fonts()),
+            abort_on_discard: abort.then_some(controller),
+            ..Default::default()
+        };
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
+        stream.feed(html.as_bytes()).unwrap();
+        let result = stream.finish();
+        if abort {
+            assert!(matches!(result, Ok(StreamStatus::Aborted)), "{result:?}");
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(RenderError::LimitExceeded {
+                        kind: LimitKind::Pages,
+                        limit: 20,
+                        ..
+                    })
+                ),
+                "{result:?}"
+            );
+        }
+        assert_eq!(record.discarded, 2);
+        assert!(record.pages.is_empty() && !record.finished);
+    }
+}
+
+#[test]
+fn table_sample_ranges_refresh_before_laying_out_the_ending() {
+    let html = changing_table_font_html(610)
+        .replacen(&" ".repeat(3000), "", 1)
+        .replace("160px", "2520px")
+        .replace("width:64px", "width:auto")
+        .replace("iiii iiii", "iiii iiii iiii iiii");
+    let resources = changing_table_font_resources();
+    let mut config = LayoutConfig::default();
+    config.limits.max_document_pages = Some(4);
+    let mut record = Record {
+        inspect_sample: true,
+        glyph_budget: 32 << 20,
+        register_on_ranges_request: Some(resources.inline_engine_fonts()),
+        ..Default::default()
+    };
+    let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut record);
+    for piece in html.as_bytes().chunks(8192) {
+        stream.feed(piece).unwrap();
+    }
+    assert!(stream.table_input.is_some());
+    let summary = completed(stream.finish().unwrap());
+    assert_eq!(summary.page_count as usize, record.pages.len());
+    assert_eq!(record.offered_table_pages, 0);
+    assert_eq!(record.discard_calls, 0);
+}
+
+#[test]
+fn table_window_font_refresh_checks_for_cancellation_before_replay() {
+    // Each window fits the cascade budget. Replaying the whole document
+    // after a cancellation would instead fail with a cascade limit.
+    let html = changing_table_font_html(1200);
+    for (sample, early) in [(false, false), (true, false), (false, true)] {
+        let resources = changing_table_font_resources();
+        let controller = AbortController::new();
+        let mut config = LayoutConfig::default();
+        config.limits.max_cascade_output_bytes =
+            Some(2400 * std::mem::size_of::<raikiri_style::ComputedValues>() as u64);
+        let resources = resources.render_limits(config.limits.clone());
+        config.signal = Some(controller.signal.clone());
+        let mut record = Record {
+            inspect_sample: sample,
+            stage_before: Some(2),
+            register_on_discard: (!early).then(|| resources.inline_engine_fonts()),
+            register_on_decline: early.then(|| resources.inline_engine_fonts()),
+            abort_on_discard: Some(controller),
+            ..Default::default()
+        };
+        let mut stream =
+            StreamingLayout::new(&resources, PageDefaults::default(), config, &mut record);
+        for chunk in html.as_bytes().chunks(8192) {
+            stream.feed(chunk).unwrap();
+        }
+        let result = stream.finish();
+        assert!(matches!(result, Ok(StreamStatus::Aborted)), "{result:?}");
+        assert_eq!(record.sample_rows, if sample { 1200 } else { 0 });
+        assert_eq!(record.discarded, if sample { 0 } else { 2 });
+        assert!(record.pages.is_empty() && !record.finished);
+    }
+}
+
 fn check_table_windows(rows: usize, selected_during_feed: bool) {
     let mut html = String::from(
         "<!doctype html><style>@page{size:320px 420px;margin:0}body{margin:0}table{border-spacing:0}td{height:20px}tr{break-inside:avoid}</style><table>",
@@ -2398,6 +2861,11 @@ fn projected_generated_box_uses_source_ids_for_its_clip_and_text_line() {
     let local = owners(layout.page(0).unwrap());
     let source = owners(StreamPage::from_window(&layout, 0, 0, 1).page());
     assert_eq!(source, local.map(|id| id + 1000));
+    let mut root = layout.page(0).unwrap().root_box().unwrap();
+    root.node.0 += 1000;
+    let page = StreamPage::from_window(&layout, 0, 0, 1).page();
+    assert_eq!(page.root_box(), Some(root));
+    assert_eq!(page.dom().local_name(root.node), Some("html"));
     let inline_owners = |page: crate::Page<'_>| {
         let mut pieces = Vec::new();
         let mut groups = Vec::new();
@@ -2937,6 +3405,101 @@ fn mixed_range_fixture(
         .unwrap();
     (html, RenderResources::new().fonts(fonts))
 }
+
+fn table_font_refresh_fixture(
+    wrapped: impl Fn(usize) -> bool,
+    sample: bool,
+    register: Option<TablePart>,
+) -> Record {
+    let (html, resources) = mixed_range_fixture(1100, wrapped);
+    let html = html.replace("font-family:Ahem", "font-family:'Shodo Fixture Latin',Ahem");
+    let shared = resources.inline_engine_fonts();
+    if register.is_none() {
+        register_latin(&shared);
+    }
+    let mut sink = Record {
+        expected_document: Some(
+            crate::parse_html_with_resources(html.as_bytes(), &resources).unwrap(),
+        ),
+        inspect_sample: sample,
+        accept_ranges: sample,
+        glyph_budget: 32 << 20,
+        register_on_part: register.map(|part| (part, shared)),
+        stage_before: register.map(|_| u32::MAX),
+        ..Default::default()
+    };
+    let mut stream = StreamingLayout::new(
+        &resources,
+        Default::default(),
+        Default::default(),
+        &mut sink,
+    );
+    for chunk in html.as_bytes().chunks(8192) {
+        stream.feed(chunk).unwrap();
+    }
+    let summary = completed(stream.finish().unwrap());
+    assert!(sink.finished);
+    assert_eq!(summary.page_count as usize, sink.pages.len());
+    assert_eq!(sink.discard_calls, u32::from(register.is_some()));
+    assert!(sink.staged.is_empty());
+    if let Some(part) = register {
+        assert!(
+            sink.register_on_part.is_none(),
+            "{part:?} {:?}",
+            sink.mixed_ranges
+        );
+        assert!(sink.discarded > 0);
+    }
+    sink
+}
+
+fn assert_replayed_delivery(sink: &Record, reference: &Record) {
+    assert_eq!(sink.pages, reference.pages);
+    assert_eq!(sink.paint_lines, reference.paint_lines);
+    assert_eq!(sink.fragment_rects, reference.fragment_rects);
+    assert_eq!(sink.events, reference.events);
+}
+
+#[test]
+fn table_delivery_refreshes_after_accepting_the_whole_sample_or_one_page() {
+    let reference = table_font_refresh_fixture(|_| false, false, None);
+    for sample in [true, false] {
+        let part = if sample {
+            TablePart::Suffix
+        } else {
+            TablePart::Page
+        };
+        let sink = table_font_refresh_fixture(|_| false, sample, Some(part));
+        if sample {
+            assert_eq!(sink.mixed_ranges, [(true, true, 1100)]);
+        }
+        assert_eq!(sink.offered_table_pages, usize::from(!sample));
+        assert_replayed_delivery(&sink, &reference);
+    }
+}
+
+#[test]
+fn mixed_ranges_check_shared_fonts_after_each_accepted_part() {
+    for tail in [true, false] {
+        let wrapped = |i| if tail { i >= 1040 } else { i == 650 };
+        let reference = table_font_refresh_fixture(wrapped, false, None);
+        let parts: &[TablePart] = if tail {
+            &[TablePart::Prefix, TablePart::Page]
+        } else {
+            &[TablePart::Suffix]
+        };
+        for &part in parts {
+            let sink = table_font_refresh_fixture(wrapped, true, Some(part));
+            assert_replayed_delivery(&sink, &reference);
+            match part {
+                TablePart::Prefix => assert_eq!(sink.offered_table_pages, 0),
+                TablePart::Page => assert_eq!(sink.offered_table_pages, 1),
+                TablePart::Suffix => assert!(sink.offered_table_pages > 0),
+            }
+        }
+    }
+}
+
 #[test]
 fn mixed_ranges_roll_back_when_the_final_range_fails() {
     let (html, resources) = mixed_range_fixture(3000, |i| matches!(i, 450 | 1600 | 2400));
@@ -3046,6 +3609,44 @@ fn boundary_rows_and_declined_sample_ranges_preserve_delivery() {
             sink.pages.len() + sink.staged.len()
         );
     }
+}
+
+#[test]
+fn cancelling_the_last_exception_page_skips_the_suffix_offer() {
+    let render = |abort_at: Option<u32>| {
+        let (html, resources) = mixed_range_fixture(1200, |i| i == 0);
+        let controller = AbortController::new();
+        let config = LayoutConfig::builder()
+            .signal(Some(controller.signal.clone()))
+            .build();
+        let mut sink = Record {
+            inspect_sample: true,
+            accept_ranges: true,
+            glyph_budget: 32 << 20,
+            stage_before: Some(u32::MAX),
+            abort_on_page: abort_at.map(|page| (page, controller)),
+            ..Default::default()
+        };
+        let mut stream = StreamingLayout::new(&resources, Default::default(), config, &mut sink);
+        stream.feed(html.as_bytes()).unwrap();
+        let aborted = matches!(stream.finish().unwrap(), StreamStatus::Aborted);
+        assert_eq!(aborted, abort_at.is_some());
+        sink
+    };
+    // The exceptional rows come first, so the individual pages start at zero.
+    let reference = render(None);
+    assert!(matches!(
+        reference.mixed_ranges.as_slice(),
+        [(false, true, _)]
+    ));
+    assert!(reference.offered_table_pages > 0);
+    let last = reference.offered_table_pages as u32 - 1;
+    let cancelled = render(Some(last));
+    assert_eq!(cancelled.offered_table_pages, reference.offered_table_pages);
+    assert!(cancelled.mixed_ranges.is_empty());
+    assert_eq!(cancelled.discard_calls, 1);
+    assert!(cancelled.staged.is_empty());
+    assert!(!cancelled.finished);
 }
 
 #[test]
@@ -3246,4 +3847,130 @@ fn check_fixed_table_windows(width: &str, expected: f32) {
             if opt_in { 650 } else { 0 }
         );
     }
+}
+
+#[test]
+fn final_margin_callback_consumes_selected_pages_and_stops_on_failure() {
+    #[derive(Default)]
+    struct Margins {
+        early: Vec<u32>,
+        seen: Vec<(u32, String)>,
+        fail: bool,
+        abort: Option<AbortController>,
+        finished: bool,
+    }
+
+    impl PageSink for &mut Margins {
+        type Output = StreamSummary;
+        fn page(
+            &mut self,
+            page: StreamPage<'_>,
+            _: Vec<ConsumerPropertyEvent>,
+        ) -> std::io::Result<()> {
+            if page
+                .page()
+                .margin_boxes()
+                .iter()
+                .any(|b| !b.deferred.is_empty())
+            {
+                self.early.push(page.index());
+            }
+            Ok(())
+        }
+
+        fn page_count_margins(
+            &mut self,
+            page: &Page<'_>,
+            boxes: &[MarginBox],
+        ) -> std::io::Result<bool> {
+            assert!(boxes.iter().all(|b| b.deferred.is_empty()));
+            let header = boxes.iter().find(|b| b.running.is_some()).expect("header");
+            let running = page
+                .margin_box_running_element(header)
+                .expect("layout")
+                .expect("running");
+            assert_eq!(
+                running.layout.width(),
+                header.running.as_ref().unwrap().content_box.width
+            );
+            let footer = boxes.iter().find(|b| b.running.is_none()).expect("footer");
+            self.seen.push((page.index(), footer.content.clone()));
+            if self.fail {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            if let Some(controller) = &self.abort {
+                controller.abort();
+            }
+            Ok(page.index().is_multiple_of(2))
+        }
+
+        fn finish(self, summary: StreamSummary) -> std::io::Result<StreamSummary> {
+            self.finished = true;
+            Ok(summary)
+        }
+    }
+
+    let html = format!(
+        "<style>h1 {{position:running(t)}} @page {{margin:40px; @top-left {{content:element(t)}} \
+        @bottom-center {{content:counter(page) '/' counter(pages)}} }}</style><h1>Title</h1>{}",
+        paragraphs(60)
+    );
+    let run = |sink: &mut Margins| {
+        let resources = RenderResources::new();
+        let config = LayoutConfig::builder()
+            .signal(sink.abort.as_ref().map(|c| c.signal.clone()))
+            .build();
+        let mut stream = StreamingLayout::new(&resources, PageDefaults::default(), config, sink)
+            .checkpoint_bytes(1000);
+        for piece in html.as_bytes().chunks(1000) {
+            stream.feed(piece).expect("feed");
+        }
+        stream.finish()
+    };
+    let mut sink = Margins::default();
+    let StreamStatus::Completed(summary) = run(&mut sink).expect("finish") else {
+        panic!("aborted")
+    };
+    assert!(sink.finished && sink.early.len() >= 2);
+    let expected: Vec<_> = sink
+        .early
+        .iter()
+        .map(|&i| (i, format!("{}/{}", i + 1, summary.page_count)))
+        .collect();
+    assert_eq!(sink.seen, expected);
+    let retained: Vec<_> = sink.early.into_iter().filter(|i| i % 2 == 1).collect();
+    assert_eq!(
+        summary
+            .page_count_margin_boxes
+            .iter()
+            .map(|p| p.0)
+            .collect::<Vec<_>>(),
+        retained
+    );
+    assert_eq!(
+        summary
+            .page_count_running_elements
+            .iter()
+            .map(|p| p.page)
+            .collect::<Vec<_>>(),
+        retained
+    );
+    assert_eq!(summary.page_count_running_layouts.len(), 1);
+
+    let mut failed = Margins {
+        fail: true,
+        ..Default::default()
+    };
+    assert!(
+        matches!(run(&mut failed),Err(RenderError::Io(e)) if e.kind()==std::io::ErrorKind::BrokenPipe)
+    );
+    assert_eq!(failed.seen.len(), 1);
+    assert!(!failed.finished);
+    let mut cancelled = Margins {
+        abort: Some(AbortController::new()),
+        ..Default::default()
+    };
+    assert!(matches!(run(&mut cancelled), Ok(StreamStatus::Aborted)));
+    assert_eq!(cancelled.seen.len(), 1);
+    assert!(!cancelled.finished);
 }

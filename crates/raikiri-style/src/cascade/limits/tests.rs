@@ -107,6 +107,6 @@ fn every_default_limit_is_finite() {
     assert!(limits.max_declarations_visited.is_some());
     assert!(limits.max_selector_tests.is_some());
     assert!(limits.max_retained_bytes.is_some());
-    assert!(limits.max_output_bytes.is_some());
+    assert_eq!(limits.max_output_bytes, Some(256 << 20));
     assert_eq!(CascadeOptions::default().limits, limits);
 }

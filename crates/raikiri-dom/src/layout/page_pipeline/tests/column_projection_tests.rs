@@ -20,8 +20,8 @@ fn range(start: usize, end: usize, column: usize, y: f32) -> MulticolTextFragmen
 #[test]
 fn a_paragraph_that_is_not_in_columns_has_all_its_lines_in_the_fallback_column() {
     let columns = LineColumns::new(None, 3, 7, true);
-    assert_eq!(columns.column, [7, 7, 7]);
-    assert_eq!(columns.origin, [0.0, 0.0, 0.0]);
+    assert_eq!(std::array::from_fn(|i| columns.column(i)), [7, 7, 7]);
+    assert_eq!(std::array::from_fn(|i| columns.origin(i)), [0.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -29,32 +29,38 @@ fn each_range_of_lines_is_in_its_column_which_starts_where_the_layout_recorded()
     let ranges = [range(0, 2, 1, 0.0), range(2, 5, 2, 30.0)];
     let columns = LineColumns::new(Some(&ranges), 6, 9, true);
     // The line no range holds is in the fallback column.
-    assert_eq!(columns.column, [1, 1, 2, 2, 2, 9]);
-    assert_eq!(columns.origin, [0.0, 0.0, 30.0, 30.0, 30.0, 0.0]);
+    assert_eq!(
+        std::array::from_fn(|i| columns.column(i)),
+        [1, 1, 2, 2, 2, 9]
+    );
+    assert_eq!(
+        std::array::from_fn(|i| columns.origin(i)),
+        [0.0, 0.0, 30.0, 30.0, 30.0, 0.0]
+    );
 }
 
 #[test]
 fn columns_start_at_zero_unless_their_origins_were_recorded() {
     let ranges = [range(0, 1, 1, 12.0), range(1, 2, 2, 34.0)];
     let columns = LineColumns::new(Some(&ranges), 2, 0, false);
-    assert_eq!(columns.column, [1, 2]);
-    assert_eq!(columns.origin, [0.0, 0.0]);
+    assert_eq!(std::array::from_fn(|i| columns.column(i)), [1, 2]);
+    assert_eq!(std::array::from_fn(|i| columns.origin(i)), [0.0, 0.0]);
 }
 
 #[test]
 fn a_line_that_several_ranges_hold_is_in_the_first_of_them() {
     let ranges = [range(0, 2, 1, 5.0), range(1, 3, 2, 8.0)];
     let columns = LineColumns::new(Some(&ranges), 3, 0, true);
-    assert_eq!(columns.column, [1, 1, 2]);
-    assert_eq!(columns.origin, [5.0, 5.0, 8.0]);
+    assert_eq!(std::array::from_fn(|i| columns.column(i)), [1, 1, 2]);
+    assert_eq!(std::array::from_fn(|i| columns.origin(i)), [5.0, 5.0, 8.0]);
 }
 
 #[test]
 fn ranges_beyond_the_last_line_hold_only_the_lines_there_are() {
     let ranges = [range(1, 100, 3, 4.0), range(50, 60, 4, 6.0)];
     let columns = LineColumns::new(Some(&ranges), 3, 0, true);
-    assert_eq!(columns.column, [0, 3, 3]);
-    assert_eq!(columns.origin, [0.0, 4.0, 4.0]);
+    assert_eq!(std::array::from_fn(|i| columns.column(i)), [0, 3, 3]);
+    assert_eq!(std::array::from_fn(|i| columns.origin(i)), [0.0, 4.0, 4.0]);
 }
 
 /// The work left of `limit` after charging `ranges` over `count` lines, or
@@ -363,4 +369,12 @@ fn indexing_the_children_stops_when_the_work_runs_out() {
         index_children(&doc, root, &columns, 0, &mut work),
         Err(LayoutError::FragmentLimitExceeded { limit: 1 })
     ));
+}
+
+#[test]
+fn a_plain_paragraph_has_no_markers_in_any_column() {
+    let (_, _, projection) = prepared("", "width:200px", text_paragraph);
+    assert!(projection.extras.is_none());
+    assert!(projection.markers(None).is_empty());
+    assert!(projection.markers(Some(0)).is_empty());
 }

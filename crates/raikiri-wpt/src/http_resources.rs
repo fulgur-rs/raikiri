@@ -111,6 +111,25 @@ pub(crate) fn prepare_background_layers(
     }
 }
 
+/// Prepares the image of every mask layer of `computed`. A node without a
+/// mask image keeps its shared layer list.
+pub(crate) fn prepare_mask_layers(
+    computed: &mut raikiri_style::ComputedValues,
+    base_url: &Url,
+    resolver: &dyn raikiri_traits::ReplacedResolver,
+) {
+    if !computed.has_mask_image() {
+        return;
+    }
+    for layer in std::sync::Arc::make_mut(&mut computed.mask_layers) {
+        // The painter recognizes document-local SVG masks by their leading '#'.
+        if layer.image.url().is_some_and(|url| url.starts_with('#')) {
+            continue;
+        }
+        prepare_background_image(&mut layer.image, base_url, resolver);
+    }
+}
+
 pub(crate) fn prepare_cascade_images(
     document: &raikiri_dom::Document,
     cascade: &mut raikiri_style::CascadeResult,
@@ -120,6 +139,7 @@ pub(crate) fn prepare_cascade_images(
     for computed in &mut cascade.computed {
         prepare_background_layers(computed, base_url, resolver);
         prepare_background_image(&mut computed.border_image.source, base_url, resolver);
+        prepare_mask_layers(computed, base_url, resolver);
         prepare_background_image(&mut computed.list_style_image, base_url, resolver);
     }
     prefetch_generated_content_images(document, cascade, Some(base_url), resolver);

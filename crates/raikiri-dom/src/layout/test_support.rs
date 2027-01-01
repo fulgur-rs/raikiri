@@ -15,11 +15,17 @@ thread_local! {
     pub(crate) static COLUMN_MAIN_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static VIEWPORT_OVERFLOW_SOURCE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_INLINE_ELEMENT_BOX_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static INLINE_RECORD_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_INLINE_ELEMENT_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static TEXT_LINE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static TABLE_CELL_LOOKUP_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_ATOMIC_OUTPUT_LOOKUP_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_ATOMIC_VISIBILITY_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static IFC_ROOT_BUILDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static IFC_PREPARED_INPUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static IFC_PREPARED_STYLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static IFC_ROOT_STYLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static IFC_LANGUAGE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static IFC_ROOT_BOX_MEMBERSHIP_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static LAYOUT_ORIGIN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -385,7 +391,7 @@ pub(crate) fn ahem_paragraph_with_atomic(
 
 /// `html > body` with `display:block` on both, ready for a test's own content.
 /// Returns `(doc, body)`.
-fn html_body() -> (Document, usize) {
+pub(crate) fn html_body() -> (Document, usize) {
     let mut doc = Document::new();
     let html = doc.append_element(Some(0), "html", Some("display:block"));
     let body = doc.append_element(Some(html), "body", Some("display:block"));

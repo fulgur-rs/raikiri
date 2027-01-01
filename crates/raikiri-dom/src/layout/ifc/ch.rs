@@ -122,3 +122,61 @@ pub fn measure_normal_line_height(fonts: &FontCollection, key: &ChFontKey) -> Op
 
 #[cfg(test)]
 mod tests;
+
+/// The metrics, at the computed font size of `cv`, of the face that `cv`
+/// selects for `text`, at the variation instance it renders `text` in, and
+/// how far below the baseline the glyphs of `text` reach in it: the bottom
+/// of their ink, `None` when no glyph has an outline. `None` when no face
+/// is selected. Automatic optical sizing picks the instance for text drawn
+/// at `optical_size` px.
+pub(crate) fn text_font_metrics(
+    fonts: &FontCollection,
+    cv: &raikiri_style::ComputedValues,
+    text: &str,
+    optical_size: f32,
+) -> Option<(shodo::font::FontMetrics, Option<f32>)> {
+    use skrifa::MetadataProvider;
+    use skrifa::raw::TableProvider;
+    let key = ChFontKey::new(
+        cv.font_family.clone(),
+        cv.font_size,
+        cv.font_weight,
+        cv.font_style,
+        cv.font_optical_sizing,
+    );
+    let face = fonts.match_cluster(&font_query(&key)?, text)?;
+    let data = fonts.font_data(face.id)?;
+    let font = skrifa::FontRef::from_index(data.data.as_ref(), data.index).ok()?;
+    // The axes the match sets, then automatic optical sizing unless
+    // `font-variation-settings` sets `opsz`, then the axes it sets, as the
+    // inline engine applies them.
+    let authored: Vec<([u8; 4], f32)> = match &cv.font_variation_settings {
+        raikiri_style::property::FontVariationSettings::Settings(values) => values
+            .iter()
+            .filter_map(|value| {
+                Some((<[u8; 4]>::try_from(value.tag.as_bytes()).ok()?, value.value))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let optical = (cv.font_optical_sizing == raikiri_style::property::FontOpticalSizing::Auto
+        && authored.iter().all(|(tag, _)| tag != b"opsz"))
+    .then_some((*b"opsz", optical_size));
+    let matched = face.variations.iter().map(|axis| (axis.tag, axis.value));
+    let settings: Vec<_> = matched
+        .chain(optical)
+        .chain(authored)
+        .map(|(tag, value)| (skrifa::Tag::new(&tag), value))
+        .collect();
+    let location = font.axes().location(settings);
+    let metrics = fonts.metrics_with_coords(face.id, key.size.0, location.coords())?;
+    let scale = key.size.0 / f32::from(font.head().ok()?.units_per_em());
+    let charmap = font.charmap();
+    let glyphs = font.glyph_metrics(skrifa::instance::Size::unscaled(), &location);
+    let ink = text
+        .chars()
+        .filter_map(|ch| glyphs.bounds(charmap.map(ch)?))
+        .map(|bounds| -bounds.y_min * scale)
+        .reduce(f32::max);
+    Some((metrics, ink))
+}

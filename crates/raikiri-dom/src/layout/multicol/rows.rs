@@ -1850,37 +1850,74 @@ fn record_in(
             })
             .map(|placed| placed.piece.column)
             .collect();
-        for &column in &occupied {
-            if occupied.contains(&(column + 1)) {
-                let middle = if context.rtl {
-                    -context.column_gap / 2.0
-                } else {
-                    column_width + context.column_gap / 2.0
-                };
-                let (at, row_top) = row_box(row_index);
-                // The rule of the last row of an outer column that the rows
-                // go on after runs to the end of that column, as in
-                // Chromium.
-                let length = match boxes.breaks {
-                    Some(breaks)
-                        if rows
-                            .get(row_index + 1)
-                            .is_some_and(|next| boxes.of(next.start) > at) =>
-                    {
-                        row.length.max(breaks.end(at) - row.start)
-                    }
-                    _ => row.length,
-                };
-                gaps.push((
-                    column_left(column) + middle,
-                    row_top,
-                    length,
-                    tree.fragment_tree.fragments[boxes.records[at].0].fragmentainer,
-                ));
-            }
+        // A spanner is a row of its own, with no columns.
+        if arrangement
+            .placed
+            .iter()
+            .any(|placed| placed.row == row_index && items[placed.piece.item].spanner)
+        {
+            continue;
+        }
+        // Every gap is kept with whether content flanks it; the visibility
+        // of the rules decides which gaps draw (CSS Gaps 1 section 3.4).
+        let columns = occupied.last().map_or(context.column_count, |&last| {
+            context.column_count.max(last + 1)
+        });
+        for column in 0..columns.saturating_sub(1) {
+            let middle = if context.rtl {
+                -context.column_gap / 2.0
+            } else {
+                column_width + context.column_gap / 2.0
+            };
+            let (at, row_top) = row_box(row_index);
+            // The rule of the last row of an outer column that the rows
+            // go on after runs to the end of that column, as in
+            // Chromium.
+            let length = match boxes.breaks {
+                Some(breaks)
+                    if rows
+                        .get(row_index + 1)
+                        .is_some_and(|next| boxes.of(next.start) > at) =>
+                {
+                    row.length.max(breaks.end(at) - row.start)
+                }
+                _ => row.length,
+            };
+            gaps.push(crate::node::RowColumnGap {
+                middle: column_left(column) + middle,
+                top: row_top,
+                length,
+                fragmentainer: tree.fragment_tree.fragments[boxes.records[at].0].fragmentainer,
+                occupied: (occupied.contains(&column), occupied.contains(&(column + 1))),
+                columns: [column, column + 1].map(|column| {
+                    let left = column_left(column);
+                    (left, left + column_width)
+                }),
+            });
         }
     }
     tree.nodes[index].row_column_gaps = Some(gaps);
+    // Row rules go in the gaps between two rows of columns in the same box;
+    // a spanner is a row of its own and has none.
+    let spans = |row: usize| {
+        arrangement
+            .placed
+            .iter()
+            .any(|placed| placed.row == row && items[placed.piece.item].spanner)
+    };
+    let mut row_gaps = Vec::new();
+    for row_index in 1..rows.len() {
+        let (previous_at, previous_top) = row_box(row_index - 1);
+        let (at, top) = row_box(row_index);
+        if at == previous_at && !spans(row_index - 1) && !spans(row_index) {
+            let end = previous_top + rows[row_index - 1].length;
+            row_gaps.push((
+                (end + top) / 2.0,
+                tree.fragment_tree.fragments[boxes.records[at].0].fragmentainer,
+            ));
+        }
+    }
+    tree.nodes[index].column_row_gaps = row_gaps;
     // How far the columns reach, past the container where they overflow it.
     Some(reach)
 }

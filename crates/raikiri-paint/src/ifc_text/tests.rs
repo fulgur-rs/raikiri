@@ -4347,3 +4347,38 @@ mod emphasis_oracle_tests;
 mod first_of_each_tests;
 mod generated_image_piece_tests;
 mod horizontal_emphasis_tests;
+
+/// An absolutely positioned `::before` or `::after` of an inline element is
+/// left out of the text its `background-clip: text` mask is cut to, as its
+/// positioned descendants are, whatever its `display`.
+#[test]
+fn an_out_of_flow_pseudo_element_keeps_a_text_mask_on_the_lines() {
+    for (pseudo, expected) in [
+        ("display:block;position:absolute", true),
+        ("display:inline-block;position:fixed", true),
+        ("display:inline-block", false),
+    ] {
+        let mut doc = Document::new();
+        let html = doc.append_element(Some(0), "html", Some("display:block"));
+        let head = doc.append_element(Some(html), "head", Some("display:none"));
+        let style = doc.append_element(Some(head), "style", None::<&str>);
+        doc.append_text(style, format!("span::before{{content:'B';{pseudo}}}"));
+        let body = doc.append_element(Some(html), "body", Some("display:block"));
+        let root = doc.append_element(
+            Some(body),
+            "div",
+            Some("display:block;font-family:Ahem;font-size:10px;line-height:10px"),
+        );
+        let span = doc.append_element(Some(root), "span", Some("display:inline"));
+        doc.append_text(span, "A");
+        doc.mark_in_document_flags();
+        let rules = build_rule_tree(&doc);
+        let cascade = cascade(&doc, &rules).expect("cascade");
+        lay_out(&mut doc, &cascade);
+        assert_eq!(
+            line_text::paints_all_text_on_lines(&doc, &cascade, span),
+            expected,
+            "{pseudo}"
+        );
+    }
+}

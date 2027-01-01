@@ -2,7 +2,7 @@
 //! receive the laid-out pages in order through a [`PageSink`].
 //!
 //! [`StreamingLayout`] parses each chunk as soon as it is fed. At intervals
-//! starting at [`CHECKPOINT_BYTES`] it lays out the document
+//! based on [`CHECKPOINT_BYTES`] it lays out the document
 //! parsed so far and hands the sink every page that no later input can
 //! change (see the `frontier` module for what makes a page final). The
 //! remaining pages arrive from [`StreamingLayout::finish`]. Content that
@@ -31,7 +31,6 @@ use super::{
     AnchorIndex, DocumentLayout, LayoutOptions, LayoutStatus, Page, RunningElementLayout,
     layout_resumed,
 };
-use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 use crate::document_parse::assemble_with_rules;
 use crate::input::Utf8Feed;
 use crate::open_elements::{HtmlDocumentParser, html_document_parser};
@@ -57,6 +56,7 @@ pub use diagnostics::StreamingDiagnostics;
 
 /// Initial input bytes between layouts of the document parsed so far.
 const CHECKPOINT_BYTES: usize = 64 * 1024;
+const EARLY_HTML_BYTES: usize = 1024;
 const TABLE_WINDOW_ROWS: usize = 512;
 
 /// Every checkpoint cascades the whole document parsed so far, so a fixed
@@ -66,6 +66,30 @@ const TABLE_WINDOW_ROWS: usize = 512;
 /// prefixes then grow geometrically and their total stays below about nine
 /// times the input.
 const CHECKPOINT_GROWTH_DIVISOR: u64 = 8;
+
+// Limit the work between deliveries without changing how pages are laid out.
+fn resume_page_budget(delivered: usize) -> usize {
+    delivered.saturating_add(delivered / 8).clamp(32, 512)
+}
+
+fn next_resume_interval(previous_bytes: u64, from: u32, bytes: u64, delivered: u32) -> usize {
+    let pages = u64::from(delivered - from);
+    let scaled = pages * CHECKPOINT_BYTES as u64;
+    if pages < 8 || bytes > 2 * CHECKPOINT_BYTES as u64 || scaled < 8 * bytes {
+        return 0;
+    }
+    // For dense input keep the usual interval if pages per byte rose
+    // by more than 25% over the preceding input.
+    if scaled > 12 * bytes
+        && u128::from(pages) * u128::from(previous_bytes) * 4
+            > u128::from(from) * u128::from(bytes) * 5
+    {
+        return 0;
+    }
+    let window = resume_page_budget(delivered as usize) as u64;
+    // Leave room for a partial page and small changes in page density.
+    ((window - window / 32) * bytes / pages) as usize
+}
 
 /// A plain body cell with its original document identities.
 #[non_exhaustive]
@@ -264,6 +288,27 @@ pub trait PageSink {
     /// Undo all tentative table pages before ordinary delivery or replay.
     fn discard_staged_table_pages(&mut self) {}
 
+    /// Receive the final margin boxes of an earlier page that used
+    /// `counter(pages)`. Called during [`StreamingLayout::finish`] in page
+    /// order, before delivery of the remaining pages. Only the margins
+    /// are being supplied again. The layout may omit earlier body fragments.
+    ///
+    /// The boxes replace the entire set, since a wider count can move its
+    /// neighbours. Use [`Page::margin_box_running_element`] for running
+    /// content. The page and boxes are borrowed only for this call.
+    ///
+    /// Return `true` to consume this page's boxes and omit them and their
+    /// running elements from [`StreamSummary`]. The default returns `false`
+    /// to collect them for [`Self::finish`]. An error stops delivery and
+    /// is returned as [`RenderError::Io`] without calling [`Self::finish`].
+    fn page_count_margins(
+        &mut self,
+        _page: &Page<'_>,
+        _boxes: &[MarginBox],
+    ) -> std::io::Result<bool> {
+        Ok(false)
+    }
+
     /// Called once after the last page, with values known only at the end.
     ///
     /// Not called when the layout fails or is aborted.
@@ -294,7 +339,8 @@ impl<'a> StreamPage<'a> {
     /// longer, as `symbolic` styles do. Write
     /// [`crate::DeferredSlot::text`] of [`StreamSummary::page_count`] in its
     /// place once [`PageSink::finish`] runs, or draw the page's margin boxes
-    /// from [`StreamSummary::page_count_margin_boxes`] instead. Pages
+    /// in [`PageSink::page_count_margins`] or from
+    /// [`StreamSummary::page_count_margin_boxes`]. Pages
     /// delivered by [`StreamingLayout::finish`] show the real number.
     ///
     /// Nor does such a page know the whole height of a box that continues
@@ -359,6 +405,7 @@ pub struct StreamSummary {
     /// that was delivered with a page count placeholder in its margin boxes,
     /// in page order. The page count can change the size of a margin box and
     /// of its neighbours, so these replace all margin boxes of the page.
+    /// Pages consumed by [`PageSink::page_count_margins`] are omitted.
     pub page_count_margin_boxes: Vec<(u32, Vec<MarginBox>)>,
     /// The running elements that [`Self::page_count_margin_boxes`] show, in
     /// page and box order. Draw them in place of the boxes'
@@ -406,14 +453,20 @@ pub enum StreamStatus<T> {
 /// Feed the document with [`StreamingLayout::feed`] or through
 /// [`std::io::Write`], then call [`StreamingLayout::finish`]. Layout starts
 /// at intervals of 64 KiB and delivers pages no later input can change.
-/// After a successful resume delivering 8 to 12 pages per 64 KiB, the next
-/// interval grows to 128 KiB. In long streams the interval is always at
+/// HTML started with [`StreamingLayout::feed`] also checks for final pages
+/// at 1 KiB unless the prefix contains a potential table. This leaves the
+/// first regular checkpoint at 64 KiB.
+/// After a successful resume delivering at least 8 pages per 64 KiB, the next
+/// interval can grow to 128 KiB depending on recent page density.
+/// In long streams the interval is always at
 /// least an eighth of the input last cascaded, keeping total cascade work
 /// proportional to input size. Style sheets with selectors that depend on later
-/// content (such as `:last-child`) hold every page until the end. Once pages are delivered, later layouts
+/// content (such as `:last-child`), and documents whose generated content
+/// uses `target-counter()` or `target-counters()`, hold every page until the
+/// end. Once pages are delivered, later layouts
 /// usually resume after them, so the content of delivered pages takes no
 /// more layout time or layout memory; the parsed document itself is kept
-/// whole. Documents with running elements or `target-counter()`-style
+/// whole. Documents with `target-counter()`-style
 /// lookups, and pages that begin inside a table, flex, grid or multi-column
 /// container, are laid out from the start each time. Input must be UTF-8.
 /// [`StreamingLayout::new`] parses it as HTML and
@@ -484,14 +537,16 @@ pub struct StreamingLayout<'r, 'a, S> {
     /// Input bytes fed since the last checkpoint.
     unchecked_bytes: usize,
     checkpoint_bytes: usize,
-    combine_checkpoints: bool,
+    resume_interval: usize,
     /// Input bytes that have reached the parser; `input_bytes` also counts
     /// the rest of the chunk being fed.
     parsed_bytes: u64,
     /// Value of `parsed_bytes` when the last checkpoint copied the document.
     cascaded_bytes: u64,
-    /// The style sheets hold selectors that depend on later content, so no
-    /// page is final before the input ends: later checkpoints are skipped.
+    /// The style sheets hold selectors that depend on later content, or
+    /// generated content reads counters at other elements with
+    /// `target-counter()`, so no page is final before the input ends: later
+    /// checkpoints are skipped.
     no_final_pages: bool,
     /// Checkpoints that cascaded the document.
     #[cfg(test)]
@@ -506,9 +561,32 @@ pub struct StreamingLayout<'r, 'a, S> {
     failure: Failure,
 }
 
+/// A fragment's node ID is usually a dense arena index. Keep one bit
+/// per ID, allocating words only where fragments actually occurred.
+#[derive(Default)]
+struct DeliveredNodes {
+    words: FxHashMap<u64, u64>,
+}
+
+impl DeliveredNodes {
+    fn extend(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        for NodeId(id) in nodes {
+            *self.words.entry(id / 64).or_default() |= 1 << (id % 64);
+        }
+    }
+
+    fn contains(&self, NodeId(id): NodeId) -> bool {
+        self.words
+            .get(&(id / 64))
+            .is_some_and(|word| word & (1 << (id % 64)) != 0)
+    }
+}
+
 /// What the pages delivered so far fix for the later layouts of a stream.
 #[derive(Default)]
 struct Progress {
+    #[cfg(feature = "rendering-diagnostics")]
+    history: crate::rendering_diagnostics::StreamHistory,
     /// Pages already handed to the sink.
     delivered: u32,
     /// Node count of the document whose pages were delivered first. Fixed
@@ -523,7 +601,7 @@ struct Progress {
     /// Names of the pages already delivered, in page order.
     page_names: Vec<Option<String>>,
     /// Nodes with a fragment on a page already delivered.
-    delivered_nodes: HashSet<NodeId>,
+    delivered_nodes: DeliveredNodes,
     /// Anchors on the pages already delivered.
     delivered_anchors: AnchorIndex,
     /// Layout-time warnings of earlier layouts, which a resumed layout
@@ -545,6 +623,10 @@ impl Progress {
             .resume
             .as_ref()
             .filter(|_| can_resume(&document, self.late_nodes_from));
+        #[cfg(feature = "rendering-diagnostics")]
+        let mut start = 0;
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| start = work.schedules.len());
         let Some((document, laid_out, mut events)) = settings.layout_without_late_boxes(
             document,
             self.late_nodes_from,
@@ -555,6 +637,17 @@ impl Progress {
         else {
             return Ok(None);
         };
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| {
+            if resume.is_some()
+                && settings.last_resumed.get()
+                && let Some(pass) = work.schedules.get_mut(start)
+            {
+                self.history.observe(pass);
+            } else {
+                self.history.fresh();
+            }
+        });
         drop_delivered_events(&mut events, &self.delivered_nodes);
         let left_out = settings.left_out(&document, resume);
         self.earlier_warnings.record(&laid_out, &left_out);
@@ -747,38 +840,15 @@ fn assemble_resolved(
     limits: &raikiri_traits::RenderLimits,
     rules: Option<&raikiri_style::RuleTree>,
 ) -> Result<HtmlDocument, RenderError> {
-    let mut document = assemble_with_rules(
+    assemble_with_rules(
         uncascaded,
         options,
         limits,
         resources.configured_fonts(),
         resources.configured_border_width_device_scale(),
-        rules,
-    )?;
-    if *media_context == raikiri_style::MediaContext::default() {
-        return Ok(document);
-    }
-    let owned;
-    let rule_tree = match rules {
-        Some(tree) => tree,
-        None => {
-            owned =
-                build_rule_tree_with_limits(&document.uncascaded, &[], &limits.rule_tree_limits())?;
-            &owned
-        }
-    };
-    let mut options = raikiri_style::CascadeOptions::default();
-    options.limits = limits.cascade_limits();
-    options.border_width_device_scale = resources.configured_border_width_device_scale();
-    document.cascade = raikiri_style::cascade_with_options(
-        &document.uncascaded.dom,
-        rule_tree,
         media_context,
-        &first_page_query(),
-        &options,
-    )?;
-
-    Ok(document)
+        rules,
+    )
 }
 
 impl Settings<'_, '_> {
@@ -830,8 +900,13 @@ impl Settings<'_, '_> {
                 &mut self.drawn.borrow_mut(),
             )
         });
-        let forward_dependent =
-            forward_dependent && build_rule_tree(&uncascaded).has_forward_dependent_selectors();
+        // `target-counter()` shows where later content lands, and the
+        // counters it reaches.
+        let asked = forward_dependent;
+        let forward_dependent = asked && {
+            let rules = build_rule_tree(&uncascaded);
+            rules.has_forward_dependent_selectors() || rules.looks_up_target_counters()
+        };
         let mut document = assemble_resolved(
             &self.resources,
             &self.config.media_context,
@@ -852,6 +927,19 @@ impl Settings<'_, '_> {
             let all: Vec<usize> = late.iter().chain(hidden).copied().collect();
             document = self.hide_elements(document, &all)?;
         }
+        // Generated content can also reach `target-counter()` through custom
+        // properties that style attributes set, which no rule shows.
+        let forward_dependent = forward_dependent
+            || (asked && !super::targets::references(document.dom(), &document.cascade).is_empty());
+        // Both passes see this exact snapshot, media context and device scale.
+        // Registered properties, font loading and tighter limits can change
+        // either the result or the error reported by the layout pass.
+        document.reuse_stream_cascade = self.consumer_properties.is_empty()
+            && document.font_faces.is_empty()
+            && self.config.media_context.media_type() == raikiri_style::MediaType::Print
+            && self.config.limits.cascade_limits() == limits.cascade_limits()
+            && self.config.limits.rule_tree_limits() == limits.rule_tree_limits()
+            && document.cascade.viewport_independent();
         Ok(Cascaded {
             document,
             forward_dependent,
@@ -950,6 +1038,8 @@ impl Settings<'_, '_> {
             return Ok(Some((document, laid_out, events)));
         }
         drop(laid_out);
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| work.retries.late_boxes += 1);
         hidden.extend(&late);
         document = self.hide_elements(document, &late)?;
         document
@@ -988,6 +1078,10 @@ impl Settings<'_, '_> {
             #[cfg(test)]
             self.resumed.set(self.resumed.get() + 1);
             return Ok(completed(status, events));
+        }
+        #[cfg(feature = "rendering-diagnostics")]
+        if resume.is_some() {
+            crate::rendering_diagnostics::record(|work| work.retries.resume_rejected += 1);
         }
         self.last_resumed.set(false);
         let (status, events) = self
@@ -1227,7 +1321,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             input_bytes: 0,
             unchecked_bytes: 0,
             checkpoint_bytes: CHECKPOINT_BYTES,
-            combine_checkpoints: false,
+            resume_interval: 0,
             parsed_bytes: 0,
             cascaded_bytes: 0,
             no_final_pages: false,
@@ -1318,9 +1412,59 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         result
     }
 
+    /// Try to deliver final pages before waiting for more input.
+    ///
+    /// This does not end the input, close open elements or commit tentative
+    /// table pages. A possible streaming table keeps its regular selection
+    /// window. Only request this at producer pauses, since laying out a
+    /// growing document after every small write can be expensive.
+    ///
+    /// # Errors
+    ///
+    /// Returns the layout and sink errors of [`Self::feed`]. After an error,
+    /// the stream cannot continue.
+    pub fn flush_pages(&mut self) -> Result<(), RenderError> {
+        if !matches!(self.failure, Failure::None) {
+            return Err(failed_earlier());
+        }
+        if self.aborted
+            || self.no_final_pages
+            || self.table_input.is_some()
+            || self.parsed_bytes == self.cascaded_bytes
+            || self
+                .table_prefix
+                .as_ref()
+                .is_some_and(|p| p.windows(6).any(|w| w.eq_ignore_ascii_case(b"<table")))
+        {
+            return Ok(());
+        }
+        let result = self.checkpoint();
+        if result.is_err() {
+            self.failure = Failure::Reported;
+        } else if self.progress.delivered != 0 {
+            // Table selection replaces the parser. Never replay a prefix
+            // after the sink has received a final page.
+            self.table_prefix = None;
+        }
+        result
+    }
+
     fn feed_selecting_table(&mut self, mut bytes: &[u8]) -> Result<(), RenderError> {
         if self.checkpoint_bytes != CHECKPOINT_BYTES {
             self.table_prefix = None;
+        }
+        // Split at the same byte even if a single feed spans both the
+        // initial layout and table selection. Keep the regular 64 KiB
+        // boundary by leaving unchecked_bytes intact.
+        if let Some(prefix) = &mut self.table_prefix
+            && prefix.len() < EARLY_HTML_BYTES
+            && bytes.len() >= EARLY_HTML_BYTES - prefix.len()
+        {
+            let (first, rest) = bytes.split_at(EARLY_HTML_BYTES - prefix.len());
+            prefix.extend_from_slice(first);
+            self.feed_unchecked(first)?;
+            bytes = rest;
+            self.flush_pages()?;
         }
         if let Some(prefix) = &mut self.table_prefix {
             let take = bytes.len().min(CHECKPOINT_BYTES - prefix.len());
@@ -1335,7 +1479,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         if let Some(input) = &mut self.table_input {
             if !input.feed(bytes)? {
                 let input = self.table_input.take().expect("active table parser");
-                self.replay_table(input.into_replay().map_err(RenderError::Io)?)?;
+                self.replay_table(input.into_replay().map_err(RenderError::Io)?, false)?;
             }
             return Ok(());
         }
@@ -1381,8 +1525,82 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         Ok(())
     }
 
-    fn replay_table(&mut self, mut file: std::fs::File) -> Result<(), RenderError> {
+    /// Before replaying a table at EOF, see whether the first rows already
+    /// hold back the first page. Use the same watch as a regular checkpoint,
+    /// without delivering pages or committing progress from the prefix.
+    fn watch_replayed_table(&mut self) {
+        if self
+            .settings
+            .config
+            .signal
+            .as_ref()
+            .is_some_and(|s| s.is_aborted())
+        {
+            return;
+        }
+        let traced = self.input.traced_handles();
+        // This copy is never recycled. Only a regular checkpoint needs
+        // to start tracking the changes since its snapshot.
+        let parsed = self.input.sink().snapshot();
+        #[cfg(feature = "streaming-diagnostics")]
+        self.record_snapshot(parsed.dom.node_count(), parsed.dom.node_count());
+        let Some(table) = open_html_elements(&parsed.dom, &traced)
+            .into_iter()
+            .find(|&id| parsed.dom.get_node(id).and_then(|node| node.tag_name()) == Some("table"))
+        else {
+            return;
+        };
+        // An incomplete prefix may fail even though the regular checkpoint
+        // succeeds. Keep the latter responsible for reporting errors.
+        let Ok(Cascaded {
+            document,
+            forward_dependent,
+            ..
+        }) = self.settings.cascade(parsed, true, None, &[], &traced)
+        else {
+            return;
+        };
+        let dom = &document.uncascaded.dom;
+        let cascade = &document.cascade;
+        if !cascade
+            .computed
+            .get(table)
+            .is_some_and(|v| v.display == DisplayValue::Table)
+            || stable_frontier(dom, cascade, &traced, forward_dependent) != Frontier::At(table)
+        {
+            return;
+        }
+        // A fragment at the frontier on page zero makes the final page
+        // count zero, even if more sources hold content back.
+        if let Ok(Some((layout, _))) = self.settings.run_layout(&document, None)
+            && layout.pages().next().is_some_and(|page| {
+                page.fragments()
+                    .any(|fragment| fragment.node().0 as usize == table)
+            })
+        {
+            self.input.sink().watch_subtree(table);
+        }
+    }
+
+    fn replay_table(
+        &mut self,
+        mut file: std::fs::File,
+        probe_first_page: bool,
+    ) -> Result<(), RenderError> {
         let mut chunk = [0; 8192];
+        if probe_first_page && !self.no_final_pages {
+            // Probe once near the start of the body. Keep the regular
+            // checkpoint at the same byte even after a long head.
+            let prefix = &mut chunk[..EARLY_HTML_BYTES];
+            for _ in 1..CHECKPOINT_BYTES / EARLY_HTML_BYTES {
+                file.read_exact(prefix).map_err(RenderError::Io)?;
+                self.feed_unchecked(prefix)?;
+                if self.input.sink().has_created_body_candidate() {
+                    self.watch_replayed_table();
+                    break;
+                }
+            }
+        }
         loop {
             let count = file.read(&mut chunk).map_err(RenderError::Io)?;
             if count == 0 {
@@ -1447,18 +1665,27 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
     /// The delivery estimate can extend the interval but never shorten
     /// the geometric growth required by [`CHECKPOINT_GROWTH_DIVISOR`].
     fn checkpoint_interval(&self) -> usize {
-        let base = if self.combine_checkpoints {
-            self.checkpoint_bytes.saturating_mul(2)
-        } else {
-            self.checkpoint_bytes
-        };
+        let base = self.resume_interval.clamp(
+            self.checkpoint_bytes,
+            self.checkpoint_bytes.saturating_mul(2),
+        );
         let grown = self.cascaded_bytes / CHECKPOINT_GROWTH_DIVISOR;
         base.max(usize::try_from(grown).unwrap_or(usize::MAX))
     }
 
+    #[cfg(feature = "streaming-diagnostics")]
+    fn record_snapshot(&self, nodes: usize, copied: usize) {
+        self.settings.diagnostics.update(|mut stats| {
+            stats.snapshot_calls += 1;
+            stats.snapshot_nodes += nodes as u64;
+            stats.snapshot_copied_nodes += copied as u64;
+            stats
+        });
+    }
+
     /// Lay out the document parsed so far and deliver its final pages.
     fn checkpoint(&mut self) -> Result<(), RenderError> {
-        self.combine_checkpoints = false;
+        self.resume_interval = 0;
         // A fired signal stops the stream before any more work, also when
         // this checkpoint would deliver nothing.
         if self
@@ -1505,16 +1732,11 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             .sink()
             .snapshot_reusing(self.recycled_snapshot.take());
         #[cfg(feature = "streaming-diagnostics")]
-        self.settings.diagnostics.update(|mut stats| {
-            let nodes = parsed.dom.node_count() as u64;
-            stats.snapshot_calls += 1;
-            stats.snapshot_nodes += nodes;
-            stats.snapshot_copied_nodes += _copied as u64;
-            stats
-        });
+        self.record_snapshot(parsed.dom.node_count(), _copied);
         // The snapshot copies the whole document: space the next one out
         // as for a cascade.
-        let interval = self.parsed_bytes - self.cascaded_bytes;
+        let previous_bytes = self.cascaded_bytes;
+        let interval = self.parsed_bytes - previous_bytes;
         self.cascaded_bytes = self.parsed_bytes;
         // Layout needs a body to lay out. Until it starts, in a long head for
         // one, no page can be final.
@@ -1556,6 +1778,10 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 self.recycled_snapshot = Some(document.uncascaded.dom);
             }
             return Ok(());
+        }
+        #[cfg(feature = "rendering-diagnostics")]
+        {
+            self.progress.history.bytes = self.parsed_bytes;
         }
         let Some((document, laid_out, events)) = self.progress.lay_out(&self.settings, document)?
         else {
@@ -1601,14 +1827,10 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             self.progress.delivered,
             &self.progress.page_names,
         ) {
-            // Only combine intervals after a successful resume with a fresh
-            // start. Aim for 16 to 24 pages, leaving room in even the
-            // shortest initial schedule. Sparse streams keep their delivery cadence.
-            let pages = u64::from(self.progress.delivered - from);
-            let scaled = pages * CHECKPOINT_BYTES as u64;
-            self.combine_checkpoints = self.settings.last_resumed.get()
-                && interval <= 2 * CHECKPOINT_BYTES as u64
-                && (8 * interval..=12 * interval).contains(&scaled);
+            if self.settings.last_resumed.get() {
+                self.resume_interval =
+                    next_resume_interval(previous_bytes, from, interval, self.progress.delivered);
+            }
             self.progress.resume = Some(point);
         }
         if self.progress.delivered > 0 && self.progress.late_nodes_from.is_none() {
@@ -1661,6 +1883,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
         }
         // A compact table can span several windows before the first checkpoint.
         // At EOF the row count is final, so skip tables that fit in one window.
+        // A table selected during feed has a full checkpoint of replay
+        // bytes. A table first selected here is shorter than that.
+        let full_prefix = self.table_input.is_some();
         self.select_table_prefix(TABLE_WINDOW_ROWS + 1)?;
         if let Some(input) = self.table_input.take() {
             let extra = self.settings.resources.extra_stylesheets();
@@ -1713,7 +1938,11 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                     Ok(StreamStatus::Completed(None)) => {}
                 }
             }
-            self.replay_table(replay)?;
+            self.replay_table(replay, full_prefix)?;
+        }
+        #[cfg(feature = "rendering-diagnostics")]
+        {
+            self.progress.history.bytes = self.parsed_bytes;
         }
         let Self {
             recycled_snapshot,
@@ -1762,7 +1991,9 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             page_count_margin_boxes,
             page_count_running_elements,
             page_count_running_layouts,
-        )) = page_count_margin_boxes(&laid_out, delivered, signal.as_ref())?
+        )) = page_count_margin_boxes(&laid_out, delivered, signal.as_ref(), |page, boxes| {
+            sink.page_count_margins(page, boxes)
+        })?
         else {
             return Ok(StreamStatus::Aborted);
         };
@@ -1911,6 +2142,16 @@ fn stream_table_windows<S: PageSink>(
     } else {
         0
     };
+    let fonts = resources.inline_engine_fonts();
+    let plan_fonts = fonts.generations();
+    let fonts_changed = || plan_fonts != fonts.generations();
+    let replay = || {
+        if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {
+            StreamStatus::Aborted
+        } else {
+            StreamStatus::Completed(None)
+        }
+    };
     // Measurement windows differ only in body rows. Their stylesheet sources,
     // origins and insertion order all come from the same document shell.
     let measured = (|| {
@@ -1968,9 +2209,12 @@ fn stream_table_windows<S: PageSink>(
     let mut initial = None;
     let fixed_ranges =
         columns == WindowColumns::Fixed && sink.validates_fixed_table_sample_ranges();
-    if ((template_styles && measured.is_ok() && sink.wants_table_sample()) || fixed_ranges)
-        && large_table
-    {
+    let sample_requested =
+        (template_styles && measured.is_ok() && sink.wants_table_sample()) || fixed_ranges;
+    if sample_requested && large_table {
+        if fonts_changed() {
+            return Ok(replay());
+        }
         // Start with enough rows for several common page sizes. A denser page
         // can need a full window to establish its repeated-header geometry.
         let mut sample_rows = if fixed_ranges {
@@ -2006,9 +2250,13 @@ fn stream_table_windows<S: PageSink>(
             let middle = body_rows(sample.page_at(1));
             (2..sample.pages().len() - 1).any(|p| body_rows(sample.page_at(p)) != middle)
         };
+        // A sink may register fonts while asking for a sample, accepting
+        // staged pages or discarding them. Never use a stale sample to
+        // lay out another window or to commit a completed table.
+        let invalid = || needs_replay.get() || fonts_changed();
         let mut whole_sample = false;
         if (fixed_ranges || measured_ranges)
-            && !needs_replay.get()
+            && !invalid()
             && sample.pages().len() >= 3
             && sample.pages().all(|p| p.margin_boxes().is_empty())
         {
@@ -2017,6 +2265,7 @@ fn stream_table_windows<S: PageSink>(
                 && sink.wants_direct_table()
                 && sink.validates_wrapped_cells()
                 && !variable_sample()
+                && !invalid()
                 && sample.pages().map(body_rows).sum::<usize>() == sample_rows
                 && let Some(status) = stage_whole_table(
                     windows,
@@ -2024,17 +2273,21 @@ fn stream_table_windows<S: PageSink>(
                     &sample,
                     page_limit,
                     config.signal.as_ref(),
+                    invalid,
                     S::stage_direct_table,
                 )?
             {
                 return Ok(status);
+            }
+            if invalid() {
+                return Ok(replay());
             }
             let options = mixed_table::MixedTableOptions {
                 fixed_ranges,
                 window_size: window_size.get(),
                 page_limit,
                 signal: config.signal.as_ref(),
-                needs_replay: &needs_replay,
+                needs_replay: &invalid,
             };
             let result = mixed_table::stage(windows, sink, &sample, options, render);
             if config.signal.as_ref().is_some_and(|s| s.is_aborted()) {
@@ -2055,6 +2308,7 @@ fn stream_table_windows<S: PageSink>(
             && fixed_ranges
             && !needs_replay.get()
             && sink.validates_wrapped_cells()
+            && !invalid()
             && variable_sample()
             && sample.pages().map(body_rows).sum::<usize>() == sample_rows
             && let Some(status) = stage_whole_table(
@@ -2063,12 +2317,13 @@ fn stream_table_windows<S: PageSink>(
                 &sample,
                 page_limit,
                 config.signal.as_ref(),
+                invalid,
                 S::stage_variable_table,
             )?
         {
             return Ok(status);
         }
-        if !needs_replay.get()
+        if !invalid()
             && (whole_sample
                 || (windows
                     .preferred_width()
@@ -2084,7 +2339,7 @@ fn stream_table_windows<S: PageSink>(
                 .document(start..windows.len())
                 .map_err(ParseError::Io)?;
             let (_, ending) = render(ending_shell)?;
-            if !needs_replay.get()
+            if !invalid()
                 && ending.pages().len() == 2
                 && ending.pages().all(|page| page.margin_boxes().is_empty())
                 && body_rows(ending.page_at(0)) == first
@@ -2107,6 +2362,7 @@ fn stream_table_windows<S: PageSink>(
                     && let Ok(Some(count)) = result
                     && count == expected_pages
                     && rows.next == rows.row_count()
+                    && !invalid()
                 {
                     return Ok(StreamStatus::Completed(Some(count)));
                 }
@@ -2121,6 +2377,11 @@ fn stream_table_windows<S: PageSink>(
         if sample_rows == window_size.get() {
             initial = Some((row_nodes, sample));
         }
+    }
+    // A declined sample may have changed the fonts used for both the
+    // measured columns and the first window. No pages have been delivered.
+    if fonts_changed() {
+        return Ok(replay());
     }
     windows.discard_glyph_records();
     let mut stage_failed = false;
@@ -2157,7 +2418,12 @@ fn stream_table_windows<S: PageSink>(
                     stats
                 });
                 match result {
-                    Ok(true) => staged = next,
+                    Ok(true) => {
+                        staged = next;
+                        if fonts_changed() {
+                            return Ok(std::ops::ControlFlow::Break(()));
+                        }
+                    }
                     Ok(false) => {
                         staging = false;
                         break;
@@ -2168,7 +2434,13 @@ fn stream_table_windows<S: PageSink>(
                     }
                 }
             }
-            Ok(())
+            // A stale column width can make the next window exceed the
+            // page limit even when the table fits with the current fonts.
+            Ok(if fonts_changed() {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            })
         })
     });
     if stage_failed
@@ -2183,7 +2455,7 @@ fn stream_table_windows<S: PageSink>(
     });
     let plan = match plan {
         Ok(Some(plan)) => plan,
-        Ok(None) => return Ok(StreamStatus::Completed(None)),
+        Ok(None) => return Ok(replay()),
         Err(RenderError::Layout(raikiri_traits::LayoutError::Aborted)) => {
             return Ok(StreamStatus::Aborted);
         }
@@ -2194,8 +2466,11 @@ fn stream_table_windows<S: PageSink>(
         stats.table_plans += 1;
         stats
     });
-    if needs_replay.get() {
-        return Ok(StreamStatus::Completed(None));
+    // A sink may change shared fonts when declining or discarding staged
+    // pages. Both column widths and page ranges may now be stale. All
+    // staged pages have been discarded before restarting from the input.
+    if needs_replay.get() || (!staging && fonts_changed()) {
+        return Ok(replay());
     }
     #[cfg(feature = "streaming-diagnostics")]
     let started = std::time::Instant::now();
@@ -2242,6 +2517,7 @@ fn stage_whole_table<S: PageSink>(
     sample: &DocumentLayout,
     page_limit: u32,
     signal: Option<&raikiri_traits::AbortSignal>,
+    invalid: impl Fn() -> bool,
     stage: impl FnOnce(
         &mut S,
         &DocumentLayout,
@@ -2265,6 +2541,7 @@ fn stage_whole_table<S: PageSink>(
         && count <= page_limit
         && count as usize <= rows.row_count()
         && rows.next == rows.row_count()
+        && !invalid()
     {
         return Ok(Some(StreamStatus::Completed(Some(count))));
     }
@@ -2369,7 +2646,7 @@ fn deliver_table_windows<S: PageSink>(
 fn deliver<S: PageSink>(
     sink: &mut S,
     laid_out: &DocumentLayout,
-    by_page: &mut [Vec<ConsumerPropertyEvent>],
+    by_page: &mut PageEvents,
     delivered: &mut u32,
     until: u32,
     page_count_placeholder: Option<u32>,
@@ -2388,7 +2665,11 @@ fn deliver<S: PageSink>(
             layout: laid_out,
             page: view,
         };
-        let events = std::mem::take(&mut by_page[index as usize]);
+        let events = if by_page.is_empty() {
+            Vec::new()
+        } else {
+            by_page.remove(&(index as usize)).unwrap_or_default()
+        };
         sink.page(page, events).map_err(RenderError::Io)?;
         *delivered += 1;
     }
@@ -2415,6 +2696,7 @@ fn page_count_margin_boxes(
     laid_out: &DocumentLayout,
     delivered: u32,
     signal: Option<&raikiri_traits::AbortSignal>,
+    mut consume: impl FnMut(&Page<'_>, &[MarginBox]) -> std::io::Result<bool>,
 ) -> Result<Option<RebuiltMarginBoxes>, RenderError> {
     let mut boxes = Vec::new();
     let mut running = Vec::new();
@@ -2434,6 +2716,13 @@ fn page_count_margin_boxes(
             .any(|margin_box| !margin_box.deferred.is_empty());
         if deferred {
             let margin_boxes = page.margin_boxes();
+            let consumed = consume(&page, &margin_boxes).map_err(RenderError::Io)?;
+            if signal.is_some_and(|signal| signal.is_aborted()) {
+                return Ok(None);
+            }
+            if consumed {
+                continue;
+            }
             for (position, margin_box) in margin_boxes.iter().enumerate() {
                 if let Some(element) =
                     page.owned_margin_box_running_element(margin_box, &mut layouts)?
@@ -2586,9 +2875,12 @@ fn failed_earlier() -> RenderError {
 /// the page of their first fragment carried them. A resumed layout leaves
 /// out their fragments on those pages, so its first fragment of an element
 /// that continues past them is not the element's first.
-fn drop_delivered_events(events: &mut Vec<ConsumerPropertyEvent>, delivered: &HashSet<NodeId>) {
-    events.retain(|event| !delivered.contains(&event.node_id));
+fn drop_delivered_events(events: &mut Vec<ConsumerPropertyEvent>, delivered: &DeliveredNodes) {
+    events.retain(|event| !delivered.contains(event.node_id));
 }
+
+// A checkpoint can cover thousands of pages without a single event.
+type PageEvents = FxHashMap<usize, Vec<ConsumerPropertyEvent>>;
 
 /// Bucket `events` by the page of each element's first fragment. Events of
 /// elements without fragments come back separately. Document order is kept
@@ -2596,22 +2888,34 @@ fn drop_delivered_events(events: &mut Vec<ConsumerPropertyEvent>, delivered: &Ha
 fn events_by_first_page(
     laid_out: &DocumentLayout,
     events: Vec<ConsumerPropertyEvent>,
-) -> (Vec<Vec<ConsumerPropertyEvent>>, Vec<ConsumerPropertyEvent>) {
-    let page_count = laid_out.page_count() as usize;
-    let mut by_page = vec![Vec::new(); page_count];
+) -> (PageEvents, Vec<ConsumerPropertyEvent>) {
+    let mut by_page = PageEvents::default();
     let mut unplaced = Vec::new();
     if events.is_empty() {
         return (by_page, unplaced);
     }
-    let mut first_page = HashMap::<NodeId, usize>::new();
-    for index in 0..page_count {
-        for fragment in laid_out.page_at(index).fragments() {
-            first_page.entry(fragment.node()).or_insert(index);
+
+    // Index only nodes requested by consumers. A node can have several
+    // properties and fragments; all its events belong to its first page.
+    let mut first_page = FxHashMap::default();
+    for event in &events {
+        first_page.insert(event.node_id, None);
+    }
+    let mut remaining = first_page.len();
+    'pages: for (index, page) in laid_out.pages().enumerate() {
+        for fragment in page.fragments() {
+            if let Some(slot @ None) = first_page.get_mut(&fragment.node()) {
+                *slot = Some(index);
+                remaining -= 1;
+                if remaining == 0 {
+                    break 'pages;
+                }
+            }
         }
     }
     for event in events {
-        match first_page.get(&event.node_id) {
-            Some(&index) => by_page[index].push(event),
+        match first_page[&event.node_id] {
+            Some(index) => by_page.entry(index).or_default().push(event),
             None => unplaced.push(event),
         }
     }

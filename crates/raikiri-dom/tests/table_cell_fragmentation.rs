@@ -7,6 +7,7 @@ use raikiri_html::{
 use raikiri_traits::{LayoutConfig, PageDefaults};
 
 struct Rendered {
+    pages: usize,
     lines: Vec<(String, usize, f32)>,
     boxes: Vec<(String, usize, f32, f32)>,
 }
@@ -54,7 +55,11 @@ fn render(body: &str) -> Rendered {
             }
         }
     }
-    Rendered { lines, boxes }
+    Rendered {
+        pages: result.pages().count(),
+        lines,
+        boxes,
+    }
 }
 
 #[test]
@@ -177,4 +182,134 @@ fn a_fitted_cell_keeps_its_border_box_origin_and_continuation_height() {
             .collect::<Vec<_>>();
         assert_eq!(boxes, [(1, 60.0, 40.0), (2, 0.0, 5.0)], "{id}");
     }
+}
+
+fn nested_table_rows(avoid: bool) -> Rendered {
+    let mut html = String::from(
+        "<style>@page { size: 100mm 60mm; margin: 5mm }
+         body { margin: 0; font: 12px/14px Ahem }
+         table { border-collapse: collapse; width: 100% }
+         td, th { border: 1px solid black; padding: 2px; vertical-align: top }</style>
+         <table><thead><tr><th>Outer</th><th>Detail</th></tr></thead><tbody>",
+    );
+    for label in ["a", "b", "c"] {
+        let style = if avoid { "break-inside:avoid" } else { "" };
+        html.push_str(&format!(
+            "<tr id=r{label}><td>{label}</td><td id=d{label}><table style='{style}'>"
+        ));
+        for i in 1..=5 {
+            html.push_str(&format!("<tr><td>{label}{i}</td></tr>"));
+        }
+        html.push_str("</table></td></tr>");
+    }
+    html.push_str("</tbody></table>");
+    render(&html)
+}
+
+#[test]
+fn nested_table_rows_continue_below_the_repeated_outer_header() {
+    let output = nested_table_rows(false);
+    assert_eq!(output.pages, 2);
+    for (label, pages) in [("a", [0; 5]), ("b", [0, 0, 0, 1, 1]), ("c", [1; 5])] {
+        for (i, page) in pages.into_iter().enumerate() {
+            let text = format!("{label}{}", i + 1);
+            let actual = matching(&output.lines, &text);
+            assert_eq!(actual.len(), 1, "{text}");
+            assert_eq!(actual[0].0, page, "{text}");
+        }
+    }
+    let headers = matching(&output.lines, "Outer");
+    assert_eq!(headers.len(), 2);
+    assert_eq!(headers[1].0, 1);
+    assert!(matching(&output.lines, "b4")[0].1 >= headers[1].1 + 18.99);
+    // The continuing cell ends where the next outer row starts.
+    let fragment = |id: &str| {
+        output
+            .boxes
+            .iter()
+            .find(|(name, page, _, _)| name == id && *page == 1)
+            .unwrap()
+    };
+    let (_, _, top, height) = fragment("db");
+    assert!((top + height - fragment("rc").2).abs() < 0.001);
+}
+
+#[test]
+fn nested_table_rows_stay_together_when_the_inner_table_avoids_breaks() {
+    let output = nested_table_rows(true);
+    assert_eq!(output.pages, 3);
+    assert_eq!(matching(&output.lines, "b1")[0].0, 1);
+    assert_eq!(matching(&output.lines, "c1")[0].0, 2);
+}
+
+#[test]
+fn nested_table_rows_exact_boundary() {
+    let output = render("<style>table{border-spacing:0}td,th{padding:0;vertical-align:top;font:10px/20px Ahem}</style>
+        <table><thead><tr><th>H</th></tr></thead><tr><td><table>
+        <tr><td>A</td></tr><tr><td>B</td></tr><tr><td>C</td></tr>
+        <tr><td>D</td></tr><tr><td>E</td></tr></table></td></tr></table>");
+    let headers = matching(&output.lines, "H");
+    assert_eq!(headers.len(), 2);
+    assert_eq!(matching(&output.lines, "D")[0].0, 0);
+    assert_eq!(matching(&output.lines, "E"), [(1, headers[1].1 + 20.0)]);
+}
+
+#[test]
+fn nested_table_rows_need_room_for_the_first_inner_row() {
+    for (lead, first_page) in [(75, 0), (85, 1)] {
+        let output = render(&format!(
+            "<style>table{{border-spacing:0}}td{{padding:0;vertical-align:top;font:10px/20px Ahem}}</style>
+             <div style='height:{lead}px'></div><table><tr><td><table>
+             <tr><td>A</td></tr><tr><td>B</td></tr></table></td><td>X</td></tr></table>"
+        ));
+        assert_eq!(matching(&output.lines, "A")[0].0, first_page);
+        assert_eq!(matching(&output.lines, "X")[0].0, first_page);
+        assert_eq!(matching(&output.lines, "B")[0].0, 1);
+    }
+}
+
+#[test]
+fn nested_table_rows_respect_the_inner_group_and_skip_empty_rows() {
+    for (style, first_page) in [("", 0), ("break-inside:avoid", 1)] {
+        let output = render(&format!(
+            "<style>table{{border-spacing:0}}td{{padding:0;vertical-align:top;font:10px/20px Ahem}}</style>
+             <div style='height:75px'></div><table><tr><td><table>
+             <tbody style='{style}'><tr></tr><tr><td>A</td></tr><tr><td>B</td></tr></tbody>
+             </table></td></tr></table>"
+        ));
+        assert_eq!(matching(&output.lines, "A")[0].0, first_page);
+        assert_eq!(matching(&output.lines, "B")[0].0, 1);
+    }
+}
+
+#[test]
+fn nested_table_rows_do_not_split_at_unsupported_boundaries() {
+    for inner in [
+        "<table><caption>A</caption><tr><td>B</td></tr></table>",
+        "<table><tr><td rowspan=2>A</td><td>X</td></tr><tr><td>B</td></tr></table>",
+        "<div style='display:table'><div style='display:table-cell'>A</div>
+         <div style='display:table-row'><div style='display:table-cell'>B</div></div></div>",
+        "<table style='padding-bottom:10px'><tr><td>A</td></tr></table>",
+    ] {
+        let output = render(&format!(
+            "<style>table{{border-spacing:0}}td,div,caption{{padding:0;vertical-align:top;font:10px/20px Ahem}}</style>
+             <div style='height:75px'></div><table><tr><td>{inner}</td></tr></table>"
+        ));
+        assert_eq!(matching(&output.lines, "A")[0].0, 1, "{inner}");
+    }
+}
+
+#[test]
+fn nested_table_rows_leave_room_for_the_repeated_outer_footer() {
+    let output = render(
+        "<style>table{border-spacing:0}td{padding:0;vertical-align:top;font:10px/20px Ahem}</style>
+        <table><tbody><tr><td><table>
+        <tr><td>A</td></tr><tr><td>B</td></tr><tr><td>C</td></tr>
+        <tr><td>D</td></tr><tr><td>E</td></tr><tr><td>F</td></tr>
+        </table></td></tr></tbody><tfoot><tr><td>Z</td></tr></tfoot></table>",
+    );
+    assert_eq!(matching(&output.lines, "E")[0].0, 1);
+    let footers = matching(&output.lines, "Z");
+    assert_eq!(footers.len(), 2);
+    assert_eq!(footers[0].1, matching(&output.lines, "D")[0].1 + 20.0);
 }

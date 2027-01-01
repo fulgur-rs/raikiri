@@ -56,7 +56,7 @@ pub(super) fn parse_contextual_color(
 ///
 /// A bare `currentcolor` keyword stays `None`, because the border, outline and
 /// text-decoration color types already keep that keyword until painting.
-fn contextual_color_components(source: &str) -> Vec<Option<SmolStr>> {
+pub(super) fn contextual_color_components(source: &str) -> Vec<Option<SmolStr>> {
     let mut parser_input = ParserInput::new(source);
     let mut parser = Parser::new(&mut parser_input);
     let mut components = Vec::new();
@@ -268,9 +268,17 @@ pub(crate) fn parse_color(input: &mut Parser<'_, '_>) -> Option<CssColor> {
 /// The parser has no document/UA color context, so preserve their syntactic
 /// validity and use a deterministic black/white approximation for the bounded
 /// `CssColor` model.
+///
+/// CSS Color 4 §6.2.1 "Deprecated System Colors"
+/// <https://www.w3.org/TR/css-color-4/#deprecated-system-colors> keeps the
+/// legacy keywords valid and requires each to compute to the same value as
+/// its replacement system color, so they are resolved through
+/// [`deprecated_system_color_replacement`] first.
 fn parse_system_color(name: &str) -> Option<CssColor> {
+    let lower = name.to_ascii_lowercase();
+    let name = deprecated_system_color_replacement(&lower).unwrap_or(&lower);
     let is_system = matches!(
-        name.to_ascii_lowercase().as_str(),
+        name,
         "activetext"
             | "buttonborder"
             | "buttonface"
@@ -295,7 +303,7 @@ fn parse_system_color(name: &str) -> Option<CssColor> {
         return None;
     }
     let light = matches!(
-        name.to_ascii_lowercase().as_str(),
+        name,
         "buttonface" | "canvas" | "field" | "highlighttext" | "marktext" | "selecteditemtext"
     );
     Some(if light {
@@ -307,6 +315,22 @@ fn parse_system_color(name: &str) -> Option<CssColor> {
         }
     } else {
         CssColor::BLACK
+    })
+}
+
+/// Replacement for a deprecated system color keyword (lowercase input), per
+/// the table in CSS Color 4 §6.2.1
+/// <https://www.w3.org/TR/css-color-4/#deprecated-system-colors>.
+fn deprecated_system_color_replacement(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "activeborder" | "inactiveborder" | "threeddarkshadow" | "threedhighlight"
+        | "threedlightshadow" | "threedshadow" | "windowframe" => "buttonborder",
+        "activecaption" | "appworkspace" | "background" | "inactivecaption" | "infobackground"
+        | "menu" | "scrollbar" | "window" => "canvas",
+        "buttonhighlight" | "buttonshadow" | "threedface" => "buttonface",
+        "captiontext" | "infotext" | "menutext" | "windowtext" => "canvastext",
+        "inactivecaptiontext" => "graytext",
+        _ => return None,
     })
 }
 

@@ -307,9 +307,9 @@ fn aggregate_response_budget_is_shared_by_parse_and_font_loading() {
     };
 
     let requests = network.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].kind, ResourceKind::ExternalStylesheet);
-    assert_eq!(requests[1].kind, ResourceKind::Font);
+    assert_eq!(requests[0].max_response_bytes, Some(1));
     assert!(summary.warnings().iter().any(|warning| matches!(
         warning.kind,
         WarningKind::ResourceLimitExceeded {

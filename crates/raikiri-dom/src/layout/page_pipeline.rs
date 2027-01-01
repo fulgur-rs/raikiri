@@ -16,11 +16,13 @@ mod leading_margins;
 mod line_ranges;
 mod link_events;
 mod margin_clearance;
+mod margin_rooms;
 pub(super) mod normal_block_shifts;
 mod oversized_edges;
 mod page_start;
 mod pagination_state;
 mod positioned_flow;
+mod row_spacing;
 mod sibling_adjacency;
 mod sibling_shifts;
 mod source_walk;
@@ -50,7 +52,7 @@ use crate::node::FormattingContext;
 use crate::page_projection::records::OverflowClipSource;
 use raikiri_layout_style::values::{BoxSizing, MaybeResolve, Position, ResolveOrZero};
 use raikiri_traits::{PaintInsets, PaintRect};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 type ProjectedSlices = (
@@ -1157,11 +1159,15 @@ fn orthogonal_flex_container(
     root: usize,
     node_id: usize,
 ) -> bool {
+    let node = &document.nodes[node_id];
+    if node.formatting_context != FormattingContext::Flex
+        || node.used_writing_mode.is_vertical()
+            == document.nodes[root].used_writing_mode.is_vertical()
+    {
+        return false;
+    }
     let style = document.pagination_style(node_id);
-    document.nodes[node_id].formatting_context == FormattingContext::Flex
-        && (style.flex_direction_is_row() || style.flex_wraps())
-        && document.nodes[node_id].used_writing_mode.is_vertical()
-            != document.nodes[root].used_writing_mode.is_vertical()
+    style.flex_direction_is_row() || style.flex_wraps()
 }
 
 /// Whether `node_id` is a flex container with an item whose top or bottom
@@ -1194,9 +1200,18 @@ fn unpaginated_content_overflow(
     cascade: &CascadeResult,
     root: usize,
     page_area_height: f32,
+    margin_parents: &mut Vec<usize>,
 ) -> HashMap<usize, f32> {
     document
         .preorder(root)
+        // Only a parent with at least two children can have a gap between
+        // them. Record tree order here, before the flex filters, but read
+        // their positions only after leading margins have been truncated.
+        .inspect(|&id| {
+            if id != root && document.nodes[id].children.len() >= 2 {
+                margin_parents.push(id);
+            }
+        })
         .filter(|&node_id| {
             (orthogonal_flex_container(document, root, node_id)
                 || has_negative_item_margin(document, node_id)
@@ -1253,8 +1268,13 @@ fn scale_percent_widths(
                 continue;
             }
             let page_index = page_origins.page_index_for_y(current_abs_y(document, node_id));
+            let index = if control.tail == PageTail::Sides && page_widths.len() >= 3 {
+                page_side_slot(page_index as usize, page_widths.len())
+            } else {
+                page_index as usize
+            };
             let Some(target_width) = page_widths
-                .get(page_index as usize)
+                .get(index)
                 .copied()
                 .filter(|width| width.is_finite() && *width > 0.0)
             else {
@@ -1751,21 +1771,44 @@ fn prepare_page_root(
     if document.ifc.is_none() {
         document.set_font_collection(crate::fonts::system_font_collection());
     }
+    let screen = !paged && !document.has_window_ids();
+    let state = document
+        .ifc
+        .as_mut()
+        .expect("font collection installed above");
+    if screen {
+        state.screen.get_or_insert_default();
+    } else {
+        state.screen = None;
+    }
     crate::text_control::resolve_text_control_sizes(document, cascade);
 
     document.fragment_tree.clear();
     document.column_rules.clear();
     document.sticky_offsets.clear();
-    for state in document
-        .nodes
-        .iter_mut()
-        .filter_map(crate::node::Node::written_state)
-    {
-        state.multicol_groups.clear();
-        state.multicol_rows.clear();
-        state.vertical_column_gaps.clear();
-        state.row_column_gaps = None;
+    // Test the previous bridge, not the new cascade: the last container
+    // may have lost its columns, leaving groups and gaps to discard.
+    if std::mem::take(&mut document.may_have_column_results) {
+        for state in document
+            .nodes
+            .iter_mut()
+            .filter_map(crate::node::Node::written_state)
+        {
+            state.multicol_groups.clear();
+            state.multicol_rows.clear();
+            state.vertical_column_gaps.clear();
+            state.row_column_gaps = None;
+            state.column_row_gaps.clear();
+        }
     }
+    #[cfg(test)]
+    assert!(document.nodes.iter().all(|node| {
+        node.multicol_groups.is_empty()
+            && node.multicol_rows.is_empty()
+            && node.vertical_column_gaps.is_empty()
+            && node.row_column_gaps.is_none()
+            && node.column_row_gaps.is_empty()
+    }));
 
     let (icb, available_space, content_width, content_height, body_id) = document
         .with_style_preparation_batch(|document| {
@@ -1969,6 +2012,9 @@ pub struct PageImageOptions<'a> {
 }
 
 /// Borrowed settings for [`layout_pages_with_options`].
+///
+/// [`PageLayoutControl::with_page_sides`] can repeat the last pair of sizes
+/// in place of the default tail rules below.
 #[derive(Default)]
 #[doc(hidden)]
 pub struct PageLayoutOptions<'a> {
@@ -2002,6 +2048,14 @@ pub struct PageLayoutControl<'a> {
     abort_check: Option<&'a dyn Fn() -> bool>,
     truncate_at_page_limit: bool,
     page_limit_reached: Cell<bool>,
+    tail: PageTail,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageTail {
+    Fixed,
+    Cumulative,
+    Sides,
 }
 
 impl<'a> PageLayoutControl<'a> {
@@ -2012,6 +2066,7 @@ impl<'a> PageLayoutControl<'a> {
             abort_check: None,
             truncate_at_page_limit: false,
             page_limit_reached: Cell::new(false),
+            tail: PageTail::Fixed,
         }
     }
 
@@ -2027,7 +2082,31 @@ impl<'a> PageLayoutControl<'a> {
             abort_check: None,
             truncate_at_page_limit: true,
             page_limit_reached: Cell::new(false),
+            tail: PageTail::Fixed,
         }
+    }
+
+    /// Maximum additional boundaries cached for a schedule. Limit a
+    /// distant coordinate lookup to 64 KiB of extra origins per paginator.
+    pub const MAX_CUMULATIVE_STEPS: usize = 16_384;
+
+    /// Extend a nonempty page schedule by adding its final step on demand,
+    /// matching the rounding of an explicit schedule. Callers must confirm
+    /// longer tails than [`Self::MAX_CUMULATIVE_STEPS`] with explicit steps.
+    pub fn with_cumulative_tail(mut self) -> Self {
+        self.tail = PageTail::Cumulative;
+        self
+    }
+
+    /// Keep the explicit schedule and repeat its last two entries. A
+    /// schedule of first, left and right sizes then alternates left and
+    /// right. Apply this rule to widths and heights independently when
+    /// at least three entries are present. Shorter schedules keep the
+    /// default behavior. Confirm a longer tail than
+    /// [`Self::MAX_CUMULATIVE_STEPS`] with an explicit schedule.
+    pub fn with_page_sides(mut self) -> Self {
+        self.tail = PageTail::Sides;
+        self
     }
 
     /// Check for cancellation while collecting and producing page candidates.
@@ -2105,10 +2184,20 @@ impl Default for PageLayoutControl<'_> {
     }
 }
 
+fn page_side_slot(page: usize, scheduled: usize) -> usize {
+    if page < scheduled {
+        page
+    } else {
+        scheduled - 2 + (page - scheduled) % 2
+    }
+}
+
 struct PageOrigins {
     fixed_step: f32,
+    repeat_sides: bool,
     scheduled_steps: Vec<f32>,
     scheduled_origins: Vec<f32>,
+    tail: Option<RefCell<Vec<f32>>>,
 }
 
 impl PageOrigins {
@@ -2133,14 +2222,36 @@ impl PageOrigins {
         let fixed_step = scheduled_steps.last().copied().unwrap_or(fixed_step);
         Self {
             fixed_step,
+            repeat_sides: false,
             scheduled_steps,
             scheduled_origins,
+            tail: None,
         }
     }
 
+    fn with_tail(mut self, tail: PageTail) -> Self {
+        let n = self.scheduled_steps.len();
+        self.repeat_sides = tail == PageTail::Sides && n >= 3;
+        if self.repeat_sides {
+            // Use the mean only for the initial page-index estimate. The
+            // boundary checks below use each actual step, including ties.
+            self.fixed_step = self.scheduled_steps[n - 2].midpoint(self.scheduled_steps[n - 1]);
+        }
+        if self.repeat_sides || (tail == PageTail::Cumulative && !self.scheduled_steps.is_empty()) {
+            self.tail = Some(RefCell::default());
+        }
+        self
+    }
+
     fn step_at(&self, page_index: u32) -> f32 {
+        let page = page_index as usize;
+        let index = if self.repeat_sides {
+            page_side_slot(page, self.scheduled_steps.len())
+        } else {
+            page
+        };
         self.scheduled_steps
-            .get(page_index as usize)
+            .get(index)
             .copied()
             .unwrap_or(self.fixed_step)
     }
@@ -2155,7 +2266,42 @@ impl PageOrigins {
         }
         let scheduled_pages = self.scheduled_steps.len();
         let scheduled_end = self.scheduled_origins[scheduled_pages];
-        scheduled_end + (index - scheduled_pages) as f32 * self.fixed_step
+        let extra = index - scheduled_pages;
+        let Some(tail) = &self.tail else {
+            return scheduled_end + extra as f32 * self.fixed_step;
+        };
+        let mut tail = tail.borrow_mut();
+        let needed = extra.min(PageLayoutControl::MAX_CUMULATIVE_STEPS);
+        while tail.len() < needed {
+            let last = tail.last().copied().unwrap_or(scheduled_end);
+            let step = if self.repeat_sides {
+                self.scheduled_steps[page_side_slot(scheduled_pages + tail.len(), scheduled_pages)]
+            } else {
+                self.fixed_step
+            };
+            tail.push(last + step);
+        }
+        if needed == extra {
+            return tail[needed - 1];
+        }
+        // Extrapolate from the last cached boundary to keep lookups monotone.
+        if self.repeat_sides {
+            // Distant probes must not allocate one entry per page. Count
+            // complete pairs and the possible final unmatched step.
+            let left = f64::from(self.scheduled_steps[scheduled_pages - 2]);
+            let right = f64::from(self.scheduled_steps[scheduled_pages - 1]);
+            let remaining = extra - needed;
+            let pairs = (remaining / 2) as f64 * (left + right);
+            let last = if remaining.is_multiple_of(2) {
+                0.0
+            } else {
+                f64::from(
+                    self.scheduled_steps[page_side_slot(scheduled_pages + needed, scheduled_pages)],
+                )
+            };
+            return (f64::from(tail[needed - 1]) + pairs + last) as f32;
+        }
+        tail[needed - 1] + (extra - needed) as f32 * self.fixed_step
     }
 
     fn page_index_for_y(&self, y: f32) -> u32 {
@@ -2346,6 +2492,13 @@ impl PageOrigins {
         if !end.is_finite() || end <= 0.0 {
             return 0;
         }
+        if self.repeat_sides {
+            // Adjacent origins can round to the same coordinate when one
+            // side is very small. Find the first unadjusted boundary at
+            // or after this end before testing the preceding page for
+            // rounding, just as an explicit schedule does.
+            return self.correct_page_index_for_end(self.page_index_for_y(end.next_down()), end);
+        }
         if self.scheduled_steps.is_empty() {
             let tail_page = (f64::from(end) / f64::from(self.fixed_step)).ceil() - 1.0;
             return self
@@ -2419,6 +2572,17 @@ impl PageOrigins {
     ) -> u32 {
         let mut low = 0_u64;
         let mut high = u64::from(u32::MAX) + 1;
+        if let Some(tail) = &self.tail {
+            // Bracket the result locally. Starting halfway through the u32
+            // range would fill the whole cache on a one-page correction.
+            let limit = high;
+            high = (self.scheduled_steps.len() + tail.borrow().len()) as u64;
+            high = high.clamp(1, limit);
+            while high < limit && !matches(self, (high - 1) as u32, value) {
+                low = high;
+                high = (2 * high).min(limit);
+            }
+        }
         while low < high {
             let middle = low + (high - low) / 2;
             if matches(self, middle as u32, value) {
@@ -3617,7 +3781,7 @@ pub(crate) fn project_slices_with_control(
             text_roots,
             BTreeMap::new(),
             Vec::new(),
-            ParagraphCache::new(),
+            ParagraphCache::default(),
             work.remaining(),
         ));
     };
@@ -5410,6 +5574,8 @@ fn layout_pages_core(
     let mut break_top_nodes = HashSet::new();
     let mut break_top_growths = 0;
     let mut break_top_settled = None;
+    #[cfg(feature = "rendering-diagnostics")]
+    let mut retry_causes = (false, false);
     while attempts
         < 3 + page_filled_origins.len()
             + spanning_origins.len()
@@ -5420,6 +5586,15 @@ fn layout_pages_core(
             + line_extent_floats.len()
             + line_gap_growths.min(MAX_LINE_GAP_ATTEMPTS)
     {
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| {
+            work.pagination_attempts += 1;
+            if attempts != 0 {
+                work.pagination_retries += 1;
+                work.column_retries += u64::from(retry_causes.0);
+                work.float_retries += u64::from(retry_causes.1);
+            }
+        });
         attempts += 1;
         let mut next = layout_pages_attempt(
             document,
@@ -5472,6 +5647,16 @@ fn layout_pages_core(
             && next.page_filled_origins == page_filled_origins
             && next.spanner_growth == spanner_growth;
         flow_retries += usize::from(settled_apart_from_flows);
+        #[cfg(feature = "rendering-diagnostics")]
+        {
+            retry_causes = (
+                next.moved_columns
+                    || next.spanning_origins != spanning_origins
+                    || next.page_filled_origins != page_filled_origins
+                    || next.spanner_growth != spanner_growth,
+                next.resumptions != resumptions,
+            );
+        }
         unpaged_plain_columns |= next.moved_columns;
         resumptions = next.resumptions;
         spanning_origins = next.spanning_origins;
@@ -6001,15 +6186,21 @@ fn paginate_flow(
     // Keep the scheduled inline size identical to the first layout pass.
     let content_width = insets.page_area_width(margins, page_box);
     let content_height = insets.page_area_height(margins, page_box);
-    let mut unpaginated_overflow =
-        unpaginated_content_overflow(document, cascade, body_id, content_height);
+    let mut margin_parents = Vec::new();
+    let mut unpaginated_overflow = unpaginated_content_overflow(
+        document,
+        cascade,
+        body_id,
+        content_height,
+        &mut margin_parents,
+    );
     let positioned_owner_heights = positioned_flow::owner_heights(document);
     let fixed_page_step = fixed_page_step(content_height, page_box.height);
     // A page-size/margin change can make the fragmentainer height vary by
     // page.  The default API supplies no schedule and therefore follows the
     // fixed first-page height used historically.
     let page_step = fixed_page_step;
-    let page_origins = PageOrigins::new(page_steps, fixed_page_step);
+    let page_origins = PageOrigins::new(page_steps, fixed_page_step).with_tail(control.tail);
     let page_step_at = |page_index: u32| page_origins.step_at(page_index);
     let page_origin = |page_index: u32| page_origins.origin(page_index);
     let page_index_for_y = |y: f32| page_origins.page_index_for_y(y);
@@ -6047,11 +6238,15 @@ fn paginate_flow(
         })
         .map(|(id, _)| (current_abs_y(document, id), id))
         .collect();
+    // Revisit the current tree if spanning columns are being repaginated.
+    let margin_parents = spanning_owners.is_empty().then_some(margin_parents);
     spanning_owners.sort_by(|a, b| a.0.total_cmp(&b.0));
     // Fragment records change for every owner; they are installed together
     // once all owners are paginated.
     let mut fragment_edits = FragmentEdits::new(&document.fragment_tree);
     document.context.spanner_column_slack.clear();
+    document.table_objects.cut_bottom_spacing.clear();
+    document.table_objects.row_ends.get_mut().clear();
     document.context.planned_spanners.clear();
     // So are the moves of the boxes after each owner, which are applied to a
     // parent's children before they are read.
@@ -6234,7 +6429,14 @@ fn paginate_flow(
     );
     state.track_outer_owners(&positioned_owner_heights);
     state.sibling_margins.preceding_bottoms = preceding_bottoms;
-    state.margin_rooms = truncatable_margin_rooms(document, cascade, body_id, &edges_breaks);
+    state.margin_rooms = margin_rooms::collect(
+        document,
+        cascade,
+        body_id,
+        margin_parents.as_deref(),
+        &edges_breaks,
+    );
+    drop(margin_parents);
     let env = FlowEnv {
         cascade,
         body_id,
@@ -6480,8 +6682,8 @@ fn note_fixed_static_page_origins(
                 && node.is_in_document()
                 && node.display() != DisplayValue::None
                 && node.position() == &PositionValue::Fixed
-                && inset_is_auto(&cascade.computed[id].top)
-                && inset_is_auto(&cascade.computed[id].bottom)
+                && inset_is_auto(&document.layout_key_computed(cascade, id).top)
+                && inset_is_auto(&document.layout_key_computed(cascade, id).bottom)
         })
         .filter_map(|id| {
             let origin =
@@ -9087,7 +9289,8 @@ impl AvoidedBreaks {
         // A row that breaks leaves room for the footer's copy on the page it
         // leaves, the last body row too: the footer's source follows only its
         // last fragment.
-        let footer_copy = table_headers.footer_copy_height(node_id);
+        // A nested row must also clear the footer of the enclosing table.
+        let footer_copy = table_headers.footer_copy_height(node_id) + cell_footer;
         let table_row_lead = self.row_leads.get(&node_id).copied().unwrap_or(0.0);
         // The last row of a table moves to the next page with the edges that
         // close the table when they do not fit after it.
@@ -9129,7 +9332,7 @@ impl AvoidedBreaks {
                         flow_y,
                         page_end - footer_copy,
                     ) && (repeated_header_height + repeated_footer_height <= 0.001
-                        || table_cell_fragments::lines_carry_row_break(
+                        || table_cell_fragments::content_carries_row_break(
                             document,
                             cascade,
                             body_id,
@@ -9260,7 +9463,11 @@ fn cell_footer_room(
     }
     pagination_state::cell_row(document, node_id)
         .map(|row| table_headers.footer_copy_height(row))
-        .filter(|&footer| footer > 0.001 && moves_reach_cell_row(document, node_id))
+        .filter(|&footer| {
+            footer > 0.001
+                && (moves_reach_cell_row(document, node_id)
+                    || nested_row_table(document, node_id).is_some())
+        })
         .map_or(0.0, |footer| footer - 0.001)
 }
 
@@ -9356,9 +9563,9 @@ fn sibling_renders(document: &Document, sibling: usize) -> bool {
     let node = &document.nodes[sibling];
     match node.kind() {
         NodeKind::Element => {
-            node.is_in_document()
+            node.display() != DisplayValue::None
+                && node.is_in_document()
                 && !node.is_unrendered_html_element()
-                && node.display() != DisplayValue::None
         }
         _ => node
             .text_content()
@@ -9399,14 +9606,18 @@ fn first_box_ancestor_at_start(
         .layout_ancestors(block)
         .take_while(|&id| id != body_id)
     {
-        // A float moves apart from the boxes around it.
-        if renders_before_child(document, parent, child)
+        // A resumed layout can start with thousands of hidden siblings.
+        // Check geometry first there. Otherwise a single sibling often
+        // rules out the move before any coordinates need to be read.
+        let contents = document.nodes[parent].display() == DisplayValue::Contents;
+        let defer_scan = !document.skipped_displays.is_empty() && !contents;
+        if (!defer_scan && renders_before_child(document, parent, child))
             || is_floating_box_for_pagination(document, cascade, child)
         {
             break;
         }
-        child = parent;
-        if document.nodes[parent].display() == DisplayValue::Contents {
+        if contents {
+            child = parent;
             continue;
         }
         // Flow candidates follow their layout parents; carry the current top
@@ -9424,14 +9635,6 @@ fn first_box_ancestor_at_start(
             child_top - document.pagination_local_y(box_child)
         };
         let child_start = child_top;
-        // Where the flow puts the child below the parent's edges, without the
-        // relative offset that only paints it elsewhere.
-        let child_flow_start =
-            child_start - layout_relative_offset_y(document, cascade, body_id, box_child);
-        // The margin above the child, with those that collapse up through it.
-        let child_margin = collapsed_margin_above(document, cascade, box_child).max(0.0);
-        box_child = parent;
-        child_top = parent_top;
         let layout = &document.nodes[parent].layout;
         let has_edges = layout.border.top != 0.0 || layout.padding.top != 0.0;
         // A box that establishes an independent formatting context keeps the
@@ -9445,6 +9648,9 @@ fn first_box_ancestor_at_start(
             // ancestor starts the page at its place in the normal flow. A
             // child that clearance put further down than its margin leaves a
             // gap after the edges, and the page breaks in that gap (Chromium).
+            let child_flow_start =
+                child_start - layout_relative_offset_y(document, cascade, body_id, box_child);
+            let child_margin = collapsed_margin_above(document, cascade, box_child).max(0.0);
             let content_top = parent_top + layout.border.top + layout.padding.top;
             is_plain_block_box(document, parent)
                 && child_flow_start - content_top <= child_margin + 0.01
@@ -9453,9 +9659,12 @@ fn first_box_ancestor_at_start(
         } else {
             (parent_top - child_start).abs() <= 0.01
         };
-        if !moves_with_block {
+        if !moves_with_block || (defer_scan && renders_before_child(document, parent, child)) {
             break;
         }
+        child_top = parent_top;
+        box_child = parent;
+        child = parent;
         moved = parent;
     }
     moved
@@ -9559,12 +9768,14 @@ pub(super) fn cloned_block_insets(
     document
         .inclusive_ancestors(block)
         .filter(|&id| {
+            let node = &document.nodes[id];
+            if !node.clones_box_decorations || node.size_containment.height {
+                return false;
+            }
             let block_axis = document.block_axis(id);
             let min_height = block_axis.min_height();
-            document.nodes[id].clones_box_decorations
-                && block_axis.height().is_auto()
+            block_axis.height().is_auto()
                 && (min_height.is_auto() || style_dimension_length(min_height.into()) == Some(0.0))
-                && !document.nodes[id].size_containment.height
         })
         .fold((0.0, 0.0), |(top, bottom), id| {
             let layout = document.nodes[id].layout;
@@ -9977,7 +10188,7 @@ fn has_explicit_block_axis_inset(
     if document.nodes[node_id].kind() != NodeKind::Element {
         return false;
     }
-    let computed = &cascade.computed[node_id];
+    let computed = document.layout_key_computed(cascade, node_id);
     matches!(
         document.nodes[node_id].position(),
         PositionValue::Absolute | PositionValue::Fixed
@@ -9994,7 +10205,7 @@ fn is_top_anchored_out_of_flow(
     node_id: usize,
 ) -> bool {
     has_explicit_block_axis_inset(document, cascade, node_id) && {
-        let computed = &cascade.computed[node_id];
+        let computed = document.layout_key_computed(cascade, node_id);
         // A percentage resolves against the height of the containing block,
         // which the moved lines can grow, and so can a `calc()` that has one.
         let top_is_a_length = matches!(&computed.top, ComputedLengthPercentageOrAuto::Px(_));
@@ -10874,17 +11085,33 @@ fn adjoining_margin_extremes(
     {
         return own;
     }
-    let mut boxes = Vec::new();
-    for &child in document.nodes[id].children.iter().rev() {
-        push_in_flow_boxes_rev(document, cascade, child, &mut boxes);
-    }
-    // The boxes in the order the edge meets them: `boxes` runs from the last
-    // in-flow box to the first.
-    if start {
-        boxes.reverse();
-    }
+    // Walk inward only until a box stops margin collapse. Save the rest
+    // of a sibling list only when descending through display: contents.
+    let mut children = document.nodes[id].children.as_slice();
+    let mut pending = Vec::new();
+    let boxes = std::iter::from_fn(|| {
+        loop {
+            while children.is_empty() {
+                children = pending.pop()?;
+            }
+            let (&child, rest) = if start {
+                children.split_first()?
+            } else {
+                children.split_last()?
+            };
+            children = rest;
+            match sibling_adjacency::flow_box(document, cascade, child) {
+                sibling_adjacency::FlowBox::Skip | sibling_adjacency::FlowBox::Phantom => {}
+                sibling_adjacency::FlowBox::Contents => {
+                    pending.push(children);
+                    children = document.nodes[child].children.as_slice();
+                }
+                sibling_adjacency::FlowBox::Box => return Some(child),
+            }
+        }
+    });
     let (mut positive, mut negative) = own;
-    for (index, child) in boxes.into_iter().enumerate() {
+    for (index, child) in boxes.enumerate() {
         let child_layout = &document.nodes[child].layout;
         // A box with used clearance may have been put below a float, which
         // keeps its margin from adjoining this edge once an earlier box is
@@ -11255,23 +11482,28 @@ pub(in crate::layout) fn border_box_height_bounds(
     block: usize,
 ) -> (f32, f32) {
     let block_axis = document.block_axis(block);
-    // A bound that does not resolve behaves as `0` for `min-height` and as
-    // `none` for `max-height`.
-    let min = border_box_length(document, block, |basis| {
-        resolve_length_percentage_auto(block_axis.min_height(), basis)
-    })
-    .unwrap_or(0.0);
+    // Auto never resolves, so it needs neither the containing block's
+    // definite height nor the box-sizing adjustment.
+    let bound = |value: LengthPercentageAuto| {
+        if value.is_auto() {
+            return None;
+        }
+        border_box_length(document, block, |basis| {
+            resolve_length_percentage_auto(value, basis)
+        })
+    };
+    let min = bound(block_axis.min_height()).unwrap_or(0.0);
     // A content keyword maximum that sets the height follows the content
     // across breaks (see `content_keyword_bounds`), up to the `height` it
     // holds the box under.
     let (_, max_keyword) = content_keyword_bounds(document, block);
-    let max = border_box_length(document, block, |basis| {
-        if max_keyword {
+    let max = if max_keyword {
+        border_box_length(document, block, |basis| {
             resolve_dimension(block_axis.height(), basis)
-        } else {
-            resolve_length_percentage_auto(block_axis.max_height(), basis)
-        }
-    })
+        })
+    } else {
+        bound(block_axis.max_height())
+    }
     .unwrap_or(f32::INFINITY)
     .max(min);
     (min, max)
@@ -15877,59 +16109,6 @@ fn push_flow_items(
             items.push(child);
         }
     }
-}
-
-/// For each block below `body_id` whose height follows its content, the
-/// block size of the margins inside it that a page edge may truncate (CSS
-/// Fragmentation 3 §5.2): those between its in-flow children, the margin
-/// above its edges (see [`margin_above_edges`]), and those inside the blocks
-/// in it whose heights follow their content too. A truncated margin reaches
-/// no page of its own: the content and the edges around it reach the pages
-/// the block runs on to, and no more than its min-height leaves. Flex and
-/// grid items keep their margins whole.
-fn truncatable_margin_rooms(
-    document: &super::context::LayoutSession<'_>,
-    cascade: &CascadeResult,
-    body_id: usize,
-    edges_breaks: &[candidates::EdgesBreak],
-) -> HashMap<usize, f32> {
-    let mut rooms: HashMap<usize, f32> = edges_breaks
-        .iter()
-        .map(|found| (found.node_id, found.margin_above - found.margin_kept))
-        .filter(|&(_, room)| room > 0.0)
-        .collect();
-    let order: Vec<_> = document.preorder(body_id).collect();
-    // Whether each box lies in a flex or grid container, found top down.
-    let mut in_items = vec![false; document.nodes.len()];
-    for &node_id in &order {
-        in_items[node_id] = document
-            .parent_of(node_id)
-            .is_some_and(|parent| in_items[parent] || is_flex_or_grid(document, parent));
-    }
-    for &node_id in order.iter().rev() {
-        let follows = node_id != body_id
-            && !in_items[node_id]
-            && (height_follows_content(document, node_id)
-                || min_height_left_behind(document, node_id));
-        if !follows {
-            rooms.remove(&node_id);
-            continue;
-        }
-        let gaps = margins_between_children(document, cascade, body_id, node_id);
-        // The block keeps its min-height whatever the cuts inside it take.
-        let (min_height, _) = border_box_height_bounds(document, node_id);
-        let room = (rooms.get(&node_id).copied().unwrap_or(0.0) + gaps)
-            .min(document.nodes[node_id].layout.size.height - min_height);
-        if room <= 0.0 {
-            rooms.remove(&node_id);
-            continue;
-        }
-        rooms.insert(node_id, room);
-        if let Some(parent) = document.parent_of(node_id) {
-            *rooms.entry(parent).or_default() += room;
-        }
-    }
-    rooms
 }
 
 /// The block size of the margins between the in-flow children of the block
@@ -21237,7 +21416,7 @@ fn make_room_for_caption_header(
         .headers
         .get_mut(&header_id)
         .expect("prepared header");
-    let copy = header.height + header.gap + closing;
+    let copy = header.copy_height(0.0) + closing;
     if header.placements.contains_key(&current_page)
         || copy + height > page_origins.step_at(current_page) + 0.001
     {
@@ -21247,7 +21426,9 @@ fn make_room_for_caption_header(
     let top = origin + header.relative_offset;
     let delta = (top + copy - caption_y).max(0.0);
     materialize_y(document, caption, caption_y + delta);
-    header.placements.insert(current_page, (origin, top));
+    header
+        .placements
+        .insert(current_page, (origin, top + header.top_outset));
     delta
 }
 
@@ -21264,6 +21445,7 @@ fn make_room_for_header_copy(
     let Some(&header_id) = table_headers.rows.get(&row) else {
         return 0.0;
     };
+    let copy = table_headers.repeated_height_before(row);
     let header = table_headers
         .headers
         .get_mut(&header_id)
@@ -21277,7 +21459,8 @@ fn make_room_for_header_copy(
         {
             // The first header belongs with the first body row, even
             // when the remaining space cannot fit both intact.
-            let top = page_origins.origin(current_page) + header.relative_offset;
+            let top =
+                page_origins.origin(current_page) + header.relative_offset + header.top_outset;
             let table_y = current_abs_y(document, header.table);
             materialize_y(document, header.table, table_y + top - header.source_y);
             materialize_y(document, header_id, top);
@@ -21290,14 +21473,15 @@ fn make_room_for_header_copy(
     // Chromium does, so the copy goes on the page whenever it fits there.
     let step = page_origins.step_at(current_page);
     if !header.placements.contains_key(&current_page)
-        && (header.height + header.gap + height <= step + 0.001
-            || header.height + header.gap < step)
+        && (copy + height <= step + 0.001 || copy < step)
     {
         let origin = page_origins.origin(current_page);
         let top = origin + header.relative_offset;
-        let delta = (top + header.height + header.gap - row_y).max(0.0);
+        let delta = (top + copy - row_y).max(0.0);
         materialize_table_row_y(document, row, row_y + delta);
-        header.placements.insert(current_page, (origin, top));
+        header
+            .placements
+            .insert(current_page, (origin, top + header.top_outset));
         return delta;
     }
     0.0
@@ -21373,13 +21557,13 @@ fn place_table_footer(
                 .find(|header| !header.footer && header.table == table)
                 .filter(|header| {
                     !header.placements.contains_key(&page)
-                        && header.height + header.gap + fits <= page_origins.step_at(page) + 0.001
+                        && header.copy_height(0.0) + fits <= page_origins.step_at(page) + 0.001
                 })
             {
                 header
                     .placements
-                    .insert(page, (y, y + header.relative_offset));
-                y += header.height + header.gap;
+                    .insert(page, (y, y + header.relative_offset + header.top_outset));
+                y += header.copy_height(0.0);
             }
         }
     }
@@ -21450,7 +21634,7 @@ fn place_repeated_table_footers(
                 let y = if group.footer {
                     origin + page_origins.step_at(page) - group.gap - group.height
                 } else {
-                    origin
+                    origin + group.top_outset
                 };
                 group
                     .placements
@@ -22413,7 +22597,10 @@ fn move_box_for_transition(
         owner.direct_body
     });
     let nested_block = !direct_body && moves_in_flow_down;
-    if page_overflow && nested_block && moves_reach_cell_row(document, holder) {
+    let nested_row = !forced_transition
+        && candidate.context.is_table_row()
+        && nested_row_table(document, holder).is_some();
+    if nested_block && (nested_row || page_overflow && moves_reach_cell_row(document, holder)) {
         // A box moved out of a page in a table cell takes the content after
         // it along, and its row grows to hold it, as for a forced break
         // there; the cells beside it stay.
@@ -24473,7 +24660,7 @@ fn shift_columns_after_spanner(
         .flatten()
         .skip(first_rule)
     {
-        rule.y += delta;
+        rule.rect.y += delta;
     }
     // The spanner's record holds the content that a break inside it moved;
     // a spanner that moved whole keeps its height.
@@ -25714,7 +25901,13 @@ fn shift_flow_after(
     // How far `child` has grown in all, when a table grew on earlier breaks
     // too: its stored height leaves all of that growth out.
     let mut child_total = None;
-    let mut walk = AncestorCursor::new(document.parent_of(node_id), ParentRelation::Source);
+    if let Some(table) = nested_row_table(document, node_id) {
+        // Later inner rows follow the page flow. Pass the gap before the
+        // moved row up from the table so the outer cell grows with it.
+        child = table;
+        child_total = Some(shifts.grow_box(table, flow_delta));
+    }
+    let mut walk = AncestorCursor::new(document.parent_of(child), ParentRelation::Source);
     while let Some(parent) = walk.current().filter(|&parent| parent != body_id) {
         // An absolutely positioned box is out of the flow: a break inside it
         // moves what follows inside it, and the flow past it gives the shift
@@ -26149,6 +26342,18 @@ fn table_in_float_block_flow(
                 document.nodes[id].display() == DisplayValue::Contents
                     || breaks_through_block_flow(document, cascade, id)
             })
+}
+
+// Only a block table in the flow of a cell can pass a row move to that cell.
+fn nested_row_table(document: &super::context::LayoutSession<'_>, row: usize) -> Option<usize> {
+    if document.nodes[row].display() != DisplayValue::TableRow {
+        return None;
+    }
+    let table = document.table_of_row(row)?;
+    let boundary = document.table_parts_boundary(table);
+    (document.nodes[table].display() == DisplayValue::Table
+        && moves_reach_cell_row(document, boundary))
+    .then_some(boundary)
 }
 
 /// Whether a box or text moved down from `node_id` reaches the row of a

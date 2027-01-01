@@ -290,6 +290,15 @@ pub struct Document {
     /// whether the pseudo-element is `::after`, and the index of the image
     /// among the images of its `content` list.
     content_images: HashMap<usize, Arc<ElementImages>>,
+    /// Decoded `shape-outside` images of floats and their natural
+    /// dimensions, by element.
+    shape_images: HashMap<
+        usize,
+        (
+            Arc<raikiri_traits::DecodedImage>,
+            raikiri_traits::ImageIntrinsicSize,
+        ),
+    >,
     /// The natural dimensions of the images that page-margin boxes show with
     /// `content: url()`, by authored URL; see
     /// [`Document::prepare_margin_box_images`]. Margin boxes are laid out per
@@ -433,8 +442,13 @@ pub struct Document {
     stylesheets: Vec<(Cow<'static, str>, StylesheetKind)>,
     /// Fragments emitted by the active multicol strategy for this layout pass.
     pub(crate) fragment_tree: FragmentTree,
+    /// A bridge has installed columns since the last clearing of the
+    /// per-node results. A later bridge may remove the style before that
+    /// clearing, so only the page pipeline consumes this flag.
+    pub(crate) may_have_column_results: bool,
     /// Column rules retained from final placements, relative to each owner.
-    pub(crate) column_rules: std::collections::BTreeMap<usize, Vec<raikiri_traits::PaintRect>>,
+    pub(crate) column_rules:
+        std::collections::BTreeMap<usize, Vec<crate::gap_decorations::GapRuleRect>>,
     /// HTML5 quirks mode for this whole document. Default
     /// [`QuirksMode::NoQuirks`] (matching the type's own `#[default]`) for
     /// `Document`s built by hand (raikiri-dom unit tests, raikiri-paint
@@ -451,6 +465,9 @@ pub struct Document {
     /// between printing and showing on screen (see
     /// [`Document::set_fragmentation_media`]).
     fragmentation_media: raikiri_style::MediaType,
+    /// The counters at the targets of `target-counter()` and
+    /// `target-counters()` (see [`Document::set_target_values`]).
+    target_values: Option<std::sync::Arc<crate::TargetValues>>,
     /// The document base URL (HTML §2.4.1), against which paint resolves
     /// the relative `url()` values left in computed values, such as those
     /// of a `style` attribute.
@@ -480,7 +497,17 @@ impl Document {
         self.normal_line_height = Some(crate::normal_line_height::EngineNormalLineHeight::source(
             fonts.clone(),
         ));
-        self.ifc = Some(crate::layout::ifc::root::IfcState::new(fonts, limits));
+        let mut state = crate::layout::ifc::root::IfcState::new(fonts, limits);
+        // A browser flush can install the same fonts again. The paragraphs
+        // themselves check both font generations before reuse.
+        if let Some(previous) = &mut self.ifc
+            && previous.screen.is_some()
+            && previous.limits == state.limits
+            && previous.fonts.layer_handle().id() == state.fonts.layer_handle().id()
+        {
+            state.screen = previous.screen.take();
+        }
+        self.ifc = Some(state);
         self.layout_dirty = true;
         self.oof_coordinates.clear();
         self.fixed_static_page_origins.clear();
@@ -589,12 +616,15 @@ impl Document {
     /// paragraphs, and so does turning this off. A cascade changed in place
     /// keeps its generation, so it must not be passed to a later pass while
     /// this is on. Off by default; no effect without the inline engine.
+    /// Single-page layout also checks individual text inputs across cascades.
+    /// Turning retention off drops any such saved inputs as well.
     #[doc(hidden)]
     pub fn set_ifc_retain_paragraphs(&mut self, retain: bool) {
         if let Some(state) = self.ifc.as_mut() {
             state.retain_paragraphs = retain;
             if !retain {
                 state.retained = None;
+                state.screen = None;
             }
         }
     }
@@ -604,6 +634,7 @@ impl Document {
     pub(crate) fn drop_retained_paragraphs(&mut self) {
         if let Some(state) = self.ifc.as_mut() {
             state.retained = None;
+            state.window_paragraphs = None;
         }
     }
 
@@ -649,6 +680,7 @@ impl Document {
             list_marker_images: Default::default(),
             outside_marker_leading: Default::default(),
             content_images: Default::default(),
+            shape_images: Default::default(),
             margin_box_images: Default::default(),
             counter_snapshot_cache: std::sync::OnceLock::new(),
             compact_counter_snapshot_cache: std::sync::OnceLock::new(),
@@ -683,9 +715,11 @@ impl Document {
             flags_dirty: false,
             stylesheets: Vec::new(),
             fragment_tree: FragmentTree::default(),
+            may_have_column_results: false,
             column_rules: std::collections::BTreeMap::new(),
             quirks_mode: QuirksMode::default(),
             fragmentation_media: raikiri_style::MediaType::Print,
+            target_values: None,
             base_url: None,
         }
     }
@@ -913,9 +947,8 @@ impl Document {
         // itself from parent.children and move its children to the parent's end.
         // This is the tail-append counterpart of insert_child_before's splice.
         if matches!(self.nodes[child].data, NodeData::DocumentFragment) {
-            // Follow the drain + extend pattern of reparent_children. The fragment
-            // itself is absent from `parent.children` (see contract test (c)).
-            let moved: Vec<usize> = self.nodes[child].children.drain(..).collect();
+            // Only the children move into the parent (see contract test (c)).
+            let moved = std::mem::take(&mut self.nodes[child].children);
             self.nodes[parent].children.extend(moved.iter().copied());
             for moved_child in moved {
                 if let Some(node) = self.nodes.get_mut(moved_child) {
@@ -981,9 +1014,7 @@ impl Document {
         // itself from parent.children and splice its children in source order at
         // `before`. This is the positional counterpart of attach_child's append.
         if matches!(self.nodes[child].data, NodeData::DocumentFragment) {
-            // Drain fragment children (move semantics); collect() ends the borrow
-            // before the later &mut borrow of parent.children.
-            let moved: Vec<usize> = self.nodes[child].children.drain(..).collect();
+            let moved = std::mem::take(&mut self.nodes[child].children);
             let kids = &mut self.nodes[parent].children;
             let pos = kids.iter().rposition(|&c| c == before).unwrap_or_else(|| {
                 // The html5ever TreeSink contract rules this out. Panic on a
@@ -1210,7 +1241,7 @@ impl Document {
     pub fn reparent_children(&mut self, from: usize, to: usize) {
         self.reset_stylesheet_source(from);
         self.reset_stylesheet_source(to);
-        let moved: Vec<usize> = self.nodes[from].children.drain(..).collect();
+        let moved = std::mem::take(&mut self.nodes[from].children);
         self.nodes[to].children.extend(moved.iter().copied());
         for moved_child in moved {
             if let Some(node) = self.nodes.get_mut(moved_child) {
@@ -2202,6 +2233,7 @@ impl Document {
             list_marker_images,
             outside_marker_leading: _,
             content_images,
+            shape_images,
             margin_box_images,
             counter_snapshot_cache: _,
             compact_counter_snapshot_cache: _,
@@ -2237,9 +2269,11 @@ impl Document {
             box_style_data: _,
             layout_cache_context: _,
             fragment_tree: _,
+            may_have_column_results: _,
             column_rules: _,
             quirks_mode,
             fragmentation_media,
+            target_values,
             base_url,
         } = self;
 
@@ -2255,7 +2289,9 @@ impl Document {
                 let source = &arena.as_slice()[old];
                 let mut node = Node::new_document();
                 node.data = source.data.clone();
-                if let Some(element) = node.data.as_element_mut() {
+                if let Some(element) = node.data.as_element_mut()
+                    && element.template_contents.is_some()
+                {
                     element.template_contents = None;
                 }
                 node.flags = source.flags;
@@ -2285,6 +2321,7 @@ impl Document {
         document.fix_up_focus();
         document.list_marker_images = remap_keys(list_marker_images, nodes);
         document.content_images = remap_keys(content_images, nodes);
+        document.shape_images = remap_keys(shape_images, nodes);
         document.margin_box_images = margin_box_images.clone();
         document.canvas_bitmap_bytes = CanvasBitmapByteCount(None);
         document.ifc = ifc.clone();
@@ -2292,6 +2329,7 @@ impl Document {
         document.stylesheets = stylesheets.clone();
         document.quirks_mode = *quirks_mode;
         document.fragmentation_media = *fragmentation_media;
+        document.target_values = target_values.clone();
         document.base_url = base_url.clone();
         document.layout_dirty = true;
         document.flags_dirty = true;
@@ -3355,6 +3393,27 @@ impl Document {
         self.fragmentation_media
     }
 
+    /// Set the counters that `target-counter()` and `target-counters()` read
+    /// at the elements their URLs name, as an earlier layout of this document
+    /// found them. Without values these functions generate nothing.
+    pub fn set_target_values(&mut self, values: Option<std::sync::Arc<crate::TargetValues>>) {
+        if self.target_values != values {
+            self.target_values = values;
+            // Generated text can change without a new element cascade.
+            self.drop_retained_paragraphs();
+            self.layout_dirty = true;
+        }
+    }
+
+    /// The values set with [`Document::set_target_values`].
+    pub fn target_values(&self) -> Option<&crate::TargetValues> {
+        self.target_values.as_deref()
+    }
+
+    pub(crate) fn shared_target_values(&self) -> Option<&std::sync::Arc<crate::TargetValues>> {
+        self.target_values.as_ref()
+    }
+
     // ─── base URL ───────────────────
 
     /// Set the document base URL. The raikiri-html parse sets the effective
@@ -3442,6 +3501,28 @@ fn source_over(source: [u8; 4], destination: [u8; 4]) -> [u8; 4] {
 }
 
 /// The entries of `map` for `nodes`, keyed by position in `nodes`.
+/// The content-box size of an element whose `width` and `height` are fixed
+/// lengths, if both are.
+fn fixed_content_size(cv: &raikiri_style::ComputedValues) -> Option<(f64, f64)> {
+    use raikiri_style::property::BoxSizing;
+    use raikiri_style::resolve::ComputedLengthPercentageOrAuto as Size;
+    let (Size::Px(width), Size::Px(height)) = (&cv.width, &cv.height) else {
+        return None;
+    };
+    let (mut width, mut height) = (*width, *height);
+    if cv.box_sizing == BoxSizing::BorderBox {
+        let edge = |padding: &raikiri_style::resolve::ComputedPadding,
+                    border: &raikiri_style::resolve::ComputedBorder| {
+            padding.resolve(0.0) + border.width().px()
+        };
+        width -=
+            edge(&cv.padding.left, &cv.border.left) + edge(&cv.padding.right, &cv.border.right);
+        height -=
+            edge(&cv.padding.top, &cv.border.top) + edge(&cv.padding.bottom, &cv.border.bottom);
+    }
+    (width > 0.0 && height > 0.0).then_some((f64::from(width), f64::from(height)))
+}
+
 fn remap_keys<V: Clone>(
     map: &std::collections::HashMap<usize, V>,
     nodes: &[usize],
@@ -3466,6 +3547,20 @@ impl Default for Document {
 mod tests;
 
 impl Document {
+    /// The decoded `shape-outside` image of the float `element` and its
+    /// natural dimensions, if one was prepared.
+    pub(crate) fn shape_image(
+        &self,
+        element: usize,
+    ) -> Option<(
+        &raikiri_traits::DecodedImage,
+        raikiri_traits::ImageIntrinsicSize,
+    )> {
+        self.shape_images
+            .get(&element)
+            .map(|(image, natural)| (&**image, *natural))
+    }
+
     /// Prepare image markers and the images of in-flow `::before` and
     /// `::after` content before layout from already resolved pixels.
     /// A failed marker image keeps the text fallback; explicit `::marker`
@@ -3496,6 +3591,7 @@ impl Document {
         self.drop_retained_paragraphs();
         self.list_marker_images.clear();
         self.content_images.clear();
+        self.shape_images.clear();
         let mut variants =
             HashMap::<(url::Url, u32, u32), Arc<raikiri_traits::DecodedImage>>::new();
         let mut allocations = std::collections::HashSet::new();
@@ -3708,6 +3804,41 @@ impl Document {
                         raster,
                     },
                 );
+            }
+        }
+        // The image of a float's `shape-outside` is decoded at its concrete
+        // object size against the default object size; layout sizes it
+        // against the float's content box (CSS Shapes 1 §4.1).
+        for (element, cv) in cascade.computed.iter().enumerate() {
+            let mut request = || {
+                use raikiri_style::property::{FloatValue, ShapeOutside};
+                let ShapeOutside::Image(image) = &cv.shape_outside else {
+                    return None;
+                };
+                (cv.float != FloatValue::None).then_some(())?;
+                let url = image
+                    .url()
+                    .and_then(|raw| crate::image_url::authored_image_url(raw, base_url))?;
+                let intrinsic = source.intrinsic_size(&url)?.at_density(image.density());
+                // A missing natural dimension comes from the ratio or the
+                // default object size (CSS Images 3 §5.3): the float's
+                // content box when its size is fixed, so that an image with
+                // no viewBox keeps its lengths.
+                let (width, height) = crate::image_geometry::default_sized_object(
+                    intrinsic,
+                    fixed_content_size(cv).unwrap_or((
+                        f64::from(crate::image_geometry::DEFAULT_OBJECT_SIZE.0),
+                        f64::from(crate::image_geometry::DEFAULT_OBJECT_SIZE.1),
+                    )),
+                );
+                let size = raikiri_traits::ImageRasterSize {
+                    width: (width as f32).max(1.0),
+                    height: (height as f32).max(1.0),
+                };
+                decode(&url, size).map(|pixels| (pixels, intrinsic))
+            };
+            if let Some(image) = request() {
+                self.shape_images.insert(element, image);
             }
         }
         // The first page's margin boxes can show images too. Boxes of other

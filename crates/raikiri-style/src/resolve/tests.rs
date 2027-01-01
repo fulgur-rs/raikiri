@@ -1405,6 +1405,7 @@ fn border_radius_and_box_shadow_resolve_all_length_components() {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(8.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(16.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(20.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         }
     );
 
@@ -2781,6 +2782,8 @@ fn lifting_a_computed_transform_list_keeps_every_function() {
         ]
     );
     assert!(lift_transform(&[]).is_empty());
+    // The slot of the offset transform is not part of `transform` itself.
+    assert!(lift_transform(&[ComputedTransformFunction::OffsetPath]).is_empty());
 }
 
 #[test]
@@ -2984,5 +2987,18 @@ fn comparison_paddings_keep_percentages_and_fold_lengths() {
     assert_eq!(
         padding("max(1lh, 3px)", Some(ComputedLength(20.0))),
         ComputedLengthPercentageOrCalc::Px(20.0).into()
+    );
+}
+
+#[test]
+fn lifting_a_computed_offset_position_keeps_the_position() {
+    let position = crate::computed::ComputedValues::initial().transform_origin;
+    assert_eq!(
+        lift_offset_position(ComputedOffsetPosition::Position(position)),
+        OffsetPosition::Position(lift_css_position(position))
+    );
+    assert_eq!(
+        lift_offset_position(ComputedOffsetPosition::Auto),
+        OffsetPosition::Auto
     );
 }

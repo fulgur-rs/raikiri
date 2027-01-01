@@ -98,6 +98,33 @@ fn continuation_break_starts_a_line_at_its_offset() {
 }
 
 #[test]
+fn a_negative_margin_block_remains_a_start_in_a_continuation() {
+    let mut block = 0;
+    let (mut doc, cascade, _) = ahem_paragraph_with("display:flow-root", |doc, root| {
+        block = doc.append_element(
+            Some(root),
+            "div",
+            Some("display:block;margin-top:-2px;height:15px"),
+        );
+    });
+    doc.continue_fragments([]);
+    paginate(&mut doc, &cascade, page_box(100.0, 30.0));
+    let item = doc
+        .page_projection
+        .page(0)
+        .unwrap()
+        .items
+        .iter()
+        .find(|item| item.node_id.0 as usize == block)
+        .unwrap();
+    let body = OnceCell::new();
+    let start = doc.item_start(item, &body).unwrap();
+    assert_eq!(start.token, PageStartToken::Node(block));
+    assert_eq!(start.offset, -2.0);
+    assert_eq!(body.get(), Some(&crate::layout::find_body(&doc)));
+}
+
+#[test]
 fn page_start_names_a_block_that_begins_the_page() {
     let mut blocks = Vec::new();
     let (mut doc, cascade, _) = ahem_paragraph_with("", |doc, root| {
@@ -125,6 +152,7 @@ fn continuation_cascade_drops_breaks_before_the_token() {
             blocks.push(doc.append_element(Some(root), "div", Some(style)));
         }
     });
+    let original_pages = cascade.page_values.clone();
     doc.prepare_continuation_cascade(&mut cascade, PageStartToken::Node(blocks[1]));
     let first = &cascade.computed[blocks[0]];
     assert_eq!(first.break_after, BreakBetween::Auto);
@@ -139,6 +167,34 @@ fn continuation_cascade_drops_breaks_before_the_token() {
     assert_eq!(cascade.computed[root].widows, 2);
     // A box after the token keeps its breaks.
     assert_eq!(cascade.computed[blocks[2]].break_before, BreakBetween::Page);
+
+    // Clearance restores only the original page names and edge breaks.
+    let clearance = doc.clearance_breaks.as_ref().unwrap().applied_to(&cascade);
+    assert_eq!(clearance.page_values, original_pages);
+    assert_eq!(
+        clearance.computed[blocks[0]].break_after,
+        BreakBetween::Page
+    );
+    assert_eq!(
+        clearance.computed[blocks[1]].break_before,
+        BreakBetween::Page
+    );
+    assert_eq!(
+        clearance.computed[blocks[1]].break_inside,
+        BreakInside::Auto
+    );
+    assert_eq!(first.break_after, BreakBetween::Auto);
+    assert_eq!(token.break_before, BreakBetween::Auto);
+    assert_eq!(cascade.page_values[blocks[0]], PageValue::Auto);
+    // Even a non-auto break needs no private copy if it has not changed.
+    assert!(std::ptr::eq(
+        &clearance.computed[blocks[2]],
+        &cascade.computed[blocks[2]],
+    ));
+    assert!(std::ptr::eq(
+        &clearance.computed[root],
+        &cascade.computed[root]
+    ));
 }
 
 #[test]
@@ -822,4 +878,30 @@ fn diagnostic_counters_separate_linear_construction_from_borrowed_queries() {
             ContinuationWork::default()
         );
     }
+}
+
+#[test]
+fn repeated_forced_breaks_stay_shared_when_removed_and_restored() {
+    let mut blocks = Vec::new();
+    let (mut doc, mut cascade, _) = ahem_paragraph_with("", |doc, root| {
+        for _ in 0..3 {
+            blocks.push(doc.append_element(Some(root), "div", Some("break-after:page")));
+        }
+    });
+    let [a, b, token] = blocks[..] else {
+        unreachable!()
+    };
+    let style = cascade.computed[a].clone();
+    let len = cascade.computed.len();
+    cascade.computed.truncate(a);
+    cascade.computed.resize(len, style);
+    doc.prepare_continuation_cascade(&mut cascade, PageStartToken::Node(token));
+    assert_eq!(cascade.computed[a].break_after, BreakBetween::Auto);
+    assert_eq!(cascade.computed[token].break_after, BreakBetween::Page);
+    assert!(std::ptr::eq(&cascade.computed[a], &cascade.computed[b]));
+
+    let restored = doc.clearance_breaks.as_ref().unwrap().applied_to(&cascade);
+    assert_eq!(restored.computed[a].break_after, BreakBetween::Page);
+    assert!(std::ptr::eq(&restored.computed[a], &restored.computed[b]));
+    assert_eq!(cascade.computed[b].break_after, BreakBetween::Auto);
 }

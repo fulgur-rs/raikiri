@@ -1576,6 +1576,52 @@ fn the_first_layout_breaks_the_lines_of_the_placement_probes_paragraphs() {
 }
 
 #[test]
+fn a_placement_probe_cannot_restore_text_with_an_old_target_counter() {
+    let targets = |page| {
+        let mut values = crate::TargetValues::new();
+        values.insert("ref", "page", vec![page]);
+        std::sync::Arc::new(values)
+    };
+    for (page, text, reused) in [
+        (Some(13), "page13", false),
+        (None, "page", false),
+        (Some(2), "page2", true),
+    ] {
+        let fixture = crate::layout::ifc::test_support::sheet_fixture(
+            "body {display:flex !important} div::after {content:target-counter('#ref', page)}",
+            "page:chapter",
+            |doc, root| {
+                doc.append_text(root, "page");
+            },
+        );
+        let mut doc = fixture.doc;
+        doc.set_font_collection(crate::layout::ifc::test_support::ahem_fonts());
+        doc.set_target_values(Some(targets(2)));
+        let cascade = fixture.cascade;
+        let page_box = PageBox::default();
+        let mut context = resolve_initial_page_context(
+            &doc,
+            None,
+            cascade,
+            page_box,
+            InitialPageProbeResources::new(None, None),
+            |_, cascade| (cascade.page.clone(), page_box),
+        )
+        .unwrap();
+        assert!(context.paragraphs.is_some());
+        doc.set_target_values(page.map(targets));
+        context.give_paragraphs_to(&mut doc);
+        layout_single_page(&mut doc, &context.cascade, page_box).unwrap();
+        let root = doc.nodes[fixture.root].ifc.as_ref().unwrap();
+        assert_eq!(root.paragraph.text(), text);
+        assert_eq!(
+            doc.ifc_last_build() == Some(crate::IfcBuildMode::Retained),
+            reused
+        );
+    }
+}
+
+#[test]
 fn layout_with_a_base_url_records_it_as_the_document_base_url() {
     struct NoImages;
     impl raikiri_traits::ReplacedResolver for NoImages {

@@ -515,3 +515,101 @@ fn excessive_paper_math_nesting_remains_general_enclosed() {
     assert!(condition.matches(&MediaContext::print()));
     assert!(!condition.depends_on_paper_size());
 }
+
+#[test]
+fn physical_print_boundaries_match_across_absolute_units() {
+    for (width, height, queries) in [
+        (
+            210.0_f32,
+            297.0_f32,
+            ["(width: 21cm)", "(width: 210mm)", "(height: 29.7cm)"],
+        ),
+        (
+            215.9,
+            279.4,
+            ["(width: 8.5in)", "(width: 21.59cm)", "(width: 215.9mm)"],
+        ),
+    ] {
+        let media = MediaContext::with_fractional_viewport(
+            MediaType::Print,
+            width * 96.0 / 25.4,
+            height * 96.0 / 25.4,
+        );
+        for query in queries {
+            assert!(
+                parse_media_prelude(query).unwrap().matches(&media),
+                "{query}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fractional_viewport_preserves_strict_and_inclusive_boundaries() {
+    let media = MediaContext::with_fractional_viewport(
+        MediaType::Print,
+        210.0 * 96.0 / 25.4,
+        297.0 * 96.0 / 25.4,
+    );
+    for (query, expected) in [
+        ("(width: 794px)", false),
+        ("(min-width: 21cm)", true),
+        ("(max-width: 21cm)", true),
+        ("(width < 21cm)", false),
+        ("(width > 21cm)", false),
+        ("(793.7px < width < 793.71px)", true),
+        ("(width: 210.01mm)", false),
+        ("(width: 209.99mm)", false),
+    ] {
+        assert_eq!(
+            parse_media_prelude(query).unwrap().matches(&media),
+            expected,
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn fractional_viewport_preserves_integer_api_and_exact_pixel_queries() {
+    let media = MediaContext::with_fractional_viewport(MediaType::Print, 260.5, 120.25);
+    assert_eq!(
+        (media.viewport_width(), media.viewport_height()),
+        (261, 120)
+    );
+    assert_eq!(
+        (media.viewport_width_px(), media.viewport_height_px()),
+        (260.5, 120.25)
+    );
+    assert!(
+        parse_media_prelude("(width: 260.5px)")
+            .unwrap()
+            .matches(&media)
+    );
+    assert!(
+        !parse_media_prelude("(width: 260.50003px)")
+            .unwrap()
+            .matches(&media)
+    );
+    let invalid = MediaContext::with_fractional_viewport(MediaType::Print, f32::NAN, -1.0);
+    assert_eq!(invalid, MediaContext::with_viewport(MediaType::Print, 0, 0));
+    let large = MediaContext::with_viewport(MediaType::Screen, u32::MAX - 1, u32::MAX);
+    assert_eq!(large.viewport_width(), u32::MAX - 1);
+}
+
+#[test]
+fn letter_conversion_uses_one_boundary_for_equality_and_ranges() {
+    let letter = MediaContext::with_viewport(MediaType::Print, 816, 1056);
+    for (query, expected) in [
+        ("(width: 21.59cm)", true),
+        ("(215.9mm <= width <= 21.59cm)", true),
+        ("(width < 21.59cm)", false),
+        ("(215.9mm > width)", false),
+        ("(width > 215.89mm)", true),
+    ] {
+        assert_eq!(
+            parse_media_prelude(query).unwrap().matches(&letter),
+            expected,
+            "{query}"
+        );
+    }
+}

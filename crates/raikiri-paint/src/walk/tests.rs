@@ -6,9 +6,11 @@ use raikiri_style::property::ContentComponent;
 use raikiri_style::{ComputedLengthPercentage, build_rule_tree, cascade};
 use raikiri_traits::PaintRect;
 
+mod border_shape_tests;
 mod canvas_sharing_tests;
 mod conic_budget_tests;
 mod empty_clip_tests;
+mod fixed_generated_box_tests;
 mod gradient_tests;
 mod image_sharing_tests;
 mod inline_block_page_lines_tests;
@@ -486,7 +488,7 @@ fn paint_list_marker_emits_text_and_honors_display_none() {
 #[test]
 fn border_radius_normalization_scales_adjacent_edges() {
     assert_eq!(
-        used_border_radii(
+        *used_border_radii(
             &ComputedBorderRadius::all(ComputedLength(80.0)),
             100.0,
             100.0
@@ -1789,7 +1791,15 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
         );
         let rules = build_rule_tree(&document);
         let cascade = cascade(&document, &rules).unwrap();
-        let matrix = element_transform(&cascade.computed[1], 0.4, 0.4, 100.2, 10.4);
+        let matrix = element_transform(
+            &cascade.computed[1],
+            0.4,
+            0.4,
+            100.2,
+            10.4,
+            PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+            Affine::IDENTITY,
+        );
         let actual = matrix * Point::new(0.0, 0.0);
         assert_eq!(actual, Point::new(expected.0, expected.1));
     }
@@ -1801,8 +1811,15 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
     );
     let rules = build_rule_tree(&document);
     let cascade = cascade(&document, &rules).unwrap();
-    let actual =
-        element_transform(&cascade.computed[1], 0.4, 0.4, 100.2, 10.4) * Point::new(0.0, 0.0);
+    let actual = element_transform(
+        &cascade.computed[1],
+        0.4,
+        0.4,
+        100.2,
+        10.4,
+        PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+        Affine::IDENTITY,
+    ) * Point::new(0.0, 0.0);
     assert_eq!(actual, Point::new(101.0, 11.0));
 
     // A mixed calc resolves its percentage against the same paint box.
@@ -1817,7 +1834,15 @@ fn fractional_transform_origins_and_percentage_translation_share_painted_bounds(
     );
     let rules = build_rule_tree(&document);
     let computed = raikiri_style::cascade(&document, &rules).unwrap().computed;
-    let actual = element_transform(&computed[1], 0.4, 0.4, 100.2, 10.4) * Point::new(0.0, 0.0);
+    let actual = element_transform(
+        &computed[1],
+        0.4,
+        0.4,
+        100.2,
+        10.4,
+        PaintInsets::new(0.0, 0.0, 0.0, 0.0),
+        Affine::IDENTITY,
+    ) * Point::new(0.0, 0.0);
     assert_eq!(actual, Point::new(60.5, -13.0));
 }
 
@@ -6060,8 +6085,9 @@ fn the_text_after_a_generated_before_starts_after_its_advance() {
 #[test]
 fn a_generated_run_is_measured_with_the_document_font() {
     let (document, cascade, _, div) = generated_scene(
-        // Out-of-flow pseudo-elements stay overlays measured by the painter.
-        r#"div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
+        // Out-of-flow pseudo-elements of a multi-column container stay
+        // overlays measured by the painter.
+        r#"div { column-count: 2 } div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
         |doc, div| {
             doc.append_text(div, "x");
         },
@@ -6083,6 +6109,34 @@ fn a_generated_run_is_measured_with_the_document_font() {
     );
     assert_eq!(height, 10.0);
     assert_eq!(advance, 20.0);
+    // Elsewhere layout gives them boxes of their own, which paint their
+    // text, so the painter measures no overlay.
+    let (document, cascade, _, div) = generated_scene(
+        r#"div::before { content: "A"; position: absolute } div::after { content: "B "; position: fixed }"#,
+        |doc, div| {
+            doc.append_text(div, "x");
+        },
+    );
+    assert_eq!(
+        generated_pseudo_text_height(
+            &document,
+            &cascade,
+            div,
+            raikiri_style::PseudoElem::Before,
+            &snapshots,
+        ),
+        0.0
+    );
+    assert_eq!(
+        generated_pseudo_text_advance(
+            &document,
+            &cascade,
+            div,
+            raikiri_style::PseudoElem::After,
+            &snapshots,
+        ),
+        0.0
+    );
 }
 
 fn list_fixture_with_engine() -> (Document, CascadeResult, usize) {
@@ -8997,5 +9051,179 @@ fn a_blending_url_layer_keeps_the_color_inferred_from_its_file_name() {
                 if matches!(fill.brush, anyrender::Paint::Solid(color) if color == blue))),
         "{:?}",
         scene.commands
+    );
+}
+
+/// The box of a positioned `::before` waits for the end of its layer with
+/// the positioned elements, so it paints in stack-level order with them
+/// (CSS 2.1 Appendix E step 8, CSS 2.1 §9.9.1): a `z-index: 2` box paints
+/// over a later `z-index: 1` sibling.
+#[test]
+fn a_positioned_pseudo_element_box_paints_in_stack_level_order() {
+    let red = Color::from_rgba8(255, 0, 0, 255);
+    let green = Color::from_rgba8(0, 128, 0, 255);
+    let order = |before_level: i32| {
+        let markup = format!(
+            "<!DOCTYPE html><style>body{{margin:0}}\
+             .a::before{{content:'';position:absolute;z-index:{before_level};top:0;left:0;\
+             width:50px;height:50px;background:red}}</style>\
+             <body><div style='position:relative'><div class=a></div>\
+             <div style='position:absolute;z-index:1;top:0;left:0;width:50px;height:50px;\
+             background:green'></div></div></body>"
+        );
+        paged_scene(&markup, None)
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                RenderCommand::Fill(fill) if fill.brush == red.into() => Some("red"),
+                RenderCommand::Fill(fill) if fill.brush == green.into() => Some("green"),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(2), ["green", "red"]);
+    assert_eq!(order(0), ["red", "green"]);
+}
+
+/// The opacity of an out-of-flow `::before` composites its box as a group
+/// (CSS Color 4 §3.3).
+#[test]
+fn an_out_of_flow_pseudo_element_box_paints_inside_its_opacity() {
+    let red = Color::from_rgba8(255, 0, 0, 255);
+    for style in ["position:absolute", "position:fixed", "float:left"] {
+        let markup = format!(
+            "<!DOCTYPE html><style>body{{margin:0}}\
+             .a::before{{content:'';{style};opacity:0.5;width:50px;height:50px;\
+             background:red}}</style><body><div class=a></div></body>"
+        );
+        let scene = paged_scene(&markup, None);
+        let mut alphas = Vec::new();
+        let mut red_alphas = Vec::new();
+        for command in &scene.commands {
+            match command {
+                RenderCommand::PushLayer(layer) => alphas.push(layer.alpha),
+                RenderCommand::PushClipLayer(_) => alphas.push(1.0),
+                RenderCommand::PopLayer => {
+                    alphas.pop();
+                }
+                RenderCommand::Fill(fill) if fill.brush == red.into() => {
+                    red_alphas.push(alphas.iter().product::<f32>());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(red_alphas, [0.5], "{style}");
+    }
+}
+
+/// Assert the colors of the pixels `points` of `markup` rendered at
+/// 100x100.
+fn corner_shape_pixel(markup: &str, points: &[((usize, usize), [u8; 4])]) {
+    let scene = transform_markup_scene(markup);
+    let rgba = anyrender::render_to_buffer::<anyrender_vello_cpu::VelloCpuImageRenderer, _>(
+        |out| out.append_scene(scene, Affine::IDENTITY),
+        100,
+        100,
+    );
+    for &((x, y), expected) in points {
+        let offset = (y * 100 + x) * 4;
+        assert_eq!(
+            &rgba[offset..offset + 4],
+            &expected,
+            "({x}, {y}) in {markup}"
+        );
+    }
+}
+
+const WHITE: [u8; 4] = [255, 255, 255, 255];
+const GREEN: [u8; 4] = [0, 128, 0, 255];
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+#[test]
+fn an_overflow_clip_follows_shaped_corners() {
+    // A bevel of 50px cuts the corners of a 100px box along x + y = 50.
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:100px;height:100px;overflow:clip;border-radius:50px;corner-shape:bevel'><div style='width:100px;height:100px;background:green'></div></div></body>",
+        &[((20, 20), WHITE), ((30, 30), GREEN), ((50, 2), GREEN)],
+    );
+}
+
+#[test]
+fn an_overflow_clip_follows_shaped_corners_inside_wide_borders() {
+    // Borders as wide as the radii leave the padding edge no conventional
+    // radii, yet the bevel moved 20px inwards cuts it along x + y = 20 + 20 *
+    // sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:60px;height:60px;border:20px solid transparent;overflow:hidden;border-radius:20px;corner-shape:bevel'><div style='width:60px;height:60px;background:green'></div></div></body>",
+        &[((22, 22), WHITE), ((27, 27), GREEN), ((50, 22), GREEN)],
+    );
+}
+
+#[test]
+fn a_spread_shadow_follows_shaped_corners() {
+    // The shadow is the bevel of the box moved outwards by the spread along
+    // its normal: the box's cut lies along x + y = 75, the shadow's along
+    // x + y = 75 - 10 * sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:25px;top:25px;width:50px;height:50px;border-radius:25px;corner-shape:bevel;box-shadow:0 0 0 10px black'></div></body>",
+        &[
+            ((18, 18), WHITE),
+            ((28, 28), WHITE),
+            ((33, 33), BLACK),
+            ((50, 17), BLACK),
+        ],
+    );
+}
+
+#[test]
+fn an_inset_shadow_hole_follows_shaped_corners() {
+    // The hole is the padding edge moved inwards by the spread along the
+    // bevel's normal: its cut lies along x + y = 50 + 10 * sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:100px;height:100px;background:green;border-radius:50px;corner-shape:bevel;box-shadow:inset 0 0 0 10px black'></div></body>",
+        &[
+            ((20, 20), WHITE),
+            ((30, 30), BLACK),
+            ((40, 40), GREEN),
+            ((50, 5), BLACK),
+        ],
+    );
+}
+
+#[test]
+fn a_clip_path_reference_box_follows_shaped_corners() {
+    // The content box takes the bevel moved 10px inwards: x + y = 50 + 10 *
+    // sqrt(2).
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;box-sizing:border-box;width:100px;height:100px;padding:10px;background:green;border-radius:50px;corner-shape:bevel;clip-path:content-box'></div></body>",
+        &[
+            ((30, 30), WHITE),
+            ((34, 34), GREEN),
+            ((50, 12), WHITE),
+            ((50, 16), GREEN),
+        ],
+    );
+}
+
+#[test]
+fn solid_sides_share_a_shaped_corner_reaching_past_the_widths() {
+    // The inner bevel lies along x + y = 20 + 20 * sqrt(2), so the border
+    // reaches past the 20px corner box; each side paints its half of it.
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;width:60px;height:60px;border:20px solid black;border-left-color:green;border-radius:20px;corner-shape:bevel'></div></body>",
+        &[
+            ((24, 21), BLACK),
+            ((21, 24), GREEN),
+            ((5, 5), WHITE),
+            ((30, 30), WHITE),
+        ],
+    );
+}
+
+#[test]
+fn a_dashed_border_follows_shaped_corners() {
+    corner_shape_pixel(
+        "<body style='margin:0'><div style='position:absolute;left:0;top:0;box-sizing:border-box;width:100px;height:100px;border:4px dashed black;border-radius:40px;corner-shape:bevel'></div></body>",
+        &[((2, 2), WHITE), ((50, 50), WHITE)],
     );
 }

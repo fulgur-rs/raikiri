@@ -19,6 +19,9 @@
 /// See the comments at the top of that file for details.
 pub const MINIMAL_UA_CSS: &str = include_str!("ua/minimal.css");
 
+/// Additional UA rules for full quirks mode, after the common stylesheet.
+pub(crate) const QUIRKS_UA_CSS: &str = include_str!("ua/quirks.css");
+
 /// An independent tree seeded by the fixed UA, or normal parsing when the
 /// stylesheet grows beyond the prepared representation's supported state.
 pub(crate) fn prepared_rule_tree() -> Option<raikiri_style::RuleTree> {

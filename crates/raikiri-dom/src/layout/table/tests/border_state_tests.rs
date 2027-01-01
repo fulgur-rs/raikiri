@@ -177,7 +177,7 @@ fn border_state_remaining_keeps_excluded_cells() {
         merged_columns: Vec::new(),
     };
     let session_cascade = crate::layout::test_support::cascaded(&doc);
-    let tree = LayoutSession::bridged(&mut doc, &session_cascade);
+    let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
     let mut state = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
     super::super::resolve_collapsed_borders(
         &tree,
@@ -197,7 +197,16 @@ fn border_state_remaining_keeps_excluded_cells() {
         (0, false),
     );
     assert_eq!(state.cell(left).unwrap(), &excluded);
-    assert_eq!(state.entries(&tree).len(), 8);
+    // The excluded cell still needs its winning edge. The remaining
+    // cell already has its resolved widths.
+    let entries = state.entries(&tree);
+    let key = tree.nodes.box_key(left).unwrap();
+    assert_eq!(entries.len(), 4);
+    assert!(entries.iter().all(|(id, _)| *id == key));
+    tree.with_overrides(entries, |tree| {
+        assert_eq!(tree.table_style(left).border(), excluded.widths);
+        assert_eq!(tree.table_style(right).border(), state.used_widths(right));
+    });
     assert_eq!(
         tree.table_style(left).border().right,
         LengthPercentage::length(2.0)
@@ -304,4 +313,88 @@ fn border_state_missing_computed_border_keeps_retained_width() {
             }
         );
     });
+}
+
+#[test]
+fn filtered_grid_resolves_the_same_shared_edges_and_corners_as_a_fresh_grid() {
+    let mut doc = Document::new();
+    let [a, hidden, b, c] = [2.0, 17.0, 9.0, 4.0].map(|width| {
+        collapsed_cell(
+            &mut doc,
+            collapsed_candidate(BorderStyle::Solid, width, CssColor::BLACK),
+        )
+    });
+    let row = |nodes: &[usize]| TableGrid {
+        n_cols: nodes.len() as u16,
+        rows: vec![0],
+        cells: nodes
+            .iter()
+            .enumerate()
+            .map(|(col, &node)| make_cell(node, 0, col as u16, 1, 1, Dimension::auto()))
+            .collect(),
+        col_widths: vec![],
+        merged_columns: Vec::new(),
+    };
+    let full = row(&[a, hidden, b, c]);
+    let shown = row(&[a, b, c]);
+    let cascade = crate::layout::test_support::cascaded(&doc);
+    let tree = LayoutSession::bridged(&mut doc, &cascade);
+    let frame = super::super::BorderFrame::physical();
+    let mut retained = BorderState::authored(&tree, &full, frame);
+    let mut fresh = BorderState::authored(&tree, &shown, frame);
+    let resolve = |state: &mut BorderState, grid: &TableGrid| {
+        super::super::resolve_collapsed_borders(
+            &tree,
+            state,
+            grid,
+            &CellIndex::new(grid),
+            (0, false),
+        );
+    };
+    resolve(&mut retained, &full);
+    let excluded = retained.cell(hidden).unwrap().clone();
+    retained.reset_authored(&tree, &shown);
+    resolve(&mut retained, &shown);
+    resolve(&mut fresh, &shown);
+    assert_eq!(retained.cell(hidden), Some(&excluded));
+    for node in [a, b, c] {
+        assert_eq!(retained.cell(node), fresh.cell(node));
+    }
+    assert_eq!(
+        retained.cell(a).unwrap().widths.right,
+        LengthPercentage::length(9.0)
+    );
+}
+
+#[test]
+fn repeated_placements_share_the_border_winners_for_their_node() {
+    let mut doc = Document::new();
+    let [thin, thick] = [2.0, 9.0].map(|width| {
+        collapsed_cell(
+            &mut doc,
+            collapsed_candidate(BorderStyle::Solid, width, CssColor::BLACK),
+        )
+    });
+    let grid = TableGrid {
+        n_cols: 3,
+        rows: vec![0],
+        cells: vec![
+            make_cell(thin, 0, 0, 1, 1, Dimension::auto()),
+            make_cell(thick, 0, 1, 1, 1, Dimension::auto()),
+            make_cell(thin, 0, 2, 1, 1, Dimension::auto()),
+        ],
+        col_widths: Vec::new(),
+        merged_columns: Vec::new(),
+    };
+    let cascade = crate::layout::test_support::cascaded(&doc);
+    let tree = LayoutSession::bridged(&mut doc, &cascade);
+    let mut state = BorderState::authored(&tree, &grid, super::super::BorderFrame::physical());
+    super::super::resolve_collapsed_cell_borders(&tree, &mut state, &grid, &CellIndex::new(&grid));
+    let widths = state.cell(thin).unwrap().widths;
+    assert_eq!(widths.left, LengthPercentage::length(9.0));
+    assert_eq!(widths.right, LengthPercentage::length(9.0));
+    let (paint, _) = state
+        .painted_side(0, &grid.cells[0], super::super::CellBorderSide::Right)
+        .unwrap();
+    assert_eq!(paint.width().px(), 9.0);
 }

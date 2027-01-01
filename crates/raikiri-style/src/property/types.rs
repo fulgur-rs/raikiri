@@ -3026,6 +3026,52 @@ css_keywords!(StringFetchMode {
     FirstExcept => "first-except",
 });
 
+/// The first argument of `target-counter()`, `target-counters()` and
+/// `target-text()`, `[ <string> | <url> ]` (CSS Content 3 §2.6).
+///
+/// `target-counter()` and `target-counters()` accept `attr()` in its place,
+/// as in `target-counter(attr(href), page)`: CSS Values 5 §7.7.1 substitutes
+/// it with the value of the attribute of the element the declaration applies
+/// to, a string, before the function is parsed. That element is not known when a style sheet is
+/// parsed, so the reference is kept and resolved against the originating
+/// element of the pseudo-element when the content is generated.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TargetUrl {
+    /// A `<string>` or `<url>`, as written.
+    Url(String),
+    /// `attr(<attribute-name>)`: the value of that attribute of the element.
+    Attr(SmolStr),
+}
+
+impl TargetUrl {
+    /// The URL, reading the value of an `attr()` reference from `attribute`.
+    /// `None` when the attribute is absent.
+    pub fn resolve<'a>(
+        &'a self,
+        attribute: impl FnOnce(&str) -> Option<&'a str>,
+    ) -> Option<&'a str> {
+        match self {
+            Self::Url(url) => Some(url),
+            Self::Attr(name) => attribute(name),
+        }
+    }
+
+    /// The heap bytes the value holds.
+    pub fn heap_bytes(&self) -> u64 {
+        match self {
+            Self::Url(url) => url.capacity() as u64,
+            Self::Attr(name) => u64::from(name.is_heap_allocated()) * name.len() as u64,
+        }
+    }
+}
+
+impl From<&str> for TargetUrl {
+    fn from(url: &str) -> Self {
+        Self::Url(url.to_owned())
+    }
+}
+
 /// The second argument of `target-text()`:
 /// `[ content | before | after | first-letter ]?`.
 ///
@@ -3321,7 +3367,7 @@ pub enum ContentComponent {
     /// <https://www.w3.org/TR/css-lists-3/#typedef-counter-name>), this does
     /// not additionally exclude `none`.
     TargetCounter {
-        url: String,
+        url: TargetUrl,
         name: SmolStr,
         style: CounterStyle,
     },
@@ -3339,13 +3385,13 @@ pub enum ContentComponent {
     /// <https://www.w3.org/TR/css-lists-3/#typedef-counter-name>), this does
     /// not additionally exclude `none`.
     TargetCounters {
-        url: String,
+        url: TargetUrl,
         name: SmolStr,
         separator: String,
         style: CounterStyle,
     },
     /// `target-text([<string>|<url>], [ content | before | after | first-letter ]?)`.
-    TargetText { url: String, part: ContentPart },
+    TargetText { url: TargetUrl, part: ContentPart },
     /// `content([ text | before | after | first-letter ]?)` — GCPM 3 §1.1.1.1
     /// <https://www.w3.org/TR/css-gcpm-3/#funcdef-content> (`?` is part of the
     /// syntax accepted by raikiri, not the specification's grammar).
@@ -7789,6 +7835,69 @@ css_keywords!(TextSpacingTrim {
     SpaceFirst => "space-first",
 });
 
+/// `initial-letter` (CSS Inline 3 §7.2): the size of an initial letter in
+/// lines, and how many lines it sinks.
+/// <https://drafts.csswg.org/css-inline-3/#sizing-drop-initials>
+///
+/// Not inherited; the initial value is `normal`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum InitialLetter {
+    /// `normal`: no initial letter.
+    #[default]
+    Normal,
+    /// `<number [1,∞]> [<integer [1,∞]> | drop | raise]?`.
+    Letter {
+        /// The size, in lines.
+        size: f32,
+        /// How far it sinks.
+        sink: InitialLetterSink,
+    },
+}
+
+/// The sink of an `initial-letter` (CSS Inline 3 §7.2).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitialLetterSink {
+    /// No sink was given: the same as `drop`.
+    Omitted,
+    /// `<integer [1,∞]>` lines.
+    Lines(u32),
+    /// `drop`: as many lines as the size, rounded down.
+    Drop,
+    /// `raise`: one line.
+    Raise,
+}
+
+impl InitialLetter {
+    /// The used size and sink in lines, or `None` for `normal`.
+    pub fn used(&self) -> Option<(f32, u32)> {
+        let Self::Letter { size, sink } = *self else {
+            return None;
+        };
+        let lines = match sink {
+            InitialLetterSink::Omitted | InitialLetterSink::Drop => size.floor() as u32,
+            InitialLetterSink::Lines(lines) => lines,
+            InitialLetterSink::Raise => 1,
+        };
+        Some((size, lines.max(1)))
+    }
+
+    /// The CSS text of the value.
+    pub fn to_css_string(&self) -> String {
+        let Self::Letter { size, sink } = *self else {
+            return "normal".to_owned();
+        };
+        let size = crate::property::serialize_number(size);
+        match sink {
+            InitialLetterSink::Omitted => size,
+            InitialLetterSink::Lines(lines) => format!("{size} {lines}"),
+            InitialLetterSink::Drop => format!("{size} drop"),
+            InitialLetterSink::Raise => format!("{size} raise"),
+        }
+    }
+}
+
 /// The normalized longhand values of the CSS Text 4 `text-spacing` shorthand.
 ///
 /// The shorthand expands to [`TextSpacingTrim`] and [`TextAutospace`]. Omitted
@@ -7954,6 +8063,487 @@ css_keywords!(TextOverflowValue {
     Clip => "clip",
     Ellipsis => "ellipsis",
 });
+
+/// The value of the `line-clamp` shorthand.
+///
+/// CSS Overflow 4 §4.1 "Limiting Visible Lines: the line-clamp shorthand"
+/// <https://drafts.csswg.org/css-overflow-4/#line-clamp>.
+/// Value: `none | auto | <integer [1,∞]> || <'block-ellipsis'>`;
+/// Initial: `none`; Applies to: block containers; Inherited: **no**.
+///
+/// The shorthand is kept as one value instead of its `max-lines`,
+/// `block-ellipsis` and `continue` longhands: a number sets `max-lines` to it
+/// and `auto` leaves `max-lines: none` so that the box's maximum block size
+/// places the clamp point, and both set `continue: collapse`. The `<string>`
+/// form of `block-ellipsis` is rejected at parse time.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineClamp {
+    /// `none` — spec initial value: no clamping.
+    None,
+    /// `auto` — clamp where the next line would pass the maximum block size.
+    Auto {
+        /// `block-ellipsis: auto` (`true`) or `no-ellipsis` (`false`).
+        ellipsis: bool,
+    },
+    /// `<integer>` — clamp after this many lines (at least one).
+    Lines {
+        /// The number of lines kept.
+        count: u32,
+        /// `block-ellipsis: auto` (`true`) or `no-ellipsis` (`false`).
+        ellipsis: bool,
+    },
+    /// `-webkit-line-clamp: <integer>` (CSS Overflow 4 §4.3): like
+    /// [`Self::Lines`] with an ellipsis, but `continue: -webkit-legacy`
+    /// makes it apply only to a `display: -webkit-box` (or
+    /// `-webkit-inline-box`) container with `-webkit-box-orient: vertical`,
+    /// where layout clamps it like [`Self::Lines`]. It shares the
+    /// `line-clamp` cascade slot, so the later of the two declarations wins.
+    WebkitLegacy {
+        /// The number of lines kept.
+        count: u32,
+    },
+}
+
+/// The value of the legacy `-webkit-box-orient` property.
+///
+/// CSS Overflow 4 §4.3 <https://drafts.csswg.org/css-overflow-4/#webkit-line-clamp>
+/// names it as one of the conditions under which `-webkit-line-clamp` applies.
+/// Value: `horizontal | vertical | inline-axis | block-axis`; Initial:
+/// `horizontal`; Inherited: **no**. `inline-axis` computes like
+/// `horizontal` and `block-axis` like `vertical`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebkitBoxOrient {
+    /// `horizontal` or `inline-axis` — spec initial value.
+    Horizontal,
+    /// `vertical` or `block-axis`.
+    Vertical,
+}
+
+/// The value of `column-rule-break` and `row-rule-break`.
+///
+/// CSS Gaps 1 §3.2 <https://drafts.csswg.org/css-gaps-1/#break>.
+/// Value: `none | normal | intersection`; Initial: `normal`; Inherited: **no**.
+/// It decides where a gap decoration stops at the junctions with crossing gaps.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleBreak {
+    /// `none`: one segment from one end of the gap to the other.
+    None,
+    /// `normal` — spec initial value: depends on the container type.
+    #[default]
+    Normal,
+    /// `intersection`: segments stop at every visible junction.
+    Intersection,
+}
+
+css_keywords!(RuleBreak {
+    None => "none",
+    Normal => "normal",
+    Intersection => "intersection",
+});
+
+/// The value of `column-rule-visibility-items` and `row-rule-visibility-items`.
+///
+/// CSS Gaps 1 §3.4 <https://drafts.csswg.org/css-gaps-1/#visibility>.
+/// Value: `all | around | between | normal`; Initial: `normal`;
+/// Inherited: **no**. It decides whether a gap segment next to an empty area
+/// is painted.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleVisibilityItems {
+    /// `all`: every gap segment is painted.
+    All,
+    /// `around`: a segment with an item on at least one side is painted.
+    Around,
+    /// `between`: a segment with items on both sides is painted.
+    Between,
+    /// `normal` — spec initial value: depends on the container type.
+    #[default]
+    Normal,
+}
+
+css_keywords!(RuleVisibilityItems {
+    All => "all",
+    Around => "around",
+    Between => "between",
+    Normal => "normal",
+});
+
+/// The value of `rule-overlap`.
+///
+/// CSS Gaps 1 §3.5 <https://drafts.csswg.org/css-gaps-1/#overlap>.
+/// Value: `row-over-column | column-over-row`; Initial: `row-over-column`;
+/// Inherited: **no**.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RuleOverlap {
+    /// `row-over-column` — spec initial value: row rules paint above column rules.
+    #[default]
+    RowOverColumn,
+    /// `column-over-row`: column rules paint above row rules.
+    ColumnOverRow,
+}
+
+css_keywords!(RuleOverlap {
+    RowOverColumn => "row-over-column",
+    ColumnOverRow => "column-over-row",
+});
+
+/// One of the eight gap decoration inset longhands
+/// `{column,row}-rule-{edge,interior}-inset-{start,end}` (CSS Gaps 1 §3.3
+/// <https://drafts.csswg.org/css-gaps-1/#inset>).
+///
+/// An edge inset applies to a segment endpoint at the content edge of the
+/// container, and an interior inset to one at a junction with crossing gaps.
+/// The value of each is `<length-percentage> | overlap-join`, initial `0`,
+/// carried by [`PropertyValue::GapRuleInset`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GapRuleInsetSlot {
+    /// `column-rule-edge-inset-start`.
+    ColumnEdgeStart,
+    /// `column-rule-edge-inset-end`.
+    ColumnEdgeEnd,
+    /// `column-rule-interior-inset-start`.
+    ColumnInteriorStart,
+    /// `column-rule-interior-inset-end`.
+    ColumnInteriorEnd,
+    /// `row-rule-edge-inset-start`.
+    RowEdgeStart,
+    /// `row-rule-edge-inset-end`.
+    RowEdgeEnd,
+    /// `row-rule-interior-inset-start`.
+    RowInteriorStart,
+    /// `row-rule-interior-inset-end`.
+    RowInteriorEnd,
+}
+
+impl GapRuleInsetSlot {
+    /// Every slot, in the index order of [`Self::index`].
+    pub const ALL: [Self; 8] = [
+        Self::ColumnEdgeStart,
+        Self::ColumnEdgeEnd,
+        Self::ColumnInteriorStart,
+        Self::ColumnInteriorEnd,
+        Self::RowEdgeStart,
+        Self::RowEdgeEnd,
+        Self::RowInteriorStart,
+        Self::RowInteriorEnd,
+    ];
+
+    /// The position of the slot in [`Self::ALL`].
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The cascade key of the longhand.
+    pub const fn key(self) -> PropertyKey {
+        match self {
+            Self::ColumnEdgeStart => PropertyKey::ColumnRuleEdgeInsetStart,
+            Self::ColumnEdgeEnd => PropertyKey::ColumnRuleEdgeInsetEnd,
+            Self::ColumnInteriorStart => PropertyKey::ColumnRuleInteriorInsetStart,
+            Self::ColumnInteriorEnd => PropertyKey::ColumnRuleInteriorInsetEnd,
+            Self::RowEdgeStart => PropertyKey::RowRuleEdgeInsetStart,
+            Self::RowEdgeEnd => PropertyKey::RowRuleEdgeInsetEnd,
+            Self::RowInteriorStart => PropertyKey::RowRuleInteriorInsetStart,
+            Self::RowInteriorEnd => PropertyKey::RowRuleInteriorInsetEnd,
+        }
+    }
+
+    /// The longhand's property name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ColumnEdgeStart => "column-rule-edge-inset-start",
+            Self::ColumnEdgeEnd => "column-rule-edge-inset-end",
+            Self::ColumnInteriorStart => "column-rule-interior-inset-start",
+            Self::ColumnInteriorEnd => "column-rule-interior-inset-end",
+            Self::RowEdgeStart => "row-rule-edge-inset-start",
+            Self::RowEdgeEnd => "row-rule-edge-inset-end",
+            Self::RowInteriorStart => "row-rule-interior-inset-start",
+            Self::RowInteriorEnd => "row-rule-interior-inset-end",
+        }
+    }
+}
+
+/// A gap decoration shorthand (CSS Gaps 1
+/// <https://drafts.csswg.org/css-gaps-1/>): `row-rule`, `rule`, the
+/// bidirectional `rule-color`, `rule-style`, `rule-width`, `rule-break` and
+/// `rule-visibility-items`, and the inset shorthands. It holds the longhand
+/// declarations it expands to, in order.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GapRuleShorthand {
+    /// The shorthand's own cascade key.
+    pub key: PropertyKey,
+    /// The longhand declarations the shorthand sets.
+    pub longhands: Arc<[PropertyValue]>,
+}
+
+impl GapRuleShorthand {
+    /// The shorthand `key` setting `longhands`.
+    pub fn new(key: PropertyKey, longhands: Vec<PropertyValue>) -> Self {
+        Self {
+            key,
+            longhands: Arc::from(longhands),
+        }
+    }
+
+    /// The longhand of the shorthand whose key is `key`.
+    pub(crate) fn longhand(&self, key: PropertyKey) -> Option<PropertyValue> {
+        self.longhands
+            .iter()
+            .find(|value| value.key() == key)
+            .cloned()
+    }
+}
+
+/// How often the values of one item of a gap rule value list repeat
+/// (CSS Gaps 1 section 5.1, `repeat()`).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapRuleRepeat {
+    /// A single value, not inside `repeat()`.
+    Once,
+    /// `repeat(<integer>, ...)`.
+    Count(u32),
+    /// `repeat(auto, ...)`, which fills the gaps the other items leave.
+    Auto,
+}
+
+/// One item of a gap rule value list: a value, or the values of a
+/// `repeat()`.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GapRuleListItem<T> {
+    /// How the values repeat.
+    pub repeat: GapRuleRepeat,
+    /// The values, in order; exactly one when `repeat` is
+    /// `GapRuleRepeat::Once`.
+    pub values: Vec<T>,
+}
+
+/// A list of gap rule values, as `column-rule-color: red, repeat(auto,
+/// blue)` declares; it holds at most one `GapRuleRepeat::Auto` item.
+pub type GapRuleValueList<T> = Arc<[GapRuleListItem<T>]>;
+
+/// The value one gap takes from `list` when the axis has `count` gaps and
+/// it is the gap at `index`, counted from the start of the axis (CSS Gaps 1
+/// section 5.1): without an auto repeater the expanded list cycles; with
+/// one, the values before it take the first gaps and those after it the
+/// last gaps, and the auto values cycle over the gaps in between. When the
+/// gaps are too few for both, the values before the auto repeater come
+/// first. `None` when the list holds no value.
+#[doc(hidden)]
+pub fn gap_rule_list_value<T>(
+    list: &[GapRuleListItem<T>],
+    index: usize,
+    count: usize,
+) -> Option<&T> {
+    fn span<T>(item: &GapRuleListItem<T>) -> usize {
+        match item.repeat {
+            GapRuleRepeat::Count(times) => item.values.len().saturating_mul(times as usize),
+            _ => item.values.len(),
+        }
+    }
+    fn expanded<T>(items: &[GapRuleListItem<T>]) -> usize {
+        items.iter().map(span).fold(0, usize::saturating_add)
+    }
+    // The value at `position` of the expansion of `items`, which holds no
+    // auto repeater.
+    fn nth<T>(items: &[GapRuleListItem<T>], mut position: usize) -> Option<&T> {
+        for item in items {
+            let span = span(item);
+            if position < span {
+                return item.values.get(position % item.values.len());
+            }
+            position -= span;
+        }
+        None
+    }
+    match list
+        .iter()
+        .position(|item| item.repeat == GapRuleRepeat::Auto)
+    {
+        None => {
+            let total = expanded(list);
+            (total > 0).then(|| nth(list, index % total)).flatten()
+        }
+        Some(auto) => {
+            let (leading, rest) = list.split_at(auto);
+            let (repeater, trailing) = (&rest[0], &rest[1..]);
+            let (lead, trail) = (expanded(leading), expanded(trailing));
+            if index < lead {
+                return nth(leading, index);
+            }
+            let fill = count.saturating_sub(lead.saturating_add(trail));
+            let index = index - lead;
+            if index < fill {
+                let len = repeater.values.len();
+                return (len > 0).then(|| &repeater.values[index % len]);
+            }
+            nth(trailing, index - fill)
+        }
+    }
+}
+
+/// A gap rule longhand declared as a list of values rather than one value:
+/// `column-rule-*` or `row-rule-*` color, style or width.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum GapRuleList {
+    /// `column-rule-width` or `row-rule-width` (by `row`).
+    Width {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The widths.
+        list: GapRuleValueList<Length>,
+        /// Whether the widths are computed values already, as `inherit`
+        /// takes them, which are not snapped again.
+        computed: bool,
+    },
+    /// `column-rule-style` or `row-rule-style` (by `row`).
+    Style {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The styles.
+        list: GapRuleValueList<BorderStyle>,
+    },
+    /// `column-rule-color` or `row-rule-color` (by `row`).
+    Color {
+        /// Whether the list is for row rules.
+        row: bool,
+        /// The colors.
+        list: GapRuleValueList<BorderColor>,
+        /// For each color of `list` in order, the color function that refers
+        /// to `currentcolor`, which the element's `color` resolves; `None`
+        /// when no color does.
+        sources: Option<GapRuleColorSources>,
+    },
+}
+
+impl GapRuleList {
+    /// The longhand's cascade key.
+    pub fn key(&self) -> PropertyKey {
+        match self {
+            Self::Width { row: false, .. } => PropertyKey::ColumnRuleWidth,
+            Self::Width { row: true, .. } => PropertyKey::RowRuleWidth,
+            Self::Style { row: false, .. } => PropertyKey::ColumnRuleStyle,
+            Self::Style { row: true, .. } => PropertyKey::RowRuleStyle,
+            Self::Color { row: false, .. } => PropertyKey::ColumnRuleColor,
+            Self::Color { row: true, .. } => PropertyKey::RowRuleColor,
+        }
+    }
+}
+
+/// The color functions of a list of gap rule colors that refer to
+/// `currentcolor` (see `GapRuleList::Color`).
+#[doc(hidden)]
+pub type GapRuleColorSources = Arc<[Option<SmolStr>]>;
+
+/// The value lists of the gap rule longhands that are declared as lists,
+/// indexed by axis (0 for column rules, 1 for row rules); `None` where the
+/// longhand holds one value, in `column-rule` or `GapRules::row_rule`.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GapRuleLists {
+    /// `*-rule-width`.
+    pub widths: [Option<GapRuleValueList<Length>>; 2],
+    /// `*-rule-style`.
+    pub styles: [Option<GapRuleValueList<BorderStyle>>; 2],
+    /// `*-rule-color`.
+    pub colors: [Option<GapRuleValueList<BorderColor>>; 2],
+    /// The color functions of `colors` that refer to `currentcolor`, until
+    /// the element's `color` resolves them.
+    pub color_sources: [Option<GapRuleColorSources>; 2],
+}
+
+/// The specified gap decoration values other than `column-rule-*`
+/// (CSS Gaps 1). All of them are non-inherited.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GapRules {
+    /// `row-rule-width`, `row-rule-style` and `row-rule-color`.
+    pub row_rule: Border,
+    /// `column-rule-break`.
+    pub column_break: RuleBreak,
+    /// `row-rule-break`.
+    pub row_break: RuleBreak,
+    /// The insets in [`GapRuleInsetSlot::ALL`] order;
+    /// [`LengthOrNormal::Normal`] is `overlap-join`.
+    pub insets: [LengthOrNormal; 8],
+    /// `column-rule-visibility-items`.
+    pub column_visibility: RuleVisibilityItems,
+    /// `row-rule-visibility-items`.
+    pub row_visibility: RuleVisibilityItems,
+    /// `rule-overlap`.
+    pub overlap: RuleOverlap,
+    /// The longhands declared as lists of values; `None` when there are
+    /// none.
+    pub lists: Option<Arc<GapRuleLists>>,
+    /// Whether the rule widths of each axis (0 for columns, 1 for rows) are
+    /// computed values already, as `inherit` takes them. The single column
+    /// rule width keeps its own flag with the border widths.
+    pub(crate) width_is_computed: [bool; 2],
+}
+
+/// The initial inset: `0`.
+pub(crate) const INITIAL_GAP_RULE_INSET: LengthOrNormal = LengthOrNormal::Length(Length::Px(0.0));
+
+impl GapRules {
+    /// The initial values.
+    pub const INITIAL: Self = Self {
+        row_rule: crate::specified::INITIAL_BORDER,
+        column_break: RuleBreak::Normal,
+        row_break: RuleBreak::Normal,
+        insets: [INITIAL_GAP_RULE_INSET; 8],
+        column_visibility: RuleVisibilityItems::Normal,
+        row_visibility: RuleVisibilityItems::Normal,
+        overlap: RuleOverlap::RowOverColumn,
+        lists: None,
+        width_is_computed: [false; 2],
+    };
+
+    /// Sets the list of the longhand `key` to `list` (`None` for a single
+    /// value), dropping the lists when none is left.
+    pub(crate) fn set_list(&mut self, list: Option<GapRuleList>, key: PropertyKey) {
+        use PropertyKey::*;
+        let row = matches!(key, RowRuleWidth | RowRuleStyle | RowRuleColor);
+        if list.is_none() && self.lists.is_none() {
+            return;
+        }
+        let lists = Arc::make_mut(self.lists.get_or_insert_with(Default::default));
+        let axis = usize::from(row);
+        match (key, list) {
+            (_, Some(GapRuleList::Width { list, .. })) => lists.widths[axis] = Some(list),
+            (_, Some(GapRuleList::Style { list, .. })) => lists.styles[axis] = Some(list),
+            (_, Some(GapRuleList::Color { list, sources, .. })) => {
+                lists.colors[axis] = Some(list);
+                lists.color_sources[axis] = sources;
+            }
+            (ColumnRuleWidth | RowRuleWidth, None) => lists.widths[axis] = None,
+            (ColumnRuleStyle | RowRuleStyle, None) => lists.styles[axis] = None,
+            (_, None) => {
+                lists.colors[axis] = None;
+                lists.color_sources[axis] = None;
+            }
+        }
+        if *lists == GapRuleLists::default() {
+            self.lists = None;
+        }
+    }
+}
+
+impl LineClamp {
+    /// Whether the value clamps the lines of a block container: `none` and
+    /// the legacy `-webkit-line-clamp` form do not.
+    pub fn is_clamped(self) -> bool {
+        matches!(self, Self::Auto { .. } | Self::Lines { .. })
+    }
+}
 
 /// The value of the `border-collapse` property.
 ///
@@ -8435,12 +9025,15 @@ impl PropertyKey {
     /// to one marker per longhand. The tests of `keyword_default_tests` check
     /// that last condition for the shorthands listed here.
     pub(crate) const fn takes_cascade_css_wide_keyword(self) -> bool {
-        if crate::cascade::keyword_defaults::covers(self) {
+        if crate::cascade::keyword_defaults::covers(self)
+            || super::gap_rule_shorthand_longhands(self).is_some()
+        {
             return true;
         }
         matches!(
             self,
             PropertyKey::Margin
+                | PropertyKey::CornerShape
                 | PropertyKey::MarginTop
                 | PropertyKey::MarginRight
                 | PropertyKey::MarginBottom
@@ -8496,8 +9089,10 @@ impl PropertyKey {
                 | PropertyKey::Outline
                 | PropertyKey::TextDecoration
                 | PropertyKey::TextEmphasis
+                | PropertyKey::TextBox
                 | PropertyKey::Background
                 | PropertyKey::BackgroundPosition
+                | PropertyKey::Mask
                 | PropertyKey::BorderColor
                 | PropertyKey::BorderStyle
                 | PropertyKey::BorderWidth
@@ -8895,20 +9490,16 @@ pub struct CssPosition {
 /// Scope carving for `<gradient>` (features intentionally omitted from the
 /// Level 4 grammar; see also the [`GradientColorStop`] docs):
 ///
-/// - Linear and radial color stop positions support only
-///   `<color> <length-percentage>?` (the CSS Images 3 §3.4.1 baseline
-///   grammar). The Level 4 addition `<color-stop-length> =
-///   <length-percentage>{1,2}` (two positions for one stop to form a band
-///   of the same color) is unsupported there. Conic stops instead accept
-///   `<color> <color-stop-angle>{1,2}?`: a double angle expands at parse
-///   time into two single-position stops sharing the color (see
-///   [`AngularColorStop`] docs), which preserves the solid-band meaning
-///   without a two-position type.
-/// - A color stop list requires at least two stops (CSS Images 3 §3.4.1
-///   baseline grammar `<linear-color-stop> , [ … ]#`: the first stop plus
-///   a `#` group containing at least one, not three or more). The
-///   single-stop gradient introduced by Level 4's `]#?` relaxation
-///   (`gradient-single-stop-*.html` WPT tests) is unsupported.
+/// - A color stop takes zero, one or two positions (`<length-percentage>
+///   {1,2}?` for linear and radial stops, `<color-stop-angle>{1,2}?` for
+///   conic ones). A double position expands at parse time into two
+///   single-position stops sharing the color (see the
+///   [`GradientColorStop`] and [`AngularColorStop`] docs), which preserves
+///   the solid-band meaning without a two-position type.
+/// - A color stop list requires at least two stops after that expansion,
+///   so `red 0 50%` alone is a valid list. The single-stop gradient
+///   introduced by Level 4's `]#?` relaxation (`red 10%` alone;
+///   `gradient-single-stop-*.html` WPT tests) is unsupported.
 /// - `<color-interpolation-method>` accepts only the six `<color-space>`
 ///   variants of [`MixColorSpace`] (`srgb`/`srgb-linear`/`lab`/`lch`/
 ///   `oklab`/`oklch`). The `hsl`/`hwb`/`xyz` families and `display-p3`
@@ -9339,13 +9930,14 @@ pub struct UnboundedColor {
 /// `<radial-gradient-syntax>` (CSS Images 3 §3.4.1 "Color Stop Lists";
 /// Level 4 §3.5.1 retains the same production).
 ///
-/// This crate implements the CSS Images 3 baseline grammar
-/// `<color-stop-list> = <linear-color-stop> , [ <linear-color-hint>? ,
-/// <linear-color-stop> ]#` with `<linear-color-stop> = <color>
-/// <length-percentage>?`. A transition hint is stored on the stop that
-/// follows it ([`Self::hint`]). It does not support the Level 4 addition
-/// `<color-stop-length> = <length-percentage>{1,2}` (two positions for one
-/// stop, producing a band of the same color).
+/// The grammar is `<color-stop-list> = <linear-color-stop> , [
+/// <linear-color-hint>? , <linear-color-stop> ]#` with `<linear-color-stop>
+/// = <color> <length-percentage>{1,2}?`. One stop carries a single optional
+/// position; an authored double position such as `#eee 0 8px` (a band of
+/// one color) expands at parse time into two stops (`#eee 0`, `#eee 8px`)
+/// with the same color, as for [`AngularColorStop`]. A transition hint is
+/// stored on the stop that follows it ([`Self::hint`]); for a double
+/// position it belongs to the first of the two entries.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GradientColorStop {
@@ -9951,6 +10543,30 @@ css_keywords!(ObjectFit {
     ScaleDown => "scale-down",
 });
 
+/// Inherited raster scaling hint from [CSS Images 3](https://www.w3.org/TR/css-images-3/#the-image-rendering).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageRendering {
+    /// Use the renderer's normal scaling policy.
+    Auto,
+    /// Prefer smooth interpolation.
+    Smooth,
+    /// Prefer smooth interpolation with higher quality when available.
+    HighQuality,
+    /// Preserve distinct pixel boundaries.
+    CrispEdges,
+    /// Preserve pixelation, allowing smoothing at non-integer scales.
+    Pixelated,
+}
+
+css_keywords!(ImageRendering {
+    Auto => "auto",
+    Smooth => "smooth",
+    HighQuality => "high-quality",
+    CrispEdges => "crisp-edges",
+    Pixelated => "pixelated",
+});
+
 /// Specified and computed value of `aspect-ratio`.
 ///
 /// CSS Box Sizing Module Level 4 §5.1
@@ -10051,6 +10667,283 @@ css_keywords!(Isolation {
     Isolate => "isolate",
 });
 
+/// Specified and computed value of `text-box-trim`.
+///
+/// CSS Inline 3 §4.1 <https://drafts.csswg.org/css-inline-3/#text-box-trim>.
+/// Grammar: `none | trim-start | trim-end | trim-both`. **Non-inherited**,
+/// initial `none`. A block container trims the block-start side of its first
+/// formatted line and the block-end side of its last one to the metrics that
+/// `text-box-edge` names.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextBoxTrim {
+    /// `none` — the initial value.
+    None,
+    /// `trim-start`: the block-start side of the first formatted line.
+    TrimStart,
+    /// `trim-end`: the block-end side of the last formatted line.
+    TrimEnd,
+    /// `trim-both`: both sides.
+    TrimBoth,
+}
+
+css_keywords!(TextBoxTrim {
+    None => "none",
+    TrimStart => "trim-start",
+    TrimEnd => "trim-end",
+    TrimBoth => "trim-both",
+});
+
+impl TextBoxTrim {
+    /// Whether the block-start side is trimmed.
+    pub const fn trims_start(self) -> bool {
+        matches!(self, TextBoxTrim::TrimStart | TextBoxTrim::TrimBoth)
+    }
+
+    /// Whether the block-end side is trimmed.
+    pub const fn trims_end(self) -> bool {
+        matches!(self, TextBoxTrim::TrimEnd | TextBoxTrim::TrimBoth)
+    }
+}
+
+/// One font metric of `text-box-edge` (CSS Inline 3 §4.2).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEdge {
+    /// `text`: the ascent or descent.
+    Text,
+    /// `ideographic`: the ideographic em box edge.
+    Ideographic,
+    /// `ideographic-ink`: the ideographic ink edge.
+    IdeographicInk,
+    /// `alphabetic`: the alphabetic baseline, an under edge only.
+    Alphabetic,
+    /// `cap`: the cap height, an over edge only.
+    Cap,
+    /// `ex`: the x-height, an over edge only.
+    Ex,
+}
+
+css_keywords!(TextEdge {
+    Text => "text",
+    Ideographic => "ideographic",
+    IdeographicInk => "ideographic-ink",
+    Alphabetic => "alphabetic",
+    Cap => "cap",
+    Ex => "ex",
+});
+
+/// Specified and computed value of `text-box-edge`.
+///
+/// CSS Inline 3 §4.2 <https://drafts.csswg.org/css-inline-3/#text-box-edge>.
+/// Grammar: `auto | <text-edge>`, where `<text-edge>` is
+/// `[ text | ideographic | ideographic-ink | cap | ex ] [ text |
+/// ideographic | ideographic-ink | alphabetic ]?`, and a lone `alphabetic`
+/// is accepted too, as WPT expects. **Inherited**, initial `auto`. A single
+/// keyword sets both edges where it can: `cap` and `ex` pair with `text`,
+/// and `alphabetic` with an over edge of `text`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextBoxEdge {
+    /// `auto` — the initial value; it trims as `text`.
+    Auto,
+    /// The over and under metrics.
+    Edges {
+        /// The line-over metric.
+        over: TextEdge,
+        /// The line-under metric.
+        under: TextEdge,
+    },
+}
+
+impl TextBoxEdge {
+    /// The edges one keyword sets: `cap` and `ex` pair with `text` under,
+    /// `alphabetic` with `text` over, and the others set both edges.
+    pub(crate) fn from_single(edge: TextEdge) -> Self {
+        let (over, under) = match edge {
+            TextEdge::Cap | TextEdge::Ex => (edge, TextEdge::Text),
+            TextEdge::Alphabetic => (TextEdge::Text, TextEdge::Alphabetic),
+            _ => (edge, edge),
+        };
+        TextBoxEdge::Edges { over, under }
+    }
+
+    /// The edges two keywords set, if the first is an over metric and the
+    /// second an under one.
+    pub(crate) fn from_pair(over: TextEdge, under: TextEdge) -> Option<Self> {
+        let over_ok = !matches!(over, TextEdge::Alphabetic);
+        let under_ok = !matches!(under, TextEdge::Cap | TextEdge::Ex);
+        (over_ok && under_ok).then_some(TextBoxEdge::Edges { over, under })
+    }
+
+    /// The shortest serialization: one keyword where it sets both edges.
+    pub fn to_css_string(self) -> String {
+        match self {
+            TextBoxEdge::Auto => "auto".to_owned(),
+            TextBoxEdge::Edges { over, under } => {
+                for single in [over, under] {
+                    if Self::from_single(single) == self {
+                        return single.as_css_str().to_owned();
+                    }
+                }
+                format!("{} {}", over.as_css_str(), under.as_css_str())
+            }
+        }
+    }
+}
+
+/// `text-box` shorthand components before cascade expansion.
+///
+/// CSS Inline 3 §4.3 <https://drafts.csswg.org/css-inline-3/#text-box-shorthand>.
+/// Grammar: `normal | <'text-box-trim'> || <'text-box-edge'>`. An omitted
+/// trim is `trim-both` when an edge is given, and `none` for `normal`; an
+/// omitted edge is `auto`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TextBoxShorthand {
+    /// `text-box-trim` component.
+    pub trim: TextBoxTrim,
+    /// `text-box-edge` component.
+    pub edge: TextBoxEdge,
+}
+
+impl TextBoxShorthand {
+    /// The longhands `text-box` sets, in declaration order.
+    pub(crate) const LONGHANDS: [PropertyKey; 2] =
+        [PropertyKey::TextBoxTrim, PropertyKey::TextBoxEdge];
+
+    /// The shortest serialization of the two longhands as `text-box`.
+    pub fn to_css_string(self) -> String {
+        match (self.trim, self.edge) {
+            (TextBoxTrim::None, TextBoxEdge::Auto) => "normal".to_owned(),
+            (trim, TextBoxEdge::Auto) => trim.as_css_str().to_owned(),
+            (TextBoxTrim::TrimBoth, edge) => edge.to_css_string(),
+            (trim, edge) => format!("{} {}", trim.as_css_str(), edge.to_css_string()),
+        }
+    }
+}
+
+/// Specified and computed value of `transform-box`.
+///
+/// CSS Transforms 1 §6 "The transform-box property"
+/// <https://www.w3.org/TR/css-transforms-1/#transform-box>. Grammar:
+/// `content-box | border-box | fill-box | stroke-box | view-box`.
+/// **Non-inherited**, initial `view-box`. It names the reference box that
+/// `transform-origin` and the percentages of `transform` and `translate`
+/// resolve against. An element with a CSS layout box uses its content box
+/// for `content-box` and `fill-box` and its border box for the other three
+/// (see [`Self::uses_content_box`]).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransformBox {
+    /// `content-box`: the content box.
+    ContentBox,
+    /// `border-box`: the border box.
+    BorderBox,
+    /// `fill-box`: the object bounding box.
+    FillBox,
+    /// `stroke-box`: the stroke bounding box.
+    StrokeBox,
+    /// `view-box`: the nearest SVG viewport — the initial value.
+    ViewBox,
+}
+
+css_keywords!(TransformBox {
+    ContentBox => "content-box",
+    BorderBox => "border-box",
+    FillBox => "fill-box",
+    StrokeBox => "stroke-box",
+    ViewBox => "view-box",
+});
+
+/// The shape of one corner of a box, `corner-*-shape` (CSS Borders 4
+/// §5.1 <https://drafts.csswg.org/css-borders-4/#corner-shaping>).
+///
+/// Every shape is a superellipse whose parameter `K` gives the curve
+/// `x^(2^K) + y^(2^K) = 1` within the corner's radii; a negative parameter
+/// curves the other way, into the box. The keywords name the parameters
+/// listed at [`Self::parameter`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum CornerShape {
+    /// `round`: a quarter ellipse, `superellipse(1)` — the initial value.
+    #[default]
+    Round,
+    /// `scoop`: a concave quarter ellipse, `superellipse(-1)`.
+    Scoop,
+    /// `bevel`: a straight line, `superellipse(0)`.
+    Bevel,
+    /// `notch`: a concave square corner, `superellipse(-infinity)`.
+    Notch,
+    /// `square`: a square corner, `superellipse(infinity)`.
+    Square,
+    /// `squircle`: `superellipse(2)`.
+    Squircle,
+    /// `superellipse(<number>)`, with `infinity` and `-infinity` written as
+    /// infinite numbers.
+    Superellipse(f32),
+}
+
+impl CornerShape {
+    /// The superellipse parameter of the shape.
+    pub const fn parameter(self) -> f32 {
+        match self {
+            Self::Round => 1.0,
+            Self::Scoop => -1.0,
+            Self::Bevel => 0.0,
+            Self::Notch => f32::NEG_INFINITY,
+            Self::Square => f32::INFINITY,
+            Self::Squircle => 2.0,
+            Self::Superellipse(parameter) => parameter,
+        }
+    }
+
+    /// The computed value: a superellipse whose parameter a keyword names
+    /// computes to the keyword.
+    pub fn computed(self) -> Self {
+        let parameter = self.parameter();
+        [
+            Self::Round,
+            Self::Scoop,
+            Self::Bevel,
+            Self::Notch,
+            Self::Square,
+            Self::Squircle,
+        ]
+        .into_iter()
+        .find(|keyword| keyword.parameter() == parameter)
+        .unwrap_or(self)
+    }
+
+    /// The value as CSS text.
+    pub fn to_css_string(self) -> String {
+        match self {
+            Self::Round => "round".into(),
+            Self::Scoop => "scoop".into(),
+            Self::Bevel => "bevel".into(),
+            Self::Notch => "notch".into(),
+            Self::Square => "square".into(),
+            Self::Squircle => "squircle".into(),
+            Self::Superellipse(parameter) if parameter == f32::INFINITY => {
+                "superellipse(infinity)".into()
+            }
+            Self::Superellipse(parameter) if parameter == f32::NEG_INFINITY => {
+                "superellipse(-infinity)".into()
+            }
+            Self::Superellipse(parameter) => format!("superellipse({parameter})"),
+        }
+    }
+}
+
+impl TransformBox {
+    /// Whether an element with a CSS layout box takes its content box as the
+    /// reference box: for `content-box`, and for `fill-box`, which stands for
+    /// it (CSS Transforms 1 §6). Every other value takes the border box.
+    pub const fn uses_content_box(self) -> bool {
+        matches!(self, TransformBox::ContentBox | TransformBox::FillBox)
+    }
+}
+
 /// Specified value of `box-decoration-break`.
 ///
 /// CSS Fragmentation 3 §5.4 "Fragmented Borders and Backgrounds: the
@@ -10143,7 +11036,7 @@ impl Contain {
 }
 
 /// Specified and computed value of `will-change`, reduced to the named
-/// properties that can make a box a containing block.
+/// properties that can make a box a containing block or a backdrop root.
 ///
 /// CSS Will Change 1 §3 "Hinting at Future Behavior: the will-change
 /// property" <https://www.w3.org/TR/css-will-change-1/#will-change>.
@@ -10170,6 +11063,10 @@ impl WillChange {
     /// `contain`, which makes a box that layout containment applies to the
     /// containing block of its absolutely and fixed positioned descendants.
     pub const CONTAIN: Self = Self(1 << 3);
+    /// `opacity`, `clip-path`, `mask`, `mask-image`, `mask-border` or
+    /// `mix-blend-mode`, whose non-initial values make the box a backdrop
+    /// root (Filter Effects 2 §3.1), as `filter` and `backdrop-filter` do.
+    pub const BACKDROP_ROOT: Self = Self(1 << 4);
 
     /// Whether every feature of `other` is named.
     pub const fn contains(self, other: Self) -> bool {
@@ -10289,6 +11186,51 @@ pub enum GeometryBox {
     ViewBox,
 }
 
+/// `<shape-box>` (CSS Shapes 1 §4.1): the box of a float that
+/// `shape-outside` takes as its shape, or draws a basic shape in.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShapeBox {
+    /// `margin-box`.
+    MarginBox,
+    /// `border-box`.
+    BorderBox,
+    /// `padding-box`.
+    PaddingBox,
+    /// `content-box`.
+    ContentBox,
+}
+
+css_keywords!(ShapeBox {
+    MarginBox => "margin-box",
+    BorderBox => "border-box",
+    PaddingBox => "padding-box",
+    ContentBox => "content-box",
+});
+
+/// Specified and computed value of `shape-outside` (CSS Shapes 1 §4.1):
+/// `none | [ <basic-shape> || <shape-box> ] | <image>`. **Non-inherited**.
+///
+/// Lengths inside a basic shape stay as specified, as they do for
+/// [`ClipPath`]; layout resolves them against the float's reference box.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapeOutside {
+    /// `none`: the float area is the margin box.
+    None,
+    /// A `<shape-box>` alone: the box, with its rounded corners.
+    Box(ShapeBox),
+    /// A `<basic-shape>` drawn in `reference`, the margin box when `None`.
+    Shape {
+        /// The basic shape.
+        shape: Box<BasicShape>,
+        /// The reference box that the shape is drawn in.
+        reference: Option<ShapeBox>,
+    },
+    /// An `<image>` whose alpha above `shape-image-threshold` is the shape.
+    Image(BackgroundImage),
+}
+
 css_keywords!(GeometryBox {
     BorderBox => "border-box",
     PaddingBox => "padding-box",
@@ -10327,7 +11269,8 @@ css_keywords!(FillRule {
 /// <https://www.w3.org/TR/css-shapes-1/#supported-basic-shapes> defines
 /// `circle()` / `ellipse()` as `circle( <radial-size>? [ at <position> ]? )`
 /// where `<radial-size>` is `<length-percentage [0,∞]> | closest-side |
-/// farthest-side` (CSS Images 3 §3.2 `<radial-size>` repurposed for the
+/// farthest-side | closest-corner | farthest-corner` (CSS Images 3 §3.2
+/// `<radial-size>` repurposed for the
 /// reference box). Negative lengths are invalid and cause the whole
 /// `clip-path` declaration to drop.
 #[non_exhaustive]
@@ -10339,6 +11282,25 @@ pub enum ShapeRadius {
     ClosestSide,
     /// `farthest-side`.
     FarthestSide,
+    /// `closest-corner`: the distance from the center to the nearest corner
+    /// of the reference box.
+    ClosestCorner,
+    /// `farthest-corner`: the distance from the center to the farthest
+    /// corner of the reference box.
+    FarthestCorner,
+}
+
+impl ShapeRadius {
+    /// The keyword `self` is spelled with, or its length.
+    pub const fn keyword(self) -> Result<&'static str, Length> {
+        match self {
+            Self::Length(length) => Err(length),
+            Self::ClosestSide => Ok("closest-side"),
+            Self::FarthestSide => Ok("farthest-side"),
+            Self::ClosestCorner => Ok("closest-corner"),
+            Self::FarthestCorner => Ok("farthest-corner"),
+        }
+    }
 }
 
 /// `inset()` shape — [`BasicShape::Inset`].
@@ -10381,6 +11343,51 @@ pub struct InsetBorderRadius {
     pub vertical: Option<[Length; 4]>,
 }
 
+/// `rect()` shape — [`BasicShape::Rect`].
+///
+/// CSS Shapes Module Level 1 §3.1
+/// <https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-rect>:
+/// `rect( [ <length-percentage> | auto ]{4} [ round <'border-radius'> ]? )`.
+/// The top and bottom edges are offsets from the top of the reference box,
+/// the right and left edges offsets from its left; `None` stands for `auto`,
+/// which puts the edge on the reference box's own edge.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RectShape {
+    /// The top edge, `None` for `auto`.
+    pub top: Option<Length>,
+    /// The right edge, `None` for `auto`.
+    pub right: Option<Length>,
+    /// The bottom edge, `None` for `auto`.
+    pub bottom: Option<Length>,
+    /// The left edge, `None` for `auto`.
+    pub left: Option<Length>,
+    /// Optional `round` border radius.
+    pub border_radius: Option<InsetBorderRadius>,
+}
+
+/// `xywh()` shape — [`BasicShape::Xywh`].
+///
+/// CSS Shapes Module Level 1 §3.1
+/// <https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-xywh>:
+/// `xywh( <length-percentage>{2} <length-percentage [0,∞]>{2} [ round
+/// <'border-radius'> ]? )`, the offset of the rectangle from the top left of
+/// the reference box and its size.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct XywhShape {
+    /// The offset from the left of the reference box.
+    pub x: Length,
+    /// The offset from the top of the reference box.
+    pub y: Length,
+    /// The width.
+    pub width: Length,
+    /// The height.
+    pub height: Length,
+    /// Optional `round` border radius.
+    pub border_radius: Option<InsetBorderRadius>,
+}
+
 /// `circle()` shape — [`BasicShape::Circle`].
 ///
 /// CSS Shapes Module Level 1 §3.1: `circle( <shape-radius>? [ at <position> ]? )`.
@@ -10396,9 +11403,8 @@ pub struct CircleShape {
 /// `ellipse()` shape — [`BasicShape::Ellipse`].
 ///
 /// CSS Shapes Module Level 1 §3.1: `ellipse( <shape-radius>{2}? [ at <position> ]? )`
-/// (0-2 radii — spec `<radial-size>` for ellipse expands to two values, but
-/// 0/1/2 are all valid; single radius leaves the other defaulting per
-/// browser behavior and is accepted as valid here).
+/// (no radius or both; a single radius is invalid, as Chromium and WPT's
+/// `clip-path-invalid.html` have it).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EllipseShape {
@@ -10449,9 +11455,8 @@ pub struct PathShape {
 /// <https://www.w3.org/TR/css-shapes-1/#basic-shape-functions> (primary
 /// source for this type) as referenced by CSS Masking Level 1 §5.1
 /// <https://www.w3.org/TR/css-masking-1/#the-clip-path>. Covers
-/// `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`
-/// — `rect()` / `xywh()` / `shape()` (Level 1 additions / newer drafts) are
-/// intentionally out of scope for this task.
+/// `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()` / `rect()` /
+/// `xywh()`; `shape()` is not parsed.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum BasicShape {
@@ -10465,6 +11470,20 @@ pub enum BasicShape {
     Polygon(PolygonShape),
     /// `path()` — see [`PathShape`].
     Path(PathShape),
+    /// `rect()` — see [`RectShape`].
+    Rect(RectShape),
+    /// `xywh()` — see [`XywhShape`].
+    Xywh(XywhShape),
+}
+
+impl BasicShape {
+    /// The SVG path data of a `path()`, `None` for any other shape.
+    pub fn path_data(&self) -> Option<&str> {
+        match self {
+            Self::Path(path) => Some(&path.path),
+            _ => None,
+        }
+    }
 }
 
 /// Specified value of `clip-path`.
@@ -10477,9 +11496,8 @@ pub enum BasicShape {
 /// The `<basic-shape>` grammar is defined by CSS Shapes Module Level 1 §3
 /// <https://www.w3.org/TR/css-shapes-1/#basic-shape-functions>, not by
 /// CSS Masking Level 1 itself. That spec is the primary source.
-/// This crate implements five functions: `circle()`, `ellipse()`, `inset()`,
-/// `polygon()`, and `path()`. `rect()`, `xywh()`, and `shape()` are outside
-/// the scope of this task.
+/// This crate implements seven functions: `circle()`, `ellipse()`, `inset()`,
+/// `polygon()`, `path()`, `rect()` and `xywh()`. `shape()` is not parsed.
 ///
 /// # Computed value
 ///
@@ -10506,6 +11524,93 @@ pub enum ClipPath {
     },
 }
 
+impl ClipPath {
+    /// The basic shape of `self` and the box it is drawn in, when it names
+    /// one.
+    pub fn basic_shape(&self) -> Option<(&BasicShape, Option<GeometryBox>)> {
+        match self {
+            Self::BasicShape {
+                shape,
+                geometry_box,
+            } => Some((shape, *geometry_box)),
+            Self::None | Self::Url(_) | Self::GeometryBox(_) => None,
+        }
+    }
+}
+
+/// The reference box of a shape in `border-shape`: a `<geometry-box>`, or
+/// `half-border-box`, the box halfway between the border box and the padding
+/// box (CSS Borders 4 §7.3
+/// <https://drafts.csswg.org/css-borders-4/#border-shape-geometry-box>).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorderShapeBox {
+    /// `half-border-box`.
+    HalfBorderBox,
+    /// A `<geometry-box>`.
+    Geometry(GeometryBox),
+}
+
+/// One shape of `border-shape`: a `<basic-shape>` and the reference box it
+/// was given, if any.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct BorderShapeItem {
+    /// The `<basic-shape>`.
+    pub shape: BasicShape,
+    /// The `<geometry-box>` written after it, or `None` for the default.
+    pub reference: Option<BorderShapeBox>,
+}
+
+/// The shapes of a `border-shape` other than `none`.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct BorderShapes {
+    /// The first shape: the path a single shape strokes, or the outer
+    /// boundary of the border between two shapes.
+    pub outer: BorderShapeItem,
+    /// The second shape, the inner boundary of the border, when there are
+    /// two.
+    pub inner: Option<BorderShapeItem>,
+}
+
+impl BorderShapes {
+    /// The reference box of the outer shape: `half-border-box` for a single
+    /// shape and the border box for the first of two, unless one is given
+    /// (CSS Borders 4 §7.3).
+    pub fn outer_box(&self) -> BorderShapeBox {
+        self.outer.reference.unwrap_or(if self.inner.is_some() {
+            BorderShapeBox::Geometry(GeometryBox::BorderBox)
+        } else {
+            BorderShapeBox::HalfBorderBox
+        })
+    }
+
+    /// The reference box of the inner shape: the padding box unless one is
+    /// given (CSS Borders 4 §7.3).
+    pub fn inner_box(&self) -> Option<BorderShapeBox> {
+        self.inner.as_ref().map(|inner| {
+            inner
+                .reference
+                .unwrap_or(BorderShapeBox::Geometry(GeometryBox::PaddingBox))
+        })
+    }
+}
+
+/// Specified and computed value of `border-shape` (CSS Borders 4 §7
+/// <https://drafts.csswg.org/css-borders-4/#border-shape>):
+/// `none | [ <basic-shape> <geometry-box>? ]{1,2}`. **Non-inherited**.
+///
+/// Like [`ClipPath`], the shapes keep their lengths as specified for the
+/// painter, which resolves them against the reference boxes.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum BorderShape {
+    /// `none`.
+    None,
+    /// One or two shapes.
+    Shapes(Box<BorderShapes>),
+}
+
 /// Specified value of `mask-image` — a type alias for [`BackgroundImage`].
 ///
 /// CSS Masking Level 1 §7.1 "Image Masking: the mask-image property"
@@ -10514,12 +11619,7 @@ pub enum ClipPath {
 /// `<mask-source> = <url>`, `<image> = <url> | <gradient>`.
 /// **Non-inherited**.
 ///
-/// # Scope limit — only one layer
-///
-/// Comma-separated lists of multiple `<mask-reference>#` layers are not
-/// supported: `mask-image` holds a single [`BackgroundImage`]. Multiple mask
-/// layers would wrap it in a list, as [`PropertyValue::BackgroundImage`]
-/// does for background layers.
+/// [`PropertyValue::MaskImage`] holds one per mask layer.
 ///
 /// # `<mask-source>` and the `<image>` `url` alternative share concrete syntax
 ///
@@ -10538,6 +11638,303 @@ pub enum ClipPath {
 /// so this is a type alias rather than a duplicate enum. It picks up any
 /// extension to [`BackgroundImage`] automatically, avoiding drift.
 pub type MaskImage = BackgroundImage;
+
+/// `<ray-size>` of `ray()` (CSS Motion Path 1 §2.1.1): how long the ray is,
+/// measured from its starting position to the containing block's reference
+/// box. `closest-side` when omitted.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RaySize {
+    /// To the closest side of the box.
+    ClosestSide,
+    /// To the closest corner of the box.
+    ClosestCorner,
+    /// To the farthest side of the box.
+    FarthestSide,
+    /// To the farthest corner of the box.
+    FarthestCorner,
+    /// To where the ray leaves the box.
+    Sides,
+}
+
+css_keywords!(RaySize {
+    ClosestSide => "closest-side",
+    ClosestCorner => "closest-corner",
+    FarthestSide => "farthest-side",
+    FarthestCorner => "farthest-corner",
+    Sides => "sides",
+});
+
+/// `ray( <angle> && <ray-size>? && contain? && [at <position>]? )` (CSS
+/// Motion Path 1 §2.1.1).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayFunction {
+    /// The direction of the ray: `0deg` points up and angles turn
+    /// clockwise.
+    pub angle: Angle,
+    /// How long the ray is.
+    pub size: RaySize,
+    /// Whether the ray is shortened so the box stays inside the circle it
+    /// sweeps.
+    pub contain: bool,
+    /// Where the ray starts; `offset-position` decides when `None`.
+    pub position: Option<CssPosition>,
+}
+
+/// Specified and computed value of `offset-path` (CSS Motion Path 1 §2.1):
+/// `none | <offset-path> || <coord-box>`, `<offset-path> = <ray()> | <url> |
+/// <basic-shape>`. **Non-inherited**. Like [`ClipPath`], the lengths inside
+/// stay as specified and are resolved against the reference box when the
+/// element is painted.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum OffsetPath {
+    /// `none`: the element does not move along a path.
+    None,
+    /// `ray()`, with an optional `<coord-box>`.
+    Ray {
+        /// The ray.
+        ray: RayFunction,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// A `<basic-shape>`, with an optional `<coord-box>`.
+    Shape {
+        /// The shape.
+        shape: Box<BasicShape>,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// A `<url>` naming an SVG shape, with an optional `<coord-box>`.
+    Url {
+        /// The reference, as written.
+        url: String,
+        /// The containing block's reference box; `border-box` when `None`.
+        coord_box: Option<GeometryBox>,
+    },
+    /// `<coord-box>` alone: the outline of the containing block's box with
+    /// its `border-radius`.
+    CoordBox(GeometryBox),
+}
+
+/// How `offset-rotate` turns the element (CSS Motion Path 1 §2.4).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OffsetRotateMode {
+    /// `auto`: along the direction of the path.
+    Auto,
+    /// `reverse`: against the direction of the path.
+    Reverse,
+    /// An `<angle>` alone: a fixed rotation.
+    Fixed,
+}
+
+/// Specified and computed value of `offset-rotate: [auto | reverse] ||
+/// <angle>` (CSS Motion Path 1 §2.4). **Non-inherited**, initial `auto`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OffsetRotate {
+    /// Whether the rotation follows the path.
+    pub mode: OffsetRotateMode,
+    /// The angle added to the path's direction, or the whole rotation for
+    /// [`OffsetRotateMode::Fixed`].
+    pub angle: Angle,
+}
+
+impl OffsetRotate {
+    /// The initial value, `auto`.
+    pub const AUTO: Self = Self {
+        mode: OffsetRotateMode::Auto,
+        angle: Angle(0.0),
+    };
+}
+
+/// Specified value of `offset-position: normal | auto | <position>` (CSS
+/// Motion Path 1 §2.2). **Non-inherited**, initial `normal`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OffsetPosition {
+    /// `normal`: the center of the reference box.
+    Normal,
+    /// `auto`: the top left corner of the border box where layout put it.
+    Auto,
+    /// A position in the reference box.
+    Position(CssPosition),
+}
+
+/// Specified value of `offset-anchor: auto | <position>` (CSS Motion Path 1
+/// §2.5). **Non-inherited**, initial `auto`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OffsetAnchor {
+    /// `auto`: the `transform-origin`.
+    Auto,
+    /// A position in the element's reference box.
+    Position(CssPosition),
+}
+
+/// One item of `mask-origin` or `mask-clip` (CSS Masking 1 §7.6, §7.7):
+/// `<coord-box>`, or for `mask-clip` also `no-clip`. An element with a CSS
+/// layout box uses its content box for `content-box` and `fill-box` and its
+/// border box for `border-box`, `stroke-box` and `view-box`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskBox {
+    /// `content-box`.
+    ContentBox,
+    /// `padding-box`.
+    PaddingBox,
+    /// `border-box`: the initial value of both properties.
+    BorderBox,
+    /// `fill-box`: the object bounding box.
+    FillBox,
+    /// `stroke-box`: the stroke bounding box.
+    StrokeBox,
+    /// `view-box`: the nearest SVG viewport.
+    ViewBox,
+    /// `no-clip` (`mask-clip` only): the painted content is not clipped.
+    NoClip,
+}
+
+css_keywords!(MaskBox {
+    ContentBox => "content-box",
+    PaddingBox => "padding-box",
+    BorderBox => "border-box",
+    FillBox => "fill-box",
+    StrokeBox => "stroke-box",
+    ViewBox => "view-box",
+    NoClip => "no-clip",
+});
+
+/// One item of `mask-composite` (CSS Masking 1 §7.8): how a mask layer
+/// combines with the layers below it. Initial `add`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskComposite {
+    /// `add`: the layer is placed over the layers below.
+    Add,
+    /// `subtract`: the layer is kept where the layers below are not.
+    Subtract,
+    /// `intersect`: the layer is kept where the layers below are.
+    Intersect,
+    /// `exclude`: the layer and the layers below are kept where the other is
+    /// not.
+    Exclude,
+}
+
+css_keywords!(MaskComposite {
+    Add => "add",
+    Subtract => "subtract",
+    Intersect => "intersect",
+    Exclude => "exclude",
+});
+
+/// One item of `mask-mode` (CSS Masking 1 §7.2): which values of a mask
+/// layer image mask. Initial `match-source`, which is `alpha` for an image
+/// and `luminance` for an SVG `<mask>` element.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskMode {
+    /// `alpha`: the alpha channel.
+    Alpha,
+    /// `luminance`: the luminance of the color, times the alpha.
+    Luminance,
+    /// `match-source`: by the kind of mask source.
+    MatchSource,
+}
+
+css_keywords!(MaskMode {
+    Alpha => "alpha",
+    Luminance => "luminance",
+    MatchSource => "match-source",
+});
+
+/// One comma-separated layer of the `mask` shorthand (CSS Masking 1 §7.10),
+/// each component at its longhand's initial value when omitted.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct MaskLayerSpec {
+    /// `mask-image`.
+    pub image: MaskImage,
+    /// `mask-position`.
+    pub position: CssPosition,
+    /// `mask-size`, which can occur only directly after the position,
+    /// separated by `/`.
+    pub size: BackgroundSize,
+    /// `mask-repeat`.
+    pub repeat: BackgroundRepeat,
+    /// `mask-origin`.
+    pub origin: MaskBox,
+    /// `mask-clip`.
+    pub clip: MaskBox,
+    /// `mask-composite`.
+    pub composite: MaskComposite,
+    /// `mask-mode`.
+    pub mode: MaskMode,
+}
+
+impl MaskLayerSpec {
+    /// A layer with every component at its longhand's initial value.
+    pub fn initial() -> Self {
+        let background = BackgroundLayerSpec::initial();
+        Self {
+            image: MaskImage::None,
+            position: background.position,
+            size: background.size,
+            repeat: background.repeat,
+            origin: MaskBox::BorderBox,
+            clip: MaskBox::BorderBox,
+            composite: MaskComposite::Add,
+            mode: MaskMode::MatchSource,
+        }
+    }
+}
+
+/// The `mask` shorthand (CSS Masking 1 §7.10): `<mask-layer>#`, which sets
+/// every mask layer longhand, one item per layer.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct MaskShorthand {
+    /// The layers in declaration order. Never empty.
+    pub layers: Box<[MaskLayerSpec]>,
+}
+
+impl MaskShorthand {
+    /// The longhands the shorthand sets, in the order they are applied.
+    pub(crate) const LONGHANDS: [PropertyKey; 8] = [
+        PropertyKey::MaskImage,
+        PropertyKey::MaskPosition,
+        PropertyKey::MaskSize,
+        PropertyKey::MaskRepeat,
+        PropertyKey::MaskOrigin,
+        PropertyKey::MaskClip,
+        PropertyKey::MaskComposite,
+        PropertyKey::MaskMode,
+    ];
+
+    fn column<T>(&self, item: impl Fn(&MaskLayerSpec) -> T) -> Arc<[T]> {
+        self.layers.iter().map(item).collect()
+    }
+
+    /// The longhand declaration the shorthand sets for `key`, or `None` when
+    /// `key` is not one of its longhands.
+    pub(crate) fn longhand(&self, key: PropertyKey) -> Option<PropertyValue> {
+        Some(match key {
+            PropertyKey::MaskImage => PropertyValue::MaskImage(self.column(|l| l.image.clone())),
+            PropertyKey::MaskPosition => PropertyValue::MaskPosition(self.column(|l| l.position)),
+            PropertyKey::MaskSize => PropertyValue::MaskSize(self.column(|l| l.size.clone())),
+            PropertyKey::MaskRepeat => PropertyValue::MaskRepeat(self.column(|l| l.repeat)),
+            PropertyKey::MaskOrigin => PropertyValue::MaskOrigin(self.column(|l| l.origin)),
+            PropertyKey::MaskClip => PropertyValue::MaskClip(self.column(|l| l.clip)),
+            PropertyKey::MaskComposite => {
+                PropertyValue::MaskComposite(self.column(|l| l.composite))
+            }
+            PropertyKey::MaskMode => PropertyValue::MaskMode(self.column(|l| l.mode)),
+            _ => return None,
+        })
+    }
+}
 
 /// One `transform` function (CSS Transforms Level 1 §9.1 "Two-dimensional
 /// Subset" <https://www.w3.org/TR/css-transforms-1/#two-d-transform-functions>).
@@ -12220,6 +13617,8 @@ pub enum PropertyValue {
     /// Images 3 §5.1; see [`ObjectFit`]). Appended as a new 1:1 disjoint field
     /// under the placement rule in [`PropertyKey`].
     ObjectFit(ObjectFit),
+    /// Inherited `image-rendering` scaling hint.
+    ImageRendering(ImageRendering),
     /// `object-position` — **non-inherited**, initial: `50% 50%` (CSS Images
     /// 3 §5.2 "Initial: 50% 50%"; see [`CssPosition`]). It reuses the same
     /// [`CssPosition`] type as `background-position` (see the section about
@@ -12269,14 +13668,38 @@ pub enum PropertyValue {
     /// see [`MixBlendMode`]). Appended as a new 1:1 disjoint field under the
     /// placement rule in [`PropertyKey`].
     MixBlendMode(MixBlendMode),
-    /// `mask-image` — **non-inherited**, initial: [`MaskImage::None`] (CSS
-    /// Masking Level 1 §7.1; see [`MaskImage`]). Appended as a new 1:1
-    /// disjoint field under the placement rule in [`PropertyKey`].
-    MaskImage(MaskImage),
+    /// `mask-image` — **non-inherited**, initial: one [`MaskImage::None`]
+    /// (CSS Masking Level 1 §7.1; see [`MaskImage`]). One item per
+    /// comma-separated mask layer; the other mask longhands are repeated or
+    /// cut to its length, as background layers are.
+    MaskImage(Arc<[MaskImage]>),
+    /// `mask-position` (CSS Masking 1 §7.5), one position per layer, with the
+    /// grammar of `background-position`. Initial `0% 0%`.
+    MaskPosition(Arc<[CssPosition]>),
+    /// `mask-size` (CSS Masking 1 §7.9), with the grammar of
+    /// `background-size`. Initial `auto`.
+    MaskSize(Arc<[BackgroundSize]>),
+    /// `mask-repeat` (CSS Masking 1 §7.4), with the grammar of
+    /// `background-repeat`. Initial `repeat`.
+    MaskRepeat(Arc<[BackgroundRepeat]>),
+    /// `mask-origin` (CSS Masking 1 §7.6). Initial `border-box`; never
+    /// [`MaskBox::NoClip`].
+    MaskOrigin(Arc<[MaskBox]>),
+    /// `mask-clip` (CSS Masking 1 §7.7). Initial `border-box`.
+    MaskClip(Arc<[MaskBox]>),
+    /// `mask-composite` (CSS Masking 1 §7.8). Initial `add`.
+    MaskComposite(Arc<[MaskComposite]>),
+    /// `mask-mode` (CSS Masking 1 §7.2). Initial `match-source`.
+    MaskMode(Arc<[MaskMode]>),
+    /// The `mask` shorthand (CSS Masking 1 §7.10), expanded into the mask
+    /// layer longhands (see [`MaskShorthand`]).
+    Mask(Box<MaskShorthand>),
     /// `clip-path` — **non-inherited**, initial: [`ClipPath::None`] (CSS
     /// Masking Level 1 §5.1; see [`ClipPath`]). Appended as a new 1:1
     /// disjoint field under the placement rule in [`PropertyKey`].
     ClipPath(ClipPath),
+    /// `border-shape` (CSS Borders 4 §7) — see [`BorderShape`].
+    BorderShape(BorderShape),
     /// `transform` — **non-inherited**, initial: `none` (CSS Transforms
     /// Level 1 §4; see [`TransformFunction`]). `none` is represented by an
     /// empty list ([`empty_transform_list`]), as with `BoxShadow`'s `none`
@@ -12291,6 +13714,76 @@ pub enum PropertyValue {
     /// convention as `Transform` ([`empty_filter_list`]). Appended as a new
     /// 1:1 disjoint field under the placement rule in [`PropertyKey`].
     Filter(Arc<Vec<FilterFunction>>),
+    /// `backdrop-filter` — **non-inherited**, initial: `none` (Filter
+    /// Effects 2 §3), the same filter functions as [`Self::Filter`], applied
+    /// to what is painted behind the element.
+    BackdropFilter(Arc<Vec<FilterFunction>>),
+    /// `translate` — **non-inherited**, initial: `none` (CSS Transforms
+    /// Level 2 §5.1). `None` is `none`; otherwise a
+    /// [`TransformFunction::Translate`]. A Z length parses but is dropped:
+    /// rendering is two-dimensional and has no perspective for it to show.
+    Translate(Option<TransformFunction>),
+    /// `rotate` — **non-inherited**, initial: `none` (CSS Transforms
+    /// Level 2 §5.1). `None` is `none`; otherwise a
+    /// [`TransformFunction::Rotate`] for a rotation about the Z axis, or a
+    /// [`TransformFunction::Matrix`] holding the flattened 2D part of a
+    /// rotation about another axis.
+    Rotate(Option<TransformFunction>),
+    /// `scale` — **non-inherited**, initial: `none` (CSS Transforms
+    /// Level 2 §5.1). `None` is `none`; otherwise a
+    /// [`TransformFunction::Scale`]. A Z factor parses but is dropped, as
+    /// for `translate`, except that a Z factor of 0 collapses the X and Y
+    /// factors to 0 too, so the element still is not rendered.
+    Scale(Option<TransformFunction>),
+    /// `transform-box` — **non-inherited**, initial:
+    /// [`TransformBox::ViewBox`] (CSS Transforms 1 §6; see [`TransformBox`]).
+    TransformBox(TransformBox),
+    /// `shape-outside` — **non-inherited**, initial [`ShapeOutside::None`]
+    /// (CSS Shapes 1 §4.1; see [`ShapeOutside`]).
+    ShapeOutside(ShapeOutside),
+    /// `shape-margin: <length-percentage [0,∞]>` — **non-inherited**,
+    /// initial `0` (CSS Shapes 1 §4.3). The length stays as specified, as
+    /// the lengths of a basic shape do; a percentage is of the width of the
+    /// containing block.
+    ShapeMargin(Length),
+    /// `shape-image-threshold: <opacity-value>` — **non-inherited**,
+    /// initial `0` (CSS Shapes 1 §4.2), clamped to `0..=1`.
+    ShapeImageThreshold(f32),
+    /// `corner-shape` shorthand (CSS Borders 4 §5.1): the shapes of the top
+    /// left, top right, bottom right and bottom left corners.
+    CornerShape([CornerShape; 4]),
+    /// `corner-top-left-shape` — **non-inherited**, initial
+    /// [`CornerShape::Round`] (CSS Borders 4 §5.1).
+    CornerTopLeftShape(CornerShape),
+    /// `corner-top-right-shape`, as [`Self::CornerTopLeftShape`].
+    CornerTopRightShape(CornerShape),
+    /// `corner-bottom-right-shape`, as [`Self::CornerTopLeftShape`].
+    CornerBottomRightShape(CornerShape),
+    /// `corner-bottom-left-shape`, as [`Self::CornerTopLeftShape`].
+    CornerBottomLeftShape(CornerShape),
+    /// `text-box-trim` — **non-inherited**, initial [`TextBoxTrim::None`]
+    /// (CSS Inline 3 §4.1; see [`TextBoxTrim`]).
+    TextBoxTrim(TextBoxTrim),
+    /// `text-box-edge` — **inherited**, initial [`TextBoxEdge::Auto`]
+    /// (CSS Inline 3 §4.2; see [`TextBoxEdge`]).
+    TextBoxEdge(TextBoxEdge),
+    /// `text-box` shorthand, expanded into its two longhands before cascade.
+    TextBox(TextBoxShorthand),
+    /// `offset-path` — **non-inherited**, initial `none` (CSS Motion Path 1
+    /// §2.1; see [`OffsetPath`]).
+    OffsetPath(OffsetPath),
+    /// `offset-distance: <length-percentage>` — **non-inherited**, initial
+    /// `0` (CSS Motion Path 1 §2.3). A percentage is of the path's length.
+    OffsetDistance(LengthPercentageOrCalc),
+    /// `offset-position` — **non-inherited**, initial `normal` (CSS Motion
+    /// Path 1 §2.2; see [`OffsetPosition`]).
+    OffsetPosition(OffsetPosition),
+    /// `offset-anchor` — **non-inherited**, initial `auto` (CSS Motion Path 1
+    /// §2.5; see [`OffsetAnchor`]).
+    OffsetAnchor(OffsetAnchor),
+    /// `offset-rotate` — **non-inherited**, initial `auto` (CSS Motion Path 1
+    /// §2.4; see [`OffsetRotate`]).
+    OffsetRotate(OffsetRotate),
     /// `table-layout: auto | fixed` — **non-inherited**, initial:
     /// [`TableLayoutValue::Auto`] (CSS Tables 3 §4; see [`TableLayoutValue`]).
     /// Computed value: the specified keyword (no relative lengths to resolve).
@@ -12638,6 +14131,45 @@ pub enum PropertyValue {
     /// repeated or cut to the number of background images like the other
     /// per-layer lists. The `background` shorthand does not set it.
     BackgroundBlendMode(Arc<[MixBlendMode]>),
+    /// `line-clamp` — **non-inherited**, initial [`LineClamp::None`]
+    /// (CSS Overflow 4 §4.1; see [`LineClamp`]).
+    LineClamp(LineClamp),
+    /// `-webkit-box-orient` — **non-inherited**, initial
+    /// [`WebkitBoxOrient::Horizontal`] (see [`WebkitBoxOrient`]).
+    WebkitBoxOrient(WebkitBoxOrient),
+    /// `row-rule-width` — **non-inherited**, initial `medium`; same grammar
+    /// as [`Self::ColumnRuleWidth`] (CSS Gaps 1 §4.3).
+    RowRuleWidth(Length),
+    /// `row-rule-style` — **non-inherited**, initial `none` (CSS Gaps 1 §4.2).
+    RowRuleStyle(BorderStyle),
+    /// `row-rule-color` — **non-inherited**, initial `currentcolor`
+    /// (CSS Gaps 1 §4.1).
+    RowRuleColor(BorderColor),
+    /// `column-rule-break` — **non-inherited**, initial [`RuleBreak::Normal`].
+    ColumnRuleBreak(RuleBreak),
+    /// `row-rule-break` — **non-inherited**, initial [`RuleBreak::Normal`].
+    RowRuleBreak(RuleBreak),
+    /// One of the gap decoration inset longhands (see [`GapRuleInsetSlot`]) —
+    /// **non-inherited**, initial `0`. [`LengthOrNormal::Normal`] is
+    /// `overlap-join`, and lengths may be negative.
+    GapRuleInset(GapRuleInsetSlot, LengthOrNormal),
+    /// `column-rule-visibility-items` — **non-inherited**, initial
+    /// [`RuleVisibilityItems::Normal`].
+    ColumnRuleVisibilityItems(RuleVisibilityItems),
+    /// `row-rule-visibility-items` — **non-inherited**, initial
+    /// [`RuleVisibilityItems::Normal`].
+    RowRuleVisibilityItems(RuleVisibilityItems),
+    /// `rule-overlap` — **non-inherited**, initial
+    /// [`RuleOverlap::RowOverColumn`].
+    RuleOverlap(RuleOverlap),
+    /// A gap decoration shorthand; see [`GapRuleShorthand`].
+    GapRuleShorthand(GapRuleShorthand),
+    /// `initial-letter` — **non-inherited**, initial
+    /// [`InitialLetter::Normal`] (CSS Inline 3 §7.2).
+    InitialLetter(InitialLetter),
+    /// A gap rule color, style or width longhand declared as a list of
+    /// values; see [`GapRuleList`].
+    GapRuleList(GapRuleList),
 }
 
 // Every declaration a rule tree holds carries one `PropertyValue`, and the
@@ -13102,6 +14634,16 @@ pub enum PropertyKey {
     // new fields disjoint one-to-one from existing fields.
     MaskImage,
     ClipPath,
+    BorderShape,
+    // The other mask layer longhands (CSS Masking 1 §7).
+    MaskPosition,
+    MaskSize,
+    MaskRepeat,
+    MaskOrigin,
+    MaskClip,
+    MaskComposite,
+    MaskMode,
+    Mask,
     // transform / filter (CSS Transforms Level 1 §4, CSS Filter Effects
     // Level 1 §5, semantics on the matching PropertyValue::Transform /
     // PropertyValue::Filter variants; sibling PropertyKey variants carry
@@ -13110,6 +14652,7 @@ pub enum PropertyKey {
     Transform,
     TransformOrigin,
     Filter,
+    BackdropFilter,
     // line-break (CSS Text 3 §5.2, semantics on PropertyValue::LineBreak).
     LineBreak,
     // text-justify (CSS Text 3 §6.2, semantics on PropertyValue::TextJustify).
@@ -13322,6 +14865,87 @@ pub enum PropertyKey {
     // semantics on the matching PropertyValue variant); appended to preserve
     // existing key slots.
     BackgroundBlendMode,
+    // Append new independent longhands to preserve the existing key slots.
+    ImageRendering,
+    // CSS Transforms 2 individual transform properties (semantics on the
+    // matching PropertyValue variants); disjoint one-to-one fields.
+    Translate,
+    Rotate,
+    Scale,
+    // CSS Overflow 4 `line-clamp`, kept as one value (see `LineClamp`).
+    LineClamp,
+    // Legacy `-webkit-box-orient`, read with `-webkit-line-clamp`.
+    WebkitBoxOrient,
+    // transform-box (CSS Transforms 1 §6, semantics on the matching
+    // PropertyValue variant); a disjoint one-to-one field.
+    TransformBox,
+    // CSS Shapes 1 shape-outside, shape-margin and shape-image-threshold.
+    ShapeOutside,
+    ShapeMargin,
+    ShapeImageThreshold,
+    // CSS Inline 3 text-box-trim and text-box-edge, and their text-box
+    // shorthand.
+    TextBoxTrim,
+    TextBoxEdge,
+    TextBox,
+    // CSS Gaps 1 gap decoration longhands (semantics on the matching
+    // PropertyValue variants); disjoint one-to-one fields.
+    RowRuleWidth,
+    RowRuleStyle,
+    RowRuleColor,
+    ColumnRuleBreak,
+    RowRuleBreak,
+    ColumnRuleEdgeInsetStart,
+    ColumnRuleEdgeInsetEnd,
+    ColumnRuleInteriorInsetStart,
+    ColumnRuleInteriorInsetEnd,
+    RowRuleEdgeInsetStart,
+    RowRuleEdgeInsetEnd,
+    RowRuleInteriorInsetStart,
+    RowRuleInteriorInsetEnd,
+    ColumnRuleVisibilityItems,
+    RowRuleVisibilityItems,
+    RuleOverlap,
+    // CSS Gaps 1 gap decoration shorthands, all carried by
+    // `PropertyValue::GapRuleShorthand`.
+    RowRule,
+    Rule,
+    RuleColor,
+    RuleStyle,
+    RuleWidth,
+    RuleBreak,
+    RuleVisibilityItems,
+    ColumnRuleEdgeInset,
+    ColumnRuleInteriorInset,
+    RowRuleEdgeInset,
+    RowRuleInteriorInset,
+    ColumnRuleInsetStart,
+    ColumnRuleInsetEnd,
+    RowRuleInsetStart,
+    RowRuleInsetEnd,
+    ColumnRuleInset,
+    RowRuleInset,
+    RuleEdgeInset,
+    RuleInteriorInset,
+    RuleInsetStart,
+    RuleInsetEnd,
+    RuleInset,
+    // corner-shape (CSS Borders 4 §5.1) and its corner longhands, which
+    // share one field.
+    CornerShape,
+    CornerTopLeftShape,
+    CornerTopRightShape,
+    CornerBottomRightShape,
+    CornerBottomLeftShape,
+    // CSS Motion Path 1 longhands (semantics on the matching PropertyValue
+    // variants); disjoint one-to-one fields.
+    OffsetPath,
+    OffsetDistance,
+    OffsetPosition,
+    OffsetAnchor,
+    OffsetRotate,
+    // CSS Inline 3 initial-letter.
+    InitialLetter,
 }
 
 impl PropertyValue {
@@ -13629,6 +15253,7 @@ impl PropertyValue {
             PropertyValue::BorderImageRepeat(_) => PropertyKey::BorderImageRepeat,
             PropertyValue::BorderImage(_) => PropertyKey::BorderImage,
             PropertyValue::ObjectFit(_) => PropertyKey::ObjectFit,
+            PropertyValue::ImageRendering(_) => PropertyKey::ImageRendering,
             PropertyValue::ObjectPosition(_) => PropertyKey::ObjectPosition,
             PropertyValue::Opacity(_) => PropertyKey::Opacity,
             PropertyValue::Isolation(_) => PropertyKey::Isolation,
@@ -13638,10 +15263,41 @@ impl PropertyValue {
             PropertyValue::ContainerType(_) => PropertyKey::ContainerType,
             PropertyValue::WillChange(_) => PropertyKey::WillChange,
             PropertyValue::MaskImage(_) => PropertyKey::MaskImage,
+            PropertyValue::MaskPosition(_) => PropertyKey::MaskPosition,
+            PropertyValue::MaskSize(_) => PropertyKey::MaskSize,
+            PropertyValue::MaskRepeat(_) => PropertyKey::MaskRepeat,
+            PropertyValue::MaskOrigin(_) => PropertyKey::MaskOrigin,
+            PropertyValue::MaskClip(_) => PropertyKey::MaskClip,
+            PropertyValue::MaskComposite(_) => PropertyKey::MaskComposite,
+            PropertyValue::MaskMode(_) => PropertyKey::MaskMode,
+            PropertyValue::Mask(_) => PropertyKey::Mask,
             PropertyValue::ClipPath(_) => PropertyKey::ClipPath,
+            PropertyValue::BorderShape(_) => PropertyKey::BorderShape,
             PropertyValue::Transform(_) => PropertyKey::Transform,
             PropertyValue::TransformOrigin(..) => PropertyKey::TransformOrigin,
             PropertyValue::Filter(_) => PropertyKey::Filter,
+            PropertyValue::BackdropFilter(_) => PropertyKey::BackdropFilter,
+            PropertyValue::Translate(_) => PropertyKey::Translate,
+            PropertyValue::Rotate(_) => PropertyKey::Rotate,
+            PropertyValue::Scale(_) => PropertyKey::Scale,
+            PropertyValue::TransformBox(_) => PropertyKey::TransformBox,
+            PropertyValue::ShapeOutside(_) => PropertyKey::ShapeOutside,
+            PropertyValue::ShapeMargin(_) => PropertyKey::ShapeMargin,
+            PropertyValue::ShapeImageThreshold(_) => PropertyKey::ShapeImageThreshold,
+            PropertyValue::CornerShape(_) => PropertyKey::CornerShape,
+            PropertyValue::CornerTopLeftShape(_) => PropertyKey::CornerTopLeftShape,
+            PropertyValue::CornerTopRightShape(_) => PropertyKey::CornerTopRightShape,
+            PropertyValue::CornerBottomRightShape(_) => PropertyKey::CornerBottomRightShape,
+            PropertyValue::CornerBottomLeftShape(_) => PropertyKey::CornerBottomLeftShape,
+            PropertyValue::TextBoxTrim(_) => PropertyKey::TextBoxTrim,
+            PropertyValue::TextBoxEdge(_) => PropertyKey::TextBoxEdge,
+            PropertyValue::TextBox(_) => PropertyKey::TextBox,
+            PropertyValue::OffsetPath(_) => PropertyKey::OffsetPath,
+            PropertyValue::OffsetDistance(_) => PropertyKey::OffsetDistance,
+            PropertyValue::OffsetPosition(_) => PropertyKey::OffsetPosition,
+            PropertyValue::OffsetAnchor(_) => PropertyKey::OffsetAnchor,
+            PropertyValue::OffsetRotate(_) => PropertyKey::OffsetRotate,
+            PropertyValue::InitialLetter(_) => PropertyKey::InitialLetter,
             PropertyValue::Fill(_) => PropertyKey::Fill,
             PropertyValue::Stroke(_) => PropertyKey::Stroke,
             PropertyValue::FillOpacity(_) => PropertyKey::FillOpacity,
@@ -13699,6 +15355,19 @@ impl PropertyValue {
             PropertyValue::InlineSize(_) => PropertyKey::InlineSize,
             PropertyValue::BlockSize(_) => PropertyKey::BlockSize,
             PropertyValue::TextOverflow(_) => PropertyKey::TextOverflow,
+            PropertyValue::LineClamp(_) => PropertyKey::LineClamp,
+            PropertyValue::WebkitBoxOrient(_) => PropertyKey::WebkitBoxOrient,
+            PropertyValue::RowRuleWidth(_) => PropertyKey::RowRuleWidth,
+            PropertyValue::RowRuleStyle(_) => PropertyKey::RowRuleStyle,
+            PropertyValue::RowRuleColor(_) => PropertyKey::RowRuleColor,
+            PropertyValue::ColumnRuleBreak(_) => PropertyKey::ColumnRuleBreak,
+            PropertyValue::RowRuleBreak(_) => PropertyKey::RowRuleBreak,
+            PropertyValue::GapRuleInset(slot, _) => slot.key(),
+            PropertyValue::ColumnRuleVisibilityItems(_) => PropertyKey::ColumnRuleVisibilityItems,
+            PropertyValue::RowRuleVisibilityItems(_) => PropertyKey::RowRuleVisibilityItems,
+            PropertyValue::RuleOverlap(_) => PropertyKey::RuleOverlap,
+            PropertyValue::GapRuleShorthand(shorthand) => shorthand.key,
+            PropertyValue::GapRuleList(list) => list.key(),
             PropertyValue::ColumnRule(_) => PropertyKey::ColumnRule,
             PropertyValue::ColumnRuleWidth(_) => PropertyKey::ColumnRuleWidth,
             PropertyValue::ColumnRuleStyle(_) => PropertyKey::ColumnRuleStyle,
@@ -14677,6 +16346,46 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "inline-size" => PropertyKey::InlineSize,
         "block-size" => PropertyKey::BlockSize,
         "text-overflow" => PropertyKey::TextOverflow,
+        "line-clamp" | "-webkit-line-clamp" => PropertyKey::LineClamp,
+        "-webkit-box-orient" => PropertyKey::WebkitBoxOrient,
+        "row-rule-width" => PropertyKey::RowRuleWidth,
+        "row-rule-style" => PropertyKey::RowRuleStyle,
+        "row-rule-color" => PropertyKey::RowRuleColor,
+        "column-rule-break" => PropertyKey::ColumnRuleBreak,
+        "row-rule-break" => PropertyKey::RowRuleBreak,
+        "column-rule-edge-inset-start" => PropertyKey::ColumnRuleEdgeInsetStart,
+        "column-rule-edge-inset-end" => PropertyKey::ColumnRuleEdgeInsetEnd,
+        "column-rule-interior-inset-start" => PropertyKey::ColumnRuleInteriorInsetStart,
+        "column-rule-interior-inset-end" => PropertyKey::ColumnRuleInteriorInsetEnd,
+        "row-rule-edge-inset-start" => PropertyKey::RowRuleEdgeInsetStart,
+        "row-rule-edge-inset-end" => PropertyKey::RowRuleEdgeInsetEnd,
+        "row-rule-interior-inset-start" => PropertyKey::RowRuleInteriorInsetStart,
+        "row-rule-interior-inset-end" => PropertyKey::RowRuleInteriorInsetEnd,
+        "column-rule-visibility-items" => PropertyKey::ColumnRuleVisibilityItems,
+        "row-rule-visibility-items" => PropertyKey::RowRuleVisibilityItems,
+        "rule-overlap" => PropertyKey::RuleOverlap,
+        "row-rule" => PropertyKey::RowRule,
+        "rule" => PropertyKey::Rule,
+        "rule-color" => PropertyKey::RuleColor,
+        "rule-style" => PropertyKey::RuleStyle,
+        "rule-width" => PropertyKey::RuleWidth,
+        "rule-break" => PropertyKey::RuleBreak,
+        "rule-visibility-items" => PropertyKey::RuleVisibilityItems,
+        "column-rule-edge-inset" => PropertyKey::ColumnRuleEdgeInset,
+        "column-rule-interior-inset" => PropertyKey::ColumnRuleInteriorInset,
+        "row-rule-edge-inset" => PropertyKey::RowRuleEdgeInset,
+        "row-rule-interior-inset" => PropertyKey::RowRuleInteriorInset,
+        "column-rule-inset-start" => PropertyKey::ColumnRuleInsetStart,
+        "column-rule-inset-end" => PropertyKey::ColumnRuleInsetEnd,
+        "row-rule-inset-start" => PropertyKey::RowRuleInsetStart,
+        "row-rule-inset-end" => PropertyKey::RowRuleInsetEnd,
+        "column-rule-inset" => PropertyKey::ColumnRuleInset,
+        "row-rule-inset" => PropertyKey::RowRuleInset,
+        "rule-edge-inset" => PropertyKey::RuleEdgeInset,
+        "rule-interior-inset" => PropertyKey::RuleInteriorInset,
+        "rule-inset-start" => PropertyKey::RuleInsetStart,
+        "rule-inset-end" => PropertyKey::RuleInsetEnd,
+        "rule-inset" => PropertyKey::RuleInset,
         "max-width" => PropertyKey::MaxWidth,
         "max-height" => PropertyKey::MaxHeight,
         "min-width" => PropertyKey::MinWidth,
@@ -14840,6 +16549,7 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "border-image-repeat" => PropertyKey::BorderImageRepeat,
         "border-image" => PropertyKey::BorderImage,
         "object-fit" => PropertyKey::ObjectFit,
+        "image-rendering" => PropertyKey::ImageRendering,
         "object-position" => PropertyKey::ObjectPosition,
         "opacity" => PropertyKey::Opacity,
         "isolation" => PropertyKey::Isolation,
@@ -14850,10 +16560,41 @@ pub(crate) fn property_key_for_name(name: &str) -> Option<PropertyKey> {
         "container-type" => PropertyKey::ContainerType,
         "will-change" => PropertyKey::WillChange,
         "mask-image" => PropertyKey::MaskImage,
+        "mask-position" => PropertyKey::MaskPosition,
+        "mask-size" => PropertyKey::MaskSize,
+        "mask-repeat" => PropertyKey::MaskRepeat,
+        "mask-origin" => PropertyKey::MaskOrigin,
+        "mask-clip" => PropertyKey::MaskClip,
+        "mask-composite" => PropertyKey::MaskComposite,
+        "mask-mode" => PropertyKey::MaskMode,
+        "mask" => PropertyKey::Mask,
         "clip-path" => PropertyKey::ClipPath,
+        "border-shape" => PropertyKey::BorderShape,
         "transform" => PropertyKey::Transform,
         "transform-origin" => PropertyKey::TransformOrigin,
         "filter" => PropertyKey::Filter,
+        "backdrop-filter" => PropertyKey::BackdropFilter,
+        "translate" => PropertyKey::Translate,
+        "rotate" => PropertyKey::Rotate,
+        "scale" => PropertyKey::Scale,
+        "transform-box" => PropertyKey::TransformBox,
+        "shape-outside" => PropertyKey::ShapeOutside,
+        "shape-margin" => PropertyKey::ShapeMargin,
+        "shape-image-threshold" => PropertyKey::ShapeImageThreshold,
+        "corner-shape" => PropertyKey::CornerShape,
+        "corner-top-left-shape" => PropertyKey::CornerTopLeftShape,
+        "corner-top-right-shape" => PropertyKey::CornerTopRightShape,
+        "corner-bottom-right-shape" => PropertyKey::CornerBottomRightShape,
+        "corner-bottom-left-shape" => PropertyKey::CornerBottomLeftShape,
+        "text-box-trim" => PropertyKey::TextBoxTrim,
+        "text-box-edge" => PropertyKey::TextBoxEdge,
+        "text-box" => PropertyKey::TextBox,
+        "offset-path" => PropertyKey::OffsetPath,
+        "offset-distance" => PropertyKey::OffsetDistance,
+        "offset-position" => PropertyKey::OffsetPosition,
+        "offset-anchor" => PropertyKey::OffsetAnchor,
+        "offset-rotate" => PropertyKey::OffsetRotate,
+        "initial-letter" => PropertyKey::InitialLetter,
         "fill" => PropertyKey::Fill,
         "stroke" => PropertyKey::Stroke,
         "fill-opacity" => PropertyKey::FillOpacity,

@@ -2,6 +2,7 @@ use super::*;
 mod contents_named_string_tests;
 mod inline_svg_storage_tests;
 mod left_out_tests;
+mod target_counter_tests;
 use raikiri_traits::{NodeId, NodeKind, PaintRect, PaintTransform};
 
 fn dom(html: &str) -> crate::HtmlDocument {
@@ -2635,4 +2636,112 @@ fn the_reports_of_many_nodes_are_collected_in_linear_time() {
         elapsed < std::time::Duration::from_secs(5),
         "{elapsed:?} for {count} nodes"
     );
+}
+
+/// The transform a page stylesheet gives an element of an inline SVG reaches
+/// the export as one `matrix()`, with its percentages resolved against the
+/// element's reference box.
+#[test]
+fn inline_svg_export_resolves_stylesheet_transforms_against_the_reference_box() {
+    let result = laid_out(
+        "<style>@page{size:300px 300px;margin:0}svg{display:block}#a{transform-box:fill-box;transform:translateX(10px) translateY(5%) scaleX(2) scaleY(1) scale(0.5,1) skewX(0deg) skewY(0deg) skew(0deg,0deg) rotate(0deg) matrix(1,0,0,1,0,0) translate(calc(10% + 1px),0px)}#b{transform:none;transform-origin:right 10px}</style><svg width='200' height='200'><rect id='a' x='0' y='0' width='100' height='40'/><rect id='b' width='10' height='10' transform='scale(2)'/></svg>",
+    );
+    let page = result.page(0).unwrap();
+    let fragment = page
+        .fragments()
+        .find(|f| page.dom().local_name(f.node()) == Some("svg"))
+        .unwrap();
+    let payload = prepared_svg(&page, &fragment).unwrap().unwrap();
+    assert!(
+        payload.source.contains("id=\"a\"")
+            && payload
+                .source
+                .contains("transform=\"matrix(1 0 0 1 21 2)\""),
+        "{}",
+        payload.source
+    );
+    assert!(
+        payload.source.contains("transform=\"matrix(1 0 0 1 0 0)\""),
+        "{}",
+        payload.source
+    );
+}
+
+/// A presentation attribute `transform-origin` takes the reference box that a
+/// page stylesheet's `transform-box` names.
+#[test]
+fn inline_svg_attribute_origin_takes_the_stylesheet_reference_box() {
+    let result = laid_out(
+        "<style>@page{size:100px 100px;margin:0}svg{display:block}rect{transform-box:fill-box}</style><svg width='40' height='40'><rect x='20' width='20' height='10' fill='blue' transform='rotate(90)' transform-origin='center'/></svg>",
+    );
+    let page = result.page(0).unwrap();
+    let fragment = page
+        .fragments()
+        .find(|f| page.dom().local_name(f.node()) == Some("svg"))
+        .unwrap();
+    let payload = prepared_svg(&page, &fragment).unwrap().unwrap();
+    let prepared = raikiri_svg::SvgDocument::parse(payload.source.as_bytes()).unwrap();
+    let image = prepared
+        .rasterize(
+            raikiri_svg::SvgViewport {
+                width: 40.0,
+                height: 40.0,
+            },
+            raikiri_svg::SvgRootStyle::default(),
+            None,
+        )
+        .unwrap();
+    let pixel = |x: usize, y: usize| &image.rgba[(y * 40 + x) * 4..(y * 40 + x) * 4 + 4];
+    // Turned about its own center (30, 5), the rect covers x 25..35, y -5..15.
+    assert_eq!(pixel(30, 12), &[0, 0, 255, 255]);
+    assert_eq!(pixel(22, 2), &[0, 0, 0, 0]);
+}
+
+#[test]
+fn negative_levels_are_shared_across_pages_but_not_first_line_modes() {
+    let document = dom("<style>@page{size:200px 100px;margin:0}body{margin:0}
+         section{display:flex;height:100px}span{display:contents}
+         i{z-index:-1}b{z-index:-3}i::first-line{opacity:.5}</style>
+         <section><span><i id='a'>A</i></span><b id='b'>B</b></section>
+         <section><i id='c'>C</i><b id='d'>D</b></section>");
+    let layout = completed(
+        layout(
+            &document,
+            PageDefaults::default(),
+            LayoutConfig::default(),
+            LayoutOptions::new(),
+        )
+        .unwrap(),
+    );
+    let caches = layout.page(0).unwrap().caches.unwrap();
+    assert!(caches.negative_levels.get().is_none());
+    for (index, expected) in [(1, ["d", "c"]), (0, ["b", "a"])] {
+        let page = layout.page(index).unwrap();
+        assert!(std::ptr::eq(caches, page.caches.unwrap()));
+        let events = page.paint_order();
+        assert!(!caches.negative_levels.get().unwrap().is_empty());
+        if index == 1 {
+            assert!(caches.run_negative_levels.get().is_none());
+        }
+        let direct = page.document.page_paint_order(page.cascade, index, None);
+        assert_eq!(format!("{events:?}"), format!("{direct:?}"));
+        let runs = page.text_runs();
+        let with_runs = page.paint_order_for_text_runs(&runs);
+        assert!(!caches.run_negative_levels.get().unwrap().is_empty());
+        let direct = page
+            .document
+            .page_paint_order_for_text_runs(page.cascade, index, &runs);
+        assert_eq!(format!("{with_runs:?}"), format!("{direct:?}"));
+        for list in [events, with_runs] {
+            let view = page.dom();
+            let ids: Vec<_> = list
+                .into_iter()
+                .filter_map(|event| match event {
+                    PaintEvent::Box(f) => view.attr(f.node(), "id"),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ids, expected);
+        }
+    }
 }

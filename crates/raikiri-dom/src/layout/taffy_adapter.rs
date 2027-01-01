@@ -38,7 +38,7 @@ pub(crate) mod track_calcs;
 mod tree;
 
 pub(crate) use cache::LayoutCache;
-pub(crate) use float::{FloatContext, FloatIntrinsicWidthCalculator};
+pub(crate) use float::{FloatContext, FloatIntrinsicWidthCalculator, SNAP_SLACK};
 pub(crate) use grid_info::{GridInfo, GridItemLines, GridRowCounts};
 pub(crate) use grid_rows::columns_follow_their_items;
 pub(crate) use grid_rows::{RowSizing, columns_have_no_content_minimum, rows_size_to_content};

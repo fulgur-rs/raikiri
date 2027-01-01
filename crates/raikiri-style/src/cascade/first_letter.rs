@@ -21,7 +21,8 @@ fn property_applies(key: crate::property::PropertyKey) -> bool {
     super::first_line::first_line_property_applies(key)
         || matches!(
             key,
-            Margin
+            InitialLetter
+                | Margin
                 | MarginTop
                 | MarginRight
                 | MarginBottom

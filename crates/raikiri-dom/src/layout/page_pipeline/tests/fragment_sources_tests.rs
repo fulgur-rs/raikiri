@@ -15,6 +15,7 @@ fn source(abs_y: f32, height: f32) -> PageFragmentSource {
         height,
         content_insets: None,
         line_metrics: None,
+        inline_lines_y: None,
         lines_along_x: false,
         line_start_offset: 0,
         is_repeat: false,
@@ -136,6 +137,38 @@ fn a_box_is_cut_into_a_fragment_on_each_page_it_crosses() {
     assert_eq!(rows(&pages[0]), [(70.0, 30.0, 70.0, 0, 3)]);
     assert_eq!(rows(&pages[1]), [(0.0, 100.0, -30.0, 1, 3)]);
     assert_eq!(rows(&pages[2]), [(0.0, 20.0, -130.0, 2, 3)]);
+}
+
+#[test]
+fn inline_overhang_does_not_create_fragments_beyond_the_owning_lines() {
+    let mut pages = three_pages();
+    let inline = PageFragmentSource {
+        inline_lines_y: Some((100.0, 200.0)),
+        ..source(96.0, 108.0)
+    };
+    place(&mut pages, &[inline]);
+    assert!(pages[0].items.is_empty());
+    assert!(pages[2].items.is_empty());
+    assert_eq!(pages[1].items.len(), 1);
+    let item = &pages[1].items[0];
+    assert_eq!(
+        (item.rect.y, item.rect.height, item.box_y),
+        (0.0, 100.0, -4.0)
+    );
+    assert_eq!(item.fragment_count, 1);
+}
+
+#[test]
+fn inline_lines_spanning_a_break_keep_both_fragments() {
+    let mut pages = three_pages();
+    let inline = PageFragmentSource {
+        inline_lines_y: Some((90.0, 110.0)),
+        ..source(88.0, 24.0)
+    };
+    place(&mut pages, &[inline]);
+    assert_eq!(pages[0].items[0].rect.height, 12.0);
+    assert_eq!(pages[1].items[0].rect.height, 12.0);
+    assert_eq!(pages[1].items[0].fragment_count, 2);
 }
 
 #[test]

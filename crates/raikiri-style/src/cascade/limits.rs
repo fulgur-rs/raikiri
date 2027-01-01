@@ -93,11 +93,8 @@ pub struct CascadeLimits {
     /// per-node part is counted before it is allocated, and the heap of one
     /// node's values once that node is resolved.
     ///
-    /// Defaults to `Some(8 GiB)`. Every node costs about the size of one
-    /// [`crate::ComputedValues`], a few kilobytes, and every pseudo-element
-    /// with a style as much again, so the default admits a million-node
-    /// document whose elements all have `::before` and `::after` styles, as
-    /// a universal reset gives them.
+    /// Defaults to 256 MiB per cascade. Pseudo-elements and owned values
+    /// also consume this budget, so it can run out before the node limit.
     pub max_output_bytes: Option<u64>,
 }
 
@@ -109,7 +106,7 @@ impl Default for CascadeLimits {
             max_selector_tests: Some(1 << 30),
             max_selector_work: Some(1 << 26),
             max_retained_bytes: Some(256 << 20),
-            max_output_bytes: Some(8 << 30),
+            max_output_bytes: Some(256 << 20),
         }
     }
 }

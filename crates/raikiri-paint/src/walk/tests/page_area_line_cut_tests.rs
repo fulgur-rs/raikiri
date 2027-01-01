@@ -2,7 +2,7 @@ use super::*;
 
 /// Lay `markup` out on 100x100 pages with the Ahem font and paint each page
 /// into an RGBA buffer.
-fn page_buffers(markup: &str) -> Vec<Vec<u8>> {
+pub(super) fn page_buffers(markup: &str) -> Vec<Vec<u8>> {
     let mut parsed =
         raikiri_html::parse(markup.as_bytes(), &raikiri_html::ParseOptions::new()).unwrap();
     parsed.dom.set_font_collection(

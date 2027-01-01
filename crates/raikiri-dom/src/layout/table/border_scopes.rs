@@ -13,9 +13,11 @@ fn publish_paint(tree: &mut LayoutSession<'_>, state: &BorderState) {
         tree.table_layout_node_mut(cell.node_id).collapsed_corners = state
             .physical_corners(cell.corners)
             .map(|corners| CollapsedCorners {
-                junction_heights: Some(corners.junction_heights)
-                    .filter(|_| centered)
-                    .unwrap_or_default(),
+                junction_heights: if centered {
+                    corners.junction_heights
+                } else {
+                    Default::default()
+                },
                 ..corners
             });
         tree.table_layout_node_mut(cell.node_id).flags.set(

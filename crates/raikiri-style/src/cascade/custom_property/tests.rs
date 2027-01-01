@@ -739,6 +739,11 @@ fn deferred_projection_covers_supported_shorthands() {
                 PropertyKey::FontFeatureSettings,
             ],
         ),
+        (
+            "text-box",
+            "trim-both cap alphabetic",
+            vec![PropertyKey::TextBoxTrim, PropertyKey::TextBoxEdge],
+        ),
     ];
 
     for (name, source, keys) in cases {
@@ -3421,4 +3426,41 @@ fn white_space_projection_rejects_an_unrelated_target() {
         ),
         None
     );
+}
+
+#[test]
+fn var_in_mask_shorthand_projects_each_deferred_longhand() {
+    use crate::property::{MaskBox, MaskImage, MaskMode};
+    let cv = cascade_doc(
+        "",
+        "div",
+        Some("--m: url(m.png) content-box luminance; mask: var(--m)"),
+    );
+    let layer = &cv.mask_layers()[0];
+    assert_eq!(layer.image, MaskImage::Url("m.png".into()));
+    assert_eq!(
+        (layer.origin, layer.clip),
+        (MaskBox::ContentBox, MaskBox::ContentBox)
+    );
+    assert_eq!(layer.mode, MaskMode::Luminance);
+}
+
+#[test]
+fn a_corner_shape_projects_onto_its_longhands_only() {
+    let mut input = ParserInput::new("bevel scoop");
+    let shapes = parse_value("corner-shape", &mut Parser::new(&mut input)).unwrap();
+    for (key, shape) in [
+        (PropertyKey::CornerTopLeftShape, "bevel"),
+        (PropertyKey::CornerTopRightShape, "scoop"),
+        (PropertyKey::CornerBottomRightShape, "bevel"),
+        (PropertyKey::CornerBottomLeftShape, "scoop"),
+    ] {
+        let projected = project_deferred_value(shapes.clone(), key).unwrap();
+        assert_eq!(projected.key(), key);
+        assert_eq!(
+            crate::property::serialize_value(&projected).as_deref(),
+            Some(shape)
+        );
+    }
+    assert!(project_deferred_value(shapes, PropertyKey::Color).is_none());
 }

@@ -201,6 +201,15 @@ RUSTDOCFLAGS="-D warnings --cfg test" cargo doc --no-deps --document-private-ite
   見合わないという判断。private / pub(crate) item の doc link を検証したい場合は、
   上の「わざと壊して確かめる」節の 2 本の補助 command を個別に走らせること。
 
+## PR タイトルには type 接頭辞を付ける
+
+PR タイトルはそのまま `CHANGELOG.md` の項目になるので、`fix(style): ...` の形で
+利用者に伝わる内容を書く。接頭辞がないと `PR title` workflow が失敗する。
+CHANGELOG に載る type は `feat` / `fix` / `perf` / `revert`、載らない type は
+`bench` / `build` / `chore` / `ci` / `docs` / `refactor` / `style` / `test`。
+計測ツールや内部整理だけの変更に `perf` や `fix` を使わない。破壊的変更には
+`!` を付ける (`feat(html)!: ...`)。詳細は `docs/releasing.md` の Changelog 節。
+
 ## 反復中は `scripts/affected.sh`、gate は merge 前に 1 回
 
 `scripts/gate.sh` は workspace 全体を test / clippy / doc / coverage 計装の複数構成で

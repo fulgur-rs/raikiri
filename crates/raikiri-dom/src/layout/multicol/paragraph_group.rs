@@ -1303,7 +1303,7 @@ fn divided_height(
     stacked
         .next
         .is_none()
-        .then(|| stacked.group.height / context.column_count as f32)
+        .then_some(stacked.group.height / context.column_count as f32)
 }
 
 /// Place paragraphs in columns of the definite height `height` in source

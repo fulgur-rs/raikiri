@@ -774,6 +774,7 @@ mod box_css_wide_tests;
 mod contain_intrinsic_logical_tests;
 mod css_wide_tests;
 mod flow_css_wide_tests;
+mod gap_rule_list_tests;
 mod keyword_default_tests;
 mod logical_size_css_wide_tests;
 mod text_align_css_wide_tests;
@@ -834,4 +835,20 @@ fn renew_generations_gives_a_copy_new_identities_of_its_own() {
     assert_ne!(copy.generation(), result.generation());
     assert_ne!(copy.element_generation(), result.element_generation());
     assert_eq!(copy.element_generation(), copy.generation());
+}
+
+#[test]
+fn viewport_dependencies_are_local_to_each_walk() {
+    for (css, reusable) in [
+        ("p { width: 20vw }", false),
+        ("p { width: 20px }", true),
+        ("p::before { content: 'x'; margin: 1vh }", false),
+        ("p::first-letter { color: red }", false),
+        ("p::first-line { color: red }", false),
+        ("p { --w: 5vmin; width: calc(2px + var(--w)) }", false),
+        ("p { font-size: 2em }", true),
+    ] {
+        let (_, _, result) = context_cascade_doc(css, MediaContext::print());
+        assert_eq!(result.viewport_independent(), reusable, "{css}");
+    }
 }

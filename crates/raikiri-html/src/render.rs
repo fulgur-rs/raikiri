@@ -60,6 +60,9 @@ struct Run<'r, 'a> {
     /// The CSS image requests of the document, which the run's preloads
     /// count with.
     image_requests: Arc<ImageRequests>,
+    /// The counters at the targets of `target-counter()` and
+    /// `target-counters()`, from an earlier layout of the document.
+    targets: Option<Arc<raikiri_dom::TargetValues>>,
 }
 
 struct FallbackRecordingResolver<'a> {
@@ -307,18 +310,19 @@ fn parse_consumer_integer_or_none(raw: &str) -> Option<ConsumerPropertyValue> {
         .ok()
 }
 
-/// The text of `node_id` with ASCII white space collapsed, keeping at most
+/// The visible text of `node_id` with ASCII white space collapsed, keeping at most
 /// `limit` bytes, and whether the walk left text out because the text was
 /// full.
 fn element_text_value(
     document: &raikiri_dom::Document,
+    cascade: &raikiri_style::CascadeResult,
     node_id: usize,
     limit: usize,
 ) -> (String, bool) {
-    let mut pending = vec![node_id];
+    let mut pending = vec![(node_id, true)];
     let mut output = String::new();
     let mut pending_space = false;
-    while let Some(node_id) = pending.pop() {
+    while let Some((node_id, parent_visible)) = pending.pop() {
         let Some(node) = document.get_node(node_id) else {
             continue; // cov:ignore: DOM child indices are validated by the document arena
         };
@@ -329,6 +333,9 @@ fn element_text_value(
             continue;
         }
         if let Some(text) = node.text_content() {
+            if !parent_visible {
+                continue;
+            }
             for character in text.chars() {
                 if character.is_ascii_whitespace() {
                     pending_space = !output.is_empty();
@@ -346,7 +353,16 @@ fn element_text_value(
             }
             continue;
         }
-        pending.extend(node.children.iter().rev().copied());
+        let style = cascade.computed.get(node_id);
+        if style.is_some_and(|s| s.display == raikiri_style::property::DisplayValue::None) {
+            continue;
+        }
+        // A child can restore visibility. Hide only the direct text of
+        // an invisible element and still visit its element children.
+        let visible = style.map_or(parent_visible, |s| {
+            s.visibility == raikiri_style::property::Visibility::Visible
+        });
+        pending.extend(node.children.iter().rev().map(|&child| (child, visible)));
     }
     (output, false)
 }
@@ -499,7 +515,7 @@ impl<'a> ConsumerTextContext<'a> {
                         if string_set {
                             raikiri_dom::element_string_text(document, node_id)
                         } else {
-                            element_text_value(document, node_id, limit)
+                            element_text_value(document, self.cascade, node_id, limit)
                         }
                     });
                     push(&mut output, &mut full, value);
@@ -566,7 +582,7 @@ fn consumer_property_value(
     }
 }
 
-fn resolved_consumer_property_events(
+pub(crate) fn resolved_consumer_property_events(
     document: &raikiri_dom::Document,
     cascade: &raikiri_style::CascadeResult,
     registrations: &[ConsumerPropertyRegistration],
@@ -860,6 +876,14 @@ pub(crate) struct PipelineInputs<'r, 'a> {
     pub(crate) shared_fetches: Option<&'r SharedFetches>,
 }
 
+/// An unpaginated line position from the previous streaming checkpoint.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResumeLine {
+    pub(crate) root: usize,
+    pub(crate) top: f32,
+    pub(crate) page_width: f32,
+}
+
 /// Where a layout begins when an earlier layout of the same document's
 /// start already produced the pages before it.
 ///
@@ -868,6 +892,11 @@ pub(crate) struct PipelineInputs<'r, 'a> {
 /// page context (name, side, geometry and margin boxes) but no content.
 #[derive(Clone, Debug)]
 pub(crate) struct ResumePoint {
+    /// Source IDs and placement metadata only. The previous document and
+    /// its page geometry can be released before the next layout.
+    pub(crate) running: std::sync::Arc<raikiri_dom::RunningIndex>,
+    /// Same-width candidate, verified against the next layout before use.
+    pub(crate) line: Option<ResumeLine>,
     /// Index of the first page laid out.
     pub(crate) first_page: u32,
     /// Where that page begins, from the earlier layout.
@@ -880,17 +909,32 @@ pub(crate) struct ResumePoint {
     pub(crate) earlier_fragments: Vec<raikiri_dom::CrossingBox>,
 }
 
+#[cfg(test)]
 pub(crate) fn run_pipeline(
     doc: &HtmlDocument,
     defaults: PageDefaults,
     config: &LayoutConfig,
     inputs: PipelineInputs<'_, '_>,
 ) -> Result<PipelineRun, RenderError> {
+    run_pipeline_with_targets(doc, defaults, config, inputs, None)
+}
+
+/// The layout pipeline, with the counters that `target-counter()` and
+/// `target-counters()` read at their targets, which an earlier layout of
+/// the document found.
+pub(crate) fn run_pipeline_with_targets(
+    doc: &HtmlDocument,
+    defaults: PageDefaults,
+    config: &LayoutConfig,
+    inputs: PipelineInputs<'_, '_>,
+    targets: Option<Arc<raikiri_dom::TargetValues>>,
+) -> Result<PipelineRun, RenderError> {
     Ok(with_prepared_run(
         doc,
         defaults,
         config,
         (inputs.resources, inputs.shared_fetches),
+        targets,
         || {
             build_rule_tree_with_limits(
                 &doc.uncascaded,
@@ -920,6 +964,7 @@ pub(crate) fn measure_table_columns(
         defaults,
         config,
         (Some(resources), shared_fetches),
+        None,
         || Ok(rules),
         |run| {
             let first = run.first_page(None)?;
@@ -940,6 +985,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
     defaults: PageDefaults,
     config: &LayoutConfig,
     (resource_input, shared_fetches): (Option<&RenderResources<'_>>, Option<&SharedFetches>),
+    targets: Option<Arc<raikiri_dom::TargetValues>>,
     rules: impl FnOnce() -> Result<R, raikiri_style::CascadeError>,
     execute: impl FnOnce(&Run<'_, '_>) -> Result<T, RenderError>,
 ) -> Result<Option<T>, RenderError> {
@@ -1032,6 +1078,7 @@ fn with_prepared_run<T, R: std::borrow::Borrow<RuleTree>>(
         discovery_control: &discovery_control,
         image_requests: shared_fetches
             .map_or_else(Arc::default, |fetches| Arc::clone(&fetches.images)),
+        targets,
     };
     execute(&run).map(Some)
 }

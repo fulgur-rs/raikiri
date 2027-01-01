@@ -42,7 +42,7 @@ use crate::cascade::{build_rule_tree_with_limits, first_page_query};
 /// [`RenderLimits::default()`]. The existing `parse_html` API therefore
 /// enforces the default 32 MiB input cap
 /// (`RenderLimits::default().max_input_bytes = Some(32 * 1024 * 1024)`),
-/// the default 1,000,000-node DOM cap and the default cascade limits.
+/// the default 100,000-node DOM cap and the default cascade limits.
 ///
 /// # Errors
 ///
@@ -184,6 +184,7 @@ pub(crate) fn assemble_document(
         limits,
         fonts,
         border_width_device_scale,
+        &raikiri_style::MediaContext::default(),
         None,
     )
 }
@@ -194,6 +195,7 @@ pub(crate) fn assemble_with_rules(
     limits: &RenderLimits,
     fonts: Option<shodo::font::FontCollection>,
     border_width_device_scale: Option<f32>,
+    media: &raikiri_style::MediaContext,
     rules: Option<&raikiri_style::RuleTree>,
 ) -> Result<HtmlDocument, RenderError> {
     if let Some(limit) = limits.max_dom_nodes {
@@ -219,19 +221,31 @@ pub(crate) fn assemble_with_rules(
             &owned
         }
     };
-    let media_context = raikiri_style::MediaContext::default();
-    let font_faces = rule_tree.font_faces_for(&media_context);
     let mut cascade_options = CascadeOptions::default();
     cascade_options.limits = limits.cascade_limits();
     cascade_options.border_width_device_scale = border_width_device_scale;
-    let cascade = raikiri_style::cascade_with_options(
-        &uncascaded.dom,
-        rule_tree,
-        &media_context,
-        &first_page_query(),
-        &cascade_options,
-    )?;
+    let resolve = |context| {
+        raikiri_style::cascade_with_options(
+            &uncascaded.dom,
+            rule_tree,
+            context,
+            &first_page_query(),
+            &cascade_options,
+        )
+    };
+    // Validate the parse context first, even when only it exceeds a limit.
+    let default_media = raikiri_style::MediaContext::default();
+    let mut cascade = resolve(&default_media)?;
+    if *media != default_media
+        && (media.media_type() != default_media.media_type()
+            || !cascade.viewport_independent()
+            || !rule_tree.same_active_rules(&default_media, media))
+    {
+        cascade = resolve(media)?;
+    }
+    let font_faces = rule_tree.font_faces_for(media);
     Ok(HtmlDocument {
+        reuse_stream_cascade: false,
         uncascaded,
         cascade,
         font_faces,

@@ -102,6 +102,8 @@ pub(crate) fn capture(
     }
     let Some(shaping) = shaping() else { return };
     // Intrinsic sizing returns widths. Shodo exposes glyphs on a materialized line.
+    #[cfg(feature = "rendering-diagnostics")]
+    crate::rendering_diagnostics::record(|work| work.line_calls += 1);
     let result = p.next_line(
         cx.get_or_insert_default(),
         p.start_token(),

@@ -1225,8 +1225,11 @@ impl LayoutSession<'_> {
         mut inputs: LayoutInput,
         mut block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
+        layout_phase!(inputs.run_mode, measure_requests, place_requests);
         self.assert_style_queries_allowed();
         let idx = usize::from(node_id);
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| work.node_visits += 1);
         if !self.context.recursion.enter(idx) {
             return LayoutOutput::HIDDEN;
         }
@@ -1400,8 +1403,9 @@ impl LayoutSession<'_> {
         }
         if inputs.run_mode == RunMode::PerformLayout {
             let idx = usize::from(node_id);
-            self.nodes[idx].percent_basis_height = self.block_percent_basis_height(idx, &inputs);
-            self.nodes[idx].percent_basis_width = self.block_percent_basis_width(idx, &inputs);
+            let basis = self.block_percent_basis(idx, &inputs);
+            self.nodes[idx].percent_basis_height = basis.height;
+            self.nodes[idx].percent_basis_width = basis.width;
         }
         // Taffy's cache does not key on the parent size, so a flex item whose
         // edges take their basis from the flex container instead is measured
@@ -1455,6 +1459,7 @@ impl LayoutSession<'_> {
             .and_then(|basis| basis.width)
             .filter(|_| has_percent_padding_or_border(&self.physical_style(idx)));
         let dispatch = |tree: &mut LayoutSession<'_>, node_id: NodeId, inputs: LayoutInput| {
+            layout_phase!(inputs.run_mode, measure, place);
             let idx = usize::from(node_id);
             let inputs = with_fit_content_room(tree, idx, inputs);
             let inputs = with_column_flex_keyword_room(tree, idx, inputs);
@@ -2512,7 +2517,8 @@ pub(crate) fn compute_ifc_root(
                 available,
                 measure,
                 block_ctx,
-            );
+            )
+            .unwrap_or(IfcMeasurement::EMPTY);
             measured_size = Some(measured.size);
             content_baseline = measured.first_baseline;
             content_last_baseline = measured.last_baseline;
@@ -3030,25 +3036,19 @@ fn measure_ifc_root(
     available: Size<AvailableSpace>,
     measure: IfcMeasure,
     mut block_ctx: Option<&mut BlockContext<'_>>,
-) -> IfcMeasurement {
+) -> Option<IfcMeasurement> {
     use crate::layout::ifc::{flow, root::with_state};
     // A table probes a cell's paragraph for its widths alone and reads what
     // the paragraph would answer under both intrinsic constraints.
     let table_probe = std::mem::take(&mut tree.context.ifc_width_probe);
     let width_only = table_probe || measure.width_only;
-    let Some((probe, writing_mode, fixed, direction)) = tree.nodes[idx].ifc.as_ref().map(|root| {
-        (
-            root.without_lines(),
-            root.writing_mode,
-            root.fixed,
-            if root.rtl {
-                shodo::geometry::Direction::Rtl
-            } else {
-                shodo::geometry::Direction::Ltr
-            },
-        )
-    }) else {
-        return IfcMeasurement::EMPTY; // cov:ignore: pre-existing defensive guard; valid IFC classification always carries a paragraph.
+    let probe = tree.nodes[idx].ifc.as_deref()?;
+    let writing_mode = probe.writing_mode;
+    let fixed = probe.fixed;
+    let direction = if probe.rtl {
+        shodo::geometry::Direction::Rtl
+    } else {
+        shodo::geometry::Direction::Ltr
     };
     // A fixed box shrinks to fit against its containing block, the page area
     // (CSS 2.1 10.1), while taffy hands it its parent's room. A min-content or
@@ -3077,8 +3077,6 @@ fn measure_ifc_root(
         }
         _ => available,
     };
-    // Take the engine state only around the calls into the engine: laying
-    // out another node in between may need the state for that node.
     let has_boxes = !probe.boxes.is_empty() || !probe.generated_blocks.is_empty();
     // Marker and generated images and empty atomic pseudo-elements are sized
     // without laying out a node, so they take part in the intrinsic widths
@@ -3138,25 +3136,44 @@ fn measure_ifc_root(
     // paragraph is not scanned for them. A vertical one still needs them for
     // its block extent below.
     let item_basis = generated_box_edge_basis(tree, idx).map(|basis| basis.inline);
+    // Child measurements are complete. Borrow the paragraph and the shaping
+    // workspace separately so even a width-only probe needs no root copy.
+    let probe = tree.document.nodes[idx].ifc.as_deref()?;
     let intrinsics = if !vertical && !needs_intrinsics {
         tree.ifc.is_some().then_some((0.0, 0.0))
     } else {
-        with_state(tree, |state| {
+        tree.document.ifc.as_mut().map(|state| {
+            let scan = |cx: &mut shodo::LayoutContext| {
+                #[cfg(test)]
+                {
+                    state.intrinsic_measurements += 1;
+                }
+                flow::intrinsic_widths_with(probe, cx, &box_intrinsics.engine, item_basis)
+            };
             #[cfg(test)]
+            let mut scan = scan;
+            // A cell's borders can change between the table's measurement
+            // and placement. Reuse only the content widths, before applying
+            // constraints, edges or columns. Boxes need their current sizes.
+            // Ruby and first-line probes can depend on the live warning
+            // sink. Try other text in a separate context. If it warns, run
+            // every request in the original context with its current budget.
+            if !has_box_intrinsics
+                && probe.ruby_containers.records_nothing()
+                && probe.letter_styles.is_empty()
+                && !tree.style_views.cascade().has_first_line_styles()
+                && let Some(widths) = *probe.text_intrinsics.get_or_init(|| {
+                    let cx = tree.context.intrinsic_cx.get_or_insert_default();
+                    let pair = scan(cx);
+                    cx.take_warnings().is_empty().then_some(pair)
+                })
             {
-                state.intrinsic_measurements += 1;
+                return widths;
             }
-            flow::intrinsic_widths_with(
-                &probe,
-                &mut state.layout_cx,
-                &box_intrinsics.engine,
-                item_basis,
-            )
+            scan(&mut state.layout_cx)
         })
     };
-    let Some((min_content, max_content)) = intrinsics else {
-        return IfcMeasurement::EMPTY; // cov:ignore: pre-existing defensive guard; paragraph assignment requires the document's inline engine.
-    };
+    let (min_content, max_content) = intrinsics?;
     let (min_content, max_content) = (
         min_content.max(box_intrinsics.blocks.0),
         max_content.max(box_intrinsics.blocks.1),
@@ -3206,13 +3223,12 @@ fn measure_ifc_root(
                 answered: width,
             });
         }
-        return IfcMeasurement {
+        return Some(IfcMeasurement {
             size: Size { width, height: 0.0 },
             ..IfcMeasurement::EMPTY
-        };
+        });
     }
-    #[cfg(test)]
-    with_state(tree, |state| state.line_measurements += 1);
+
     // The content of a multicol container is broken at the column width and
     // split in its columns. Atomic inlines sit on the lines like text, and an
     // out-of-flow box goes with the line it sits on, so a paragraph that holds
@@ -3220,15 +3236,26 @@ fn measure_ifc_root(
     // paragraph with blocks is split around them where
     // `paragraph_spanners::supports` allows; one with floats or generated
     // blocks of its own is laid out in one column as wide as the container.
-    let nested_fragmentation = (!vertical)
-        .then(|| fragmentation_context_for_ifc(tree, idx, &probe))
+    // A paragraph with a `line-clamp` is not split: its lines are clamped as
+    // one run, which then moves through the fragmentainers whole.
+    let nested_fragmentation = (!vertical && !probe.line_clamp.is_clamped())
+        .then(|| fragmentation_context_for_ifc(tree, idx, probe))
         .flatten();
     let atomics_only = probe.holds_only_line_boxes();
     // Column spanners among the boxes split the paragraph in groups of lines
     // and other blocks, each of which fills the columns on its own.
     let spanner_groups = !vertical
         && nested_fragmentation.is_none()
-        && crate::layout::multicol::paragraph_spanners::supports(tree, idx, &probe);
+        && crate::layout::multicol::paragraph_spanners::supports(tree, idx, probe);
+    // Only placement needs the box list across recursive line layout.
+    let perform = measure.run_mode == RunMode::PerformLayout;
+    let boxes = if perform {
+        probe.boxes.clone()
+    } else {
+        Vec::new()
+    };
+    #[cfg(test)]
+    with_state(tree, |state| state.line_measurements += 1);
     let fragmentation = if vertical {
         None
     } else if nested_fragmentation.is_some() {
@@ -3312,6 +3339,7 @@ fn measure_ifc_root(
     } else {
         Line::TRUE
     };
+    let swapped_floats = block_right_to_left(tree, idx).is_some();
     let geometry_of = |content_size| {
         let mut geometry = flow::FlowGeometry::new(axes, content_size, measure.insets);
         geometry.definite_height = measure.definite_height;
@@ -3322,6 +3350,7 @@ fn measure_ifc_root(
         // The spanners are laid out across the columns once the lines are
         // placed in them.
         geometry.blocks_apart = spanner_groups && fragmentation.is_some();
+        geometry.swapped_floats = swapped_floats;
         geometry
     };
     // The block extent a vertical root with an auto block size settled on
@@ -3338,7 +3367,6 @@ fn measure_ifc_root(
     let mut geometry = geometry_of(content_size);
     // Lines, and the paragraph's own floats, are laid out by one loop; it
     // takes the engine state only around each call into the engine.
-    let perform = measure.run_mode == RunMode::PerformLayout;
     let auto_vertical_block_size = vertical && !measure.stretched_width;
     let (mut lines, mut measured_block_size) = if auto_vertical_block_size {
         // Auto-size probes place floats even when they only measure; keep one probe in the
@@ -3482,22 +3510,17 @@ fn measure_ifc_root(
     // is not laid out in groups now, for instance once it holds a float.
     if perform && group_baselines.is_none() {
         tree.nodes[idx].multicol_groups.clear();
-        crate::layout::multicol::paragraph_spanners::retire_pieces(tree, &probe);
+        crate::layout::multicol::paragraph_spanners::retire_pieces(tree, &boxes);
     }
     // The fragments of a paragraph laid out across the columns by the engine
     // come with its lines; only the ones split here still hold the boxes where
     // the lines stand in one tall column.
     if perform
-        && !probe.boxes.is_empty()
+        && !boxes.is_empty()
         && lines.fragmentainer_line_ranges.is_none()
         && let Some((fragments, _)) = &fragments
     {
-        crate::layout::ifc::boxes::move_atomics_to_columns(
-            tree,
-            &probe.boxes,
-            &lines.lines,
-            fragments,
-        );
+        crate::layout::ifc::boxes::move_atomics_to_columns(tree, &boxes, &lines.lines, fragments);
     }
     let content_height = fragments
         .as_ref()
@@ -3583,14 +3606,14 @@ fn measure_ifc_root(
         root.multicol_piece_extents.clear();
         tree.nodes[idx].ifc = Some(root);
     }
-    IfcMeasurement {
+    Some(IfcMeasurement {
         size,
         first_baseline: baseline,
         last_baseline,
         top_margin: leading_margin,
         bottom_margin: escaping_margin,
         oof_candidates,
-    }
+    })
 }
 
 fn fragmentation_context_for_ifc(
@@ -8093,28 +8116,24 @@ impl LayoutSession<'_> {
         (size.width, inset.width)
     }
 
-    /// The content-box height that percentages inside block container `idx`
-    /// resolve against when taffy's block algorithm lays it out with
-    /// `inputs`: the definite height it is given, else its own `height`
-    /// (at least its `min-height`), else `None`.
-    fn block_percent_basis_height(&self, idx: usize, inputs: &LayoutInput) -> Option<f32> {
+    /// Content-box dimensions for resolving percentages inside the block.
+    /// An indefinite known width suppresses the width basis, while an
+    /// indefinite height falls back to the styled height and its minimum.
+    fn block_percent_basis(&self, idx: usize, inputs: &LayoutInput) -> Size<Option<f32>> {
         let (size, inset, style_height) = self.block_definite_size(idx, inputs);
-        size.height
+        let height = size
+            .height
             .filter(|_| inputs.known_dimensions_are_definite.height)
             .or(style_height)
-            .map(|height| height - inset.height)
-    }
-
-    /// The content-box width of block container `idx` laid out with
-    /// `inputs` when it is definite: the definite width it is given, else its
-    /// own `width`, else `None`.
-    fn block_percent_basis_width(&self, idx: usize, inputs: &LayoutInput) -> Option<f32> {
-        let given = inputs.known_dimensions.width;
-        if given.is_some() && !inputs.known_dimensions_are_definite.width {
-            return None;
-        }
-        let (size, inset, _) = self.block_definite_size(idx, inputs);
-        size.width.map(|width| width - inset.width)
+            .map(|height| height - inset.height);
+        let width = if inputs.known_dimensions.width.is_some()
+            && !inputs.known_dimensions_are_definite.width
+        {
+            None
+        } else {
+            size.width.map(|width| width - inset.width)
+        };
+        Size { width, height }
     }
 
     /// The border-box size of block container `idx` that taffy's block
@@ -8215,6 +8234,14 @@ impl LayoutSession<'_> {
         self.nodes[parent].grid_items_without_baseline = items.excluded;
         self.nodes[parent].grid_item_areas = items.areas;
         self.nodes[parent].grid_column_count = info.column_count();
+        self.nodes[parent].gap_layout = self
+            .source_computed(parent)
+            .filter(|values| crate::gap_decorations::has_gap_rules(values))
+            .map(|values| {
+                let rtl = values.direction == raikiri_style::property::Direction::Rtl;
+                let vertical = grid_oof::right_to_left(self, parent);
+                Box::new(crate::gap_decorations::grid_layout(&info, rtl, vertical))
+            });
         self.context.grid_layout_info.insert(parent, info);
     }
 }

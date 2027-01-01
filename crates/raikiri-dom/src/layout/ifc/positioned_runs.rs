@@ -400,10 +400,11 @@ impl<'a> LineContext<'a> {
         let mut visible_font = None;
         let ltr = line.used_direction() == shodo::geometry::Direction::Ltr;
         // The paragraph's first-letter and first-line values, which only its
-        // first line takes.
+        // first line takes. The float of a floated `::first-letter` is a
+        // layout-only box whose paragraph holds the letter.
         let ifc = self
             .document
-            .get_node(self.root_id)
+            .ifc_layout_node(self.root_id)
             .filter(|_| index == 0)
             .and_then(|node| node.ifc.as_deref());
         for (fragment_index, fragment) in line.fragments().enumerate() {

@@ -128,17 +128,21 @@ fn horizontal_emphasis_does_not_place_marks_for_missing_input_glyphs() {
 }
 
 #[test]
-fn horizontal_emphasis_marks_rest_on_the_edge_of_the_font_that_sets_them() {
-    // The dot mark is missing from the primary face, so a fallback face with
-    // shallower edges sets it: Ahem's 16px ascent and 4px descent at the 20px
-    // mark size, inside the primary face's 21px and 6px. Blink's
-    // `ComputeEmphasisMarkOffset` rests a mark over the text on the descent
-    // of the font that sets it, and a mark under the text on its ascent,
-    // which is where a ruby annotation of the same mark rests on its em box.
-    for (side, edge) in [("over", -4.0), ("under", 16.0)] {
+fn horizontal_emphasis_marks_rest_their_em_box_on_the_edge() {
+    // A mark rests on the edge by its em box, as a ruby annotation does.
+    // Ahem sets the dot, which the primary face lacks: its em box is its
+    // 16px ascent and 4px descent at the 20px mark size. Liga sets a string
+    // mark of its own, whose em box (16px over and 5px under the baseline)
+    // is shallower than the face's 21px ascent and 6px descent.
+    for (style, side, edge) in [
+        ("dot", "over", -4.0),
+        ("dot", "under", 16.0),
+        ("'X'", "over", -5.0),
+        ("'X'", "under", 16.0),
+    ] {
         let (mut doc, cascade, root) = paragraph(
             &format!(
-                "font-family:Liga, Ahem;font-size:40px;line-height:80px;text-emphasis:dot;\
+                "font-family:Liga, Ahem;font-size:40px;line-height:80px;text-emphasis:{style};\
                  text-emphasis-position:{side} right"
             ),
             |doc, root| {
@@ -175,7 +179,7 @@ fn horizontal_emphasis_marks_rest_on_the_edge_of_the_font_that_sets_them() {
         assert_eq!(
             baseline(20.0),
             baseline(40.0) + f64::from(offset) + edge,
-            "{side}"
+            "{style} {side}"
         );
     }
 }

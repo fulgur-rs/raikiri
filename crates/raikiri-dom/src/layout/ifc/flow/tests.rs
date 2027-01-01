@@ -420,3 +420,119 @@ fn break_lines_shares_the_leading_around_ruby_annotations() {
     );
     assert_eq!(lines.height, 63.0);
 }
+
+#[test]
+fn line_clamp_drops_the_lines_past_the_clamp_point() {
+    let clamped = |css: &str, cap: Option<f32>, perform: bool| {
+        let (root, mut cx) = root_of(css, "aaaa bbbb cccc dddd");
+        let mut lines = break_lines(&root, &mut cx, 50.0);
+        let dropped = clamp_lines(&root, &mut lines, &mut cx, 50.0, cap, perform);
+        let ellipsis = lines
+            .lines
+            .iter()
+            .map(|line| {
+                line.fragments().any(|fragment| {
+                    matches!(fragment, shodo::Fragment::GlyphRun(run) if run.is_ellipsis())
+                })
+            })
+            .collect::<Vec<_>>();
+        (dropped, lines.height, ellipsis)
+    };
+    // Two lines are kept; the last of them ends in the block ellipsis.
+    assert_eq!(
+        clamped("line-clamp:2", None, true),
+        (true, 20.0, vec![false, true])
+    );
+    // Measuring drops the lines but places no ellipsis.
+    assert_eq!(
+        clamped("line-clamp:2", None, false),
+        (true, 20.0, vec![false, false])
+    );
+    assert_eq!(
+        clamped("line-clamp:3 no-ellipsis", None, true),
+        (true, 30.0, vec![false, false, false])
+    );
+    // `auto` keeps the lines that end within the maximum height, at least one.
+    assert_eq!(
+        clamped("line-clamp:auto", Some(25.0), true),
+        (true, 20.0, vec![false, true])
+    );
+    assert_eq!(
+        clamped("line-clamp:auto", Some(5.0), true),
+        (true, 10.0, vec![true])
+    );
+    // Without a maximum height `auto` keeps every line, as do fewer lines than
+    // the count, `none` and the legacy `-webkit-line-clamp` without a box.
+    for (css, cap) in [
+        ("line-clamp:auto", None),
+        ("line-clamp:4", None),
+        ("line-clamp:none", None),
+        ("-webkit-line-clamp:2", None),
+    ] {
+        assert_eq!(
+            clamped(css, cap, true),
+            (false, 40.0, vec![false; 4]),
+            "{css}"
+        );
+    }
+}
+
+#[test]
+fn line_clamp_ellipsis_follows_the_last_wrap_opportunity_that_leaves_room() {
+    let (root, mut cx) = root_of("line-clamp:1", "aa bb cc dd");
+    // "aa bb" fills the first line; with the ellipsis it breaks after "aa".
+    let mut lines = break_lines(&root, &mut cx, 50.0);
+    assert!(clamp_lines(&root, &mut lines, &mut cx, 50.0, None, true));
+    let line = &lines.lines[0];
+    let texts = line
+        .fragments()
+        .filter_map(|fragment| match fragment {
+            shodo::Fragment::GlyphRun(run) if !run.is_ellipsis() => Some(run.text_range()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(texts.iter().all(|range| range.end <= 3), "{texts:?}");
+    assert!(line.inline_size() <= 50.0 + 0.01);
+}
+
+#[test]
+fn line_clamp_auto_clamps_at_a_definite_height_too() {
+    let clamped = |height: Option<f32>, cap: Option<f32>| {
+        let (mut root, mut cx) = root_of("line-clamp:auto", "aaaa bbbb cccc dddd");
+        root.definite_height = height;
+        let mut lines = break_lines(&root, &mut cx, 50.0);
+        clamp_lines(&root, &mut lines, &mut cx, 50.0, cap, true);
+        (lines.lines.len(), lines.height)
+    };
+    assert_eq!(clamped(Some(25.0), None), (2, 20.0));
+    // The smaller of the definite height and the maximum height wins.
+    assert_eq!(clamped(Some(35.0), Some(15.0)), (1, 10.0));
+    assert_eq!(clamped(Some(15.0), Some(35.0)), (1, 10.0));
+    assert_eq!(clamped(None, None), (4, 40.0));
+}
+
+#[test]
+fn line_clamp_keeps_the_breaks_of_lines_beside_floats() {
+    let (root, mut cx) = root_of("line-clamp:1", "aa bb cc dd");
+    let mut lines = break_lines(&root, &mut cx, 50.0);
+    lines.beside_floats = true;
+    let before = lines.lines[0].break_token();
+    assert!(clamp_lines(&root, &mut lines, &mut cx, 50.0, None, false));
+    // The line is not broken again with room for the ellipsis.
+    assert_eq!(lines.lines[0].break_token(), before);
+}
+
+#[test]
+fn line_clamp_trims_the_block_end_of_the_last_line_shown() {
+    let clamped = |trim: &str| {
+        let css = format!("line-clamp:2;line-height:30px;text-box-trim:{trim}");
+        let (root, mut cx) = root_of(&css, "aaaa bbbb cccc dddd");
+        let mut lines = break_lines(&root, &mut cx, 50.0);
+        clamp_lines(&root, &mut lines, &mut cx, 50.0, None, true);
+        lines.height
+    };
+    assert_eq!(clamped("none"), 60.0);
+    // Ahem's descent is 2px under a baseline 18px down the 30px line.
+    assert_eq!(clamped("trim-end"), 50.0);
+    assert_eq!(clamped("trim-both"), 40.0);
+}

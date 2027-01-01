@@ -167,9 +167,10 @@ impl ImagePreloads {
 const MAX_SVG_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// Network response byte limits for one render operation.
 ///
-/// These limits apply to responses after the consumer's [`NetworkProvider`]
-/// returns. The provider must enforce transfer-time limits itself if it needs
-/// to prevent buffering an oversized response before it reaches Raikiri.
+/// Each fetch reserves up to its per-request limit from the remaining
+/// aggregate budget. A provider should enforce [`raikiri_traits::Request::max_response_bytes`]
+/// while reading. The adapter also checks returned bodies and charges their
+/// size even on rejection. Requests without remaining capacity fail before I/O.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ResourceLimits {
@@ -847,7 +848,7 @@ impl<'a> RenderResources<'a> {
                         0
                     })
                     .chain(visible.then_some(&computed.border_image.source))
-                    .chain([&computed.mask_image])
+                    .chain(computed.mask_images().take(MAX_PAINTED_BACKGROUND_LAYERS))
             })
             .filter_map(background_url)
             // A fragment alone names a `<mask>` element of the document, not
@@ -916,8 +917,23 @@ impl<'a> RenderResources<'a> {
                 })
                 .take(raikiri_dom::generated_content::MAX_GENERATED_IMAGES)
         });
+        // The images that give floats their shapes.
+        let shape_urls = cascade
+            .computed
+            .iter()
+            .filter_map(|cv| match &cv.shape_outside {
+                raikiri_style::property::ShapeOutside::Image(image)
+                    if cv.float != raikiri_style::property::FloatValue::None =>
+                {
+                    image.url().map(|url| url.as_str())
+                }
+                _ => None,
+            });
         self.preload_background_urls(
-            urls.iter().map(String::as_str).chain(content_urls),
+            urls.iter()
+                .map(String::as_str)
+                .chain(content_urls)
+                .chain(shape_urls),
             base_url,
             warnings,
             preloads,

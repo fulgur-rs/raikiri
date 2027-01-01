@@ -65,10 +65,14 @@ for name in (
         test_id = line.split("|", 1)[0].strip()
         if not test_id.endswith("/"):
             listed.add(test_id)
+# One id per line: a declared variant query can contain spaces.
 ids = [
     test_id
-    for test_id in Path(runnable_path).read_text(encoding="utf-8").split()
-    if test_id not in listed
+    for test_id in (
+        line.strip()
+        for line in Path(runnable_path).read_text(encoding="utf-8").splitlines()
+    )
+    if test_id and test_id not in listed
 ]
 Path(output_path).write_text("".join(f"{test_id}\n" for test_id in ids), encoding="utf-8")
 print(f"{len(ids)} unregistered runnable reftest ids")

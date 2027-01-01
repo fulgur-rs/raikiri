@@ -17,6 +17,14 @@ fn reads_bytes_from_a_local_file() {
 
     assert_eq!(&result.bytes[..], b"hello");
     assert_eq!(result.final_url, url);
+    let mut request = Request::new(url, raikiri_traits::ResourceKind::Image);
+    request.max_response_bytes = Some(5);
+    assert_eq!(provider.fetch(request.clone()).unwrap().bytes.len(), 5);
+    request.max_response_bytes = Some(2);
+    assert!(
+        matches!(provider.fetch(request), Err(NetworkError::PolicyViolation(v))
+        if matches!(v.violation_type, ViolationType::FetchTooLarge {limit: 2, actual: 3}))
+    );
 }
 
 #[test]

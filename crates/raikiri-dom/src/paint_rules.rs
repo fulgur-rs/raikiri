@@ -10,11 +10,14 @@ use raikiri_style::property::{
 };
 use raikiri_style::resolve::ComputedOverflowClipMargin;
 use raikiri_style::{CascadeResult, ComputedColumnWidth, ComputedValues, PseudoElem, StyleNodeId};
-use raikiri_traits::{NodeKind, PaintClip, PaintInsets, PaintRect};
+use raikiri_traits::{NodeKind, PaintClip, PaintCornerShapes, PaintInsets, PaintRect};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashSet, VecDeque};
 
 mod negative_levels;
+pub use crate::page_projection::paint_transform::{
+    layout_reference_insets, transform_reference_insets,
+};
 pub use negative_levels::NegativeLevels;
 
 /// The side of a collapsed-border table cell that paints one corner of its
@@ -318,6 +321,7 @@ pub(crate) struct OverflowClipGeometry {
     edges: PaintInsets,
     overflow: OverflowXY,
     corner_radii: Option<[[f32; 2]; 4]>,
+    corner_shapes: Option<PaintCornerShapes>,
 }
 
 impl OverflowClipGeometry {
@@ -326,6 +330,7 @@ impl OverflowClipGeometry {
         edges: PaintInsets::new(0.0, 0.0, 0.0, 0.0),
         overflow: OverflowXY::new(OverflowValue::Visible, OverflowValue::Visible),
         corner_radii: None,
+        corner_shapes: None,
     };
 
     /// An `overflow: clip` axis clips at the overflow clip edge: the box and
@@ -363,11 +368,23 @@ impl OverflowClipGeometry {
             padding,
             replaced,
         );
+        let mut corner_shapes = None;
         let corner_radii = if overflow.x != OverflowValue::Visible
             && overflow.y != OverflowValue::Visible
             && border_radius_applies(cv)
         {
             let mut radii = cv.border_radius.used(border_box.width, border_box.height);
+            let parameters = cv.border_radius.shape.map(|shape| shape.parameter());
+            // A shaped corner is drawn from the border box radii and the clip
+            // edges, so it can cut the clip edge where the conventional
+            // radii of that edge have shrunk to nothing.
+            if parameters.iter().any(|&parameter| parameter != 1.0)
+                && radii
+                    .iter()
+                    .any(|corner| corner[0] > 0.0 && corner[1] > 0.0)
+            {
+                corner_shapes = Some(PaintCornerShapes::new(parameters, radii, edges));
+            }
             for (corner, [x, y]) in radii.iter_mut().zip([
                 [edges.left, edges.top],
                 [edges.right, edges.top],
@@ -390,6 +407,7 @@ impl OverflowClipGeometry {
             edges,
             overflow,
             corner_radii,
+            corner_shapes,
         }
     }
 
@@ -407,6 +425,7 @@ impl OverflowClipGeometry {
             edges,
             overflow,
             corner_radii: None,
+            corner_shapes: None,
         }
     }
 
@@ -431,13 +450,12 @@ impl OverflowClipGeometry {
         let overflow = OverflowXY::new(x, y);
         // The element's curves were shaped for its own clip edge, so a trimmed
         // or newly bounded clip takes square corners.
-        let corner_radii = self
-            .corner_radii
-            .filter(|_| edges == self.edges && overflow == self.overflow);
+        let unchanged = edges == self.edges && overflow == self.overflow;
         Self {
             edges,
             overflow,
-            corner_radii,
+            corner_radii: self.corner_radii.filter(|_| unchanged),
+            corner_shapes: self.corner_shapes.filter(|_| unchanged),
         }
     }
 
@@ -478,6 +496,7 @@ impl OverflowClipGeometry {
         clip.clip_x = self.overflow.x != OverflowValue::Visible;
         clip.clip_y = self.overflow.y != OverflowValue::Visible;
         clip.corner_radii = self.corner_radii;
+        clip.corner_shapes = self.corner_shapes;
         clip
     }
 }
@@ -594,6 +613,9 @@ fn adjusted_radius(radius: f32, inset: f32) -> f32 {
 pub fn border_radius_applies(cv: &ComputedValues) -> bool {
     !(matches!(cv.border_collapse, BorderCollapseValue::Collapse)
         && matches!(cv.display, DisplayValue::Table | DisplayValue::InlineTable))
+        // A `border-shape` other than `none` ignores the border radii, as if
+        // they were 0 (CSS Borders 4 §7.5.1).
+        && cv.border_shape == raikiri_style::property::BorderShape::None
 }
 
 /// Whether the box of the element `id` repeats its padding and border at the
@@ -659,46 +681,47 @@ pub fn element_opacity_layer(document: &Document, id: usize, cv: &ComputedValues
 
 /// The group opacity a `::before`, `::after` or `::first-letter` laid out in
 /// its paragraph paints its boxes, images and text with, by the generated id
-/// of `generated_node_id`. Out-of-flow pseudo-elements are not in a
-/// paragraph and form no group there, nor does a floated `::first-letter`. A
-/// floated `::before` or `::after` is the block-level box in the paragraph
-/// of a float of its own, where it has one (see
-/// `generated_items` in [`crate::layout::table::anonymous`]).
+/// of `generated_node_id`. A floated or out-of-flow `::first-letter` is not
+/// in the paragraph and forms no group there. A floated or out-of-flow
+/// `::before` or `::after` is the block-level box in the paragraph of a box
+/// of its own, where it has one (see `generated_items` in
+/// [`crate::layout::table::anonymous`]), and composites there.
 pub fn pseudo_opacity_layer(cascade: &CascadeResult, id: usize) -> Option<f32> {
     let (_, pseudo) = crate::generated_content::generated_origin(id)?;
-    if !matches!(
-        pseudo,
-        PseudoElem::Before | PseudoElem::After | PseudoElem::FirstLetter
-    ) {
-        return None;
-    }
     let cv = crate::generated_content::computed_for_id(cascade, id)?;
-    (matches!(
-        cv.position,
-        PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
-    ) && (matches!(cv.float, FloatValue::None) || pseudo != PseudoElem::FirstLetter))
-        .then(|| opacity_layer(cv))
-        .flatten()
+    let in_paragraph = match pseudo {
+        PseudoElem::Before | PseudoElem::After => true,
+        PseudoElem::FirstLetter => {
+            matches!(
+                cv.position,
+                PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
+            ) && matches!(cv.float, FloatValue::None)
+        }
+        _ => false,
+    };
+    in_paragraph.then(|| opacity_layer(cv)).flatten()
 }
 
-/// The style of a `::before` or `::after` laid out in its paragraph, by its
-/// generated id, when its box can take a `transform`. Only an atomic
-/// inline-level pseudo-element can, or one that an image alone in its
-/// `content` replaces (CSS Content 3 §2.1): a non-replaced inline box is not
-/// transformable (CSS Transforms 1 §3). Floated and out-of-flow
-/// pseudo-elements are not in the paragraph.
+/// The style of a `::before` or `::after`, by its generated id, when its box
+/// can take a `transform`. An atomic inline-level pseudo-element can, or one
+/// that an image alone in its `content` replaces (CSS Content 3 §2.1): a
+/// non-replaced inline box is not transformable (CSS Transforms 1 §3). A
+/// floated or out-of-flow one is block-level and can too; it is the box in
+/// the paragraph of a box of its own (see `generated_items` in
+/// [`crate::layout::table::anonymous`]).
 fn transformable_pseudo(cascade: &CascadeResult, id: usize) -> Option<&ComputedValues> {
     let (_, pseudo) = crate::generated_content::generated_origin(id)?;
     if !matches!(pseudo, PseudoElem::Before | PseudoElem::After) {
         return None;
     }
     let cv = crate::generated_content::computed_for_id(cascade, id)?;
-    (matches!(
+    let in_line = matches!(
         cv.position,
         PositionValue::Static | PositionValue::Relative | PositionValue::Sticky
-    ) && matches!(cv.float, FloatValue::None)
-        && (cv.display.is_atomic_inline_level()
-            || matches!(cv.content.as_slice(), [ContentComponent::Image { .. }])))
+    ) && matches!(cv.float, FloatValue::None);
+    (!in_line
+        || cv.display.is_atomic_inline_level()
+        || matches!(cv.content.as_slice(), [ContentComponent::Image { .. }]))
     .then_some(cv)
 }
 
@@ -722,7 +745,9 @@ pub fn pseudo_establishes_fixed_containing_block(cascade: &CascadeResult, id: us
         return false;
     };
     let transform = !cv.transform.is_empty() || cv.will_change.contains(WillChange::TRANSFORM);
-    let filter = !cv.filter.is_empty() || cv.will_change.contains(WillChange::FILTER);
+    let filter = !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
+        || cv.will_change.contains(WillChange::FILTER);
     let contain = cv.contain.contains_positioned_descendants()
         || cv.will_change.contains(WillChange::CONTAIN);
     // An image alone in `content` replaces the box, which makes it atomic
@@ -744,19 +769,31 @@ pub fn pseudo_establishes_fixed_containing_block(cascade: &CascadeResult, id: us
 }
 
 /// How the `::before` or `::after` with generated id `id` transforms its box
-/// at `rect`, as the painter turns its group: `None` when it has no
-/// transform of its own (see [`pseudo_transform`]), `Some(None)` when that
-/// transform is singular and the pseudo-element paints nothing (CSS
-/// Transforms 1 §5), else the transform about its own box, in the
-/// coordinates `rect` is in.
+/// at `rect`, whose border and padding widths are `edges`, as the painter
+/// turns its group: `None` when it has no transform of its own (see
+/// [`pseudo_transform`]), `Some(None)` when that transform is singular and
+/// the pseudo-element paints nothing (CSS Transforms 1 §5), else the
+/// transform about its own reference box, in the coordinates `rect` is in.
 pub fn pseudo_box_transform(
     cascade: &CascadeResult,
     id: usize,
     rect: PaintRect,
+    edges: PaintInsets,
 ) -> Option<Option<raikiri_traits::PaintTransform>> {
     use crate::page_projection::paint_transform::{box_transform, is_singular};
     let cv = pseudo_transform(cascade, id)?;
-    Some((!is_singular(cv)).then(|| box_transform(cv, rect)))
+    Some((!is_singular(cv)).then(|| box_transform(cv, rect, edges)))
+}
+
+/// The offset transform that `offset-path` gives element `id` (CSS Motion
+/// Path 1 §4), as the matrix `[a, b, c, d, e, f]` about the element's
+/// transform origin, which stands for
+/// [`ComputedTransformFunction::OffsetPath`] in its transform list: the
+/// identity when the element has no `offset-path` or no layout.
+///
+/// [`ComputedTransformFunction::OffsetPath`]: raikiri_style::resolve::ComputedTransformFunction::OffsetPath
+pub fn offset_transform(document: &Document, cascade: &CascadeResult, id: usize) -> [f64; 6] {
+    crate::page_projection::motion_path::offset_matrix(document, cascade, id).0
 }
 
 /// Whether the pseudo-element with generated id `id` composites its boxes,
@@ -768,11 +805,12 @@ pub fn pseudo_forms_group(cascade: &CascadeResult, id: usize) -> bool {
     pseudo_opacity_layer(cascade, id).is_some() || pseudo_transform(cascade, id).is_some()
 }
 
-/// The group opacity one fragment of a `::first-letter` laid out in its
+/// The group opacity one fragment of a `::first-letter` laid out in a
 /// paragraph, by the generated id `id` of its box, paints its boxes and
-/// letters with. A fragment keeps the style it was given for the text it
-/// wraps, `retained`, and composites with that style's opacity; without
-/// one, it takes the pseudo-element's (see [`pseudo_opacity_layer`]).
+/// letters with: its element's paragraph, or that of the float of a floated
+/// letter. A fragment keeps the style it was given for the text it wraps,
+/// `retained`, and composites with that style's opacity; without one, it
+/// takes the pseudo-element's (see [`pseudo_opacity_layer`]).
 pub fn letter_opacity_layer(
     cascade: &CascadeResult,
     id: usize,
@@ -782,10 +820,9 @@ pub fn letter_opacity_layer(
         return pseudo_opacity_layer(cascade, id);
     };
     let cv = crate::generated_content::computed_for_id(cascade, id)?;
-    (matches!(cv.position, PositionValue::Static | PositionValue::Relative)
-        && matches!(cv.float, FloatValue::None))
-    .then(|| opacity_layer(retained))
-    .flatten()
+    matches!(cv.position, PositionValue::Static | PositionValue::Relative)
+        .then(|| opacity_layer(retained))
+        .flatten()
 }
 
 /// The group opacity the `::first-line` boxes around the first line of
@@ -1063,12 +1100,34 @@ fn is_block_container(display: DisplayValue) -> bool {
     )
 }
 
+/// Whether the group of `cv` is a backdrop root, which bounds what the
+/// backdrop filters of its descendants read (Filter Effects 2 §3.1
+/// <https://drafts.fxtf.org/filter-effects-2/#BackdropRoot>): a filter, an
+/// opacity below 1, a mask, a clip path, a backdrop filter or a blend mode
+/// other than `normal`, or a `will-change` that names one of them. A box
+/// with `display: contents` has no group.
+pub fn establishes_backdrop_root(document: &Document, id: usize, cv: &ComputedValues) -> bool {
+    let effect = !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
+        || cv.opacity < 1.0
+        || cv.has_mask_image()
+        || cv.clip_path != raikiri_style::property::ClipPath::None
+        || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
+        || cv.will_change.contains(WillChange::FILTER)
+        || cv.will_change.contains(WillChange::BACKDROP_ROOT);
+    effect && painted_display(document, id, cv) != DisplayValue::Contents
+}
+
 /// Whether a non-positioned box still forms a group of its own: an opacity
 /// group, a transform or a filter. A transform on a box that is not
 /// transformable does not apply, so it forms no group (CSS Transforms 1 §3).
+/// A `will-change` that names a property whose other values form a stacking
+/// context forms one too (CSS Will Change 1 §3).
 fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedValues) -> bool {
     element_opacity_layer(document, id, cv).is_some()
         || !cv.filter.is_empty()
+        || cv.will_change.contains(WillChange::FILTER)
+        || cv.will_change.contains(WillChange::BACKDROP_ROOT)
         || crate::layout::has_applied_transform(document, id, cv)
         || element_compositing_group(document, id, cv)
 }
@@ -1080,15 +1139,30 @@ fn establishes_stacking_context(document: &Document, id: usize, cv: &ComputedVal
 /// `isolation: isolate` (§3.4.2). Each of them makes the element a stacking
 /// context. Inline
 /// boxes of a paragraph do not form such a group here: their pieces paint
-/// with the lines of the paragraph.
+/// with the lines of the paragraph. An element the cascade leaves `inline`
+/// but layout gives a box of its own (a replaced element, an absolutely
+/// positioned box, a flex or grid item) does.
 pub fn element_compositing_group(document: &Document, id: usize, cv: &ComputedValues) -> bool {
     (cv.clip_path != raikiri_style::property::ClipPath::None
-        || cv.mask_image != raikiri_style::property::MaskImage::None
+        || cv.has_mask_image()
         || !cv.filter.is_empty()
+        || !cv.backdrop_filter.is_empty()
         || cv.mix_blend_mode != raikiri_style::property::MixBlendMode::Normal
         || cv.isolation == raikiri_style::property::Isolation::Isolate)
-        && !cv.display.is_inline_flow()
+        && paints_own_box(document, id, cv)
         && painted_display(document, id, cv) != DisplayValue::Contents
+}
+
+/// Whether the element `id` paints a box of its own rather than pieces on the
+/// lines of a paragraph. The cascade keeps `inline` on elements that layout
+/// gives a box of their own: replaced elements, absolutely positioned boxes,
+/// and flex and grid items.
+fn paints_own_box(document: &Document, id: usize, cv: &ComputedValues) -> bool {
+    !cv.display.is_inline_flow()
+        || document
+            .get_node(id)
+            .is_some_and(|node| node.is_inline_svg_root() || node.tag_name() == Some("img"))
+        || crate::layout::ifc::assign::generates_own_layout_box(document, id)
 }
 
 /// Whether the element `id` forms a stacking context: a positioned box with
@@ -1134,7 +1208,7 @@ pub fn blend_isolating_contexts(document: &Document, cascade: &CascadeResult) ->
             if Some(context) == root
                 || cascade.computed.get(context).is_some_and(|cv| {
                     forms_stacking_context(document, cascade, context, cv)
-                        && !cv.display.is_inline_flow()
+                        && paints_own_box(document, context, cv)
                         && painted_display(document, context, cv) != DisplayValue::Contents
                 })
             {
@@ -1498,7 +1572,13 @@ pub fn escapes_overflow_clip(
     owner: usize,
     node_id: usize,
 ) -> bool {
-    let fixed = match cascade.computed.get(node_id).map(|cv| &cv.position) {
+    // The box of an out-of-flow `::before` or `::after` takes the style of
+    // its pseudo-element.
+    let computed = cascade
+        .computed
+        .get(node_id)
+        .or_else(|| document.generated_item_values(node_id, cascade));
+    let fixed = match computed.map(|cv| &cv.position) {
         Some(PositionValue::Absolute) => false,
         Some(PositionValue::Fixed) => true,
         _ => return false,
@@ -1640,6 +1720,62 @@ pub enum PositionedFrame {
     Close,
 }
 
+/// Whether the layout key `key` is the box of a positioned `::before` or
+/// `::after` laid out apart from its element's lines, such as an absolutely
+/// positioned one, that waits for the end of its layer with the positioned
+/// boxes of stack level zero or more (CSS 2.1 Appendix E steps 8 and 9).
+pub fn defers_generated_box(document: &Document, cascade: &CascadeResult, key: usize) -> bool {
+    document
+        .generated_item_values(key, cascade)
+        .is_some_and(|cv| {
+            !matches!(cv.position, PositionValue::Static)
+                && !matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0)
+        })
+}
+
+/// Whether the layout key `key` is the box of a positioned `::before` or
+/// `::after` laid out apart from its element's lines with a negative stack
+/// level. It paints in its place among the children it sorts before, below
+/// the in-flow blocks (CSS 2.1 Appendix E step 3), rather than with the
+/// deferred inline content of its layer.
+pub fn generated_box_below_blocks(
+    document: &Document,
+    cascade: &CascadeResult,
+    key: usize,
+) -> bool {
+    document
+        .generated_item_values(key, cascade)
+        .is_some_and(|cv| {
+            !matches!(cv.position, PositionValue::Static)
+                && matches!(cv.z_index, ZIndexValue::Integer(level) if level < 0)
+        })
+}
+
+/// Whether the box with layout key `key` of a `::before` or `::after` laid
+/// out apart from its element's lines, such as an out-of-flow one, is inside
+/// a translucent inline element: its own element or an inline element around
+/// it. Such an element is a stacking context (CSS Color 4 §3.3), and the box
+/// paints in place in its group rather than waiting for the end of the layer.
+pub(crate) fn generated_box_in_translucent_inline(
+    document: &Document,
+    cascade: &CascadeResult,
+    key: usize,
+) -> bool {
+    document
+        .generated_box_origin(key)
+        .filter(|_| document.nodes[key].display() != DisplayValue::InlineBlock)
+        .is_some_and(|(owner, _)| {
+            document
+                .inclusive_ancestors(owner)
+                .map_while(|id| {
+                    let cv = cascade.computed.get(id)?;
+                    (cv.display.is_inline_flow() || cv.display == DisplayValue::Contents)
+                        .then_some(cv)
+                })
+                .any(|cv| opacity_layer(cv).is_some())
+        })
+}
+
 /// The stack level a box that waits for the end of its layer paints at:
 /// its integer `z-index` when it is positioned or a flex or grid item, else
 /// zero (CSS 2.1 Appendix E steps 8 and 9).
@@ -1647,6 +1783,7 @@ fn positioned_layer_level(document: &Document, cascade: &CascadeResult, node_id:
     cascade
         .computed
         .get(node_id)
+        .or_else(|| document.generated_item_values(node_id, cascade))
         .map_or(0, |cv| match cv.z_index {
             ZIndexValue::Integer(level) if takes_stack_level(document, cascade, node_id, cv) => {
                 level
@@ -1674,7 +1811,7 @@ pub struct PositionedQueue<F> {
     /// The boxes, each with the innermost clip open around it.
     boxes: Vec<(Option<usize>, F)>,
     /// The boxes still to paint, by index into `boxes`, smallest key first.
-    order: BinaryHeap<Reverse<(PositionedKey, usize)>>,
+    order: PendingBoxes,
     /// The clips open around the box taken last, outermost first.
     open: Vec<usize>,
     /// The box taken last, by key and index into `boxes`.
@@ -1690,7 +1827,43 @@ pub struct PositionedQueue<F> {
 struct PositionedKey {
     run: usize,
     level: i32,
-    place: Vec<usize>,
+    // Keep the first index inline. Only boxes handed on by other boxes
+    // need storage for a longer path.
+    first: usize,
+    descendants: Box<[usize]>,
+}
+
+type RankedBox = Reverse<(PositionedKey, usize)>;
+
+// A layer with boxes at the same level already arrives in paint order.
+// Switch to the heap at the first inversion, including one introduced
+// by a box handed on after part of the queue has been painted.
+enum PendingBoxes {
+    Ordered(VecDeque<RankedBox>),
+    Heap(BinaryHeap<RankedBox>),
+}
+
+impl PendingBoxes {
+    fn push(&mut self, entry: RankedBox) {
+        match self {
+            Self::Ordered(boxes) if boxes.back().is_none_or(|last| last.0 <= entry.0) => {
+                boxes.push_back(entry);
+            }
+            Self::Ordered(boxes) => {
+                boxes.push_back(entry);
+                let items = Vec::from(std::mem::take(boxes));
+                *self = Self::Heap(BinaryHeap::from(items));
+            }
+            Self::Heap(heap) => heap.push(entry),
+        }
+    }
+
+    fn pop(&mut self) -> Option<RankedBox> {
+        match self {
+            Self::Ordered(boxes) => boxes.pop_front(),
+            Self::Heap(heap) => heap.pop(),
+        }
+    }
 }
 
 impl<F: Clone> PositionedQueue<F> {
@@ -1705,7 +1878,7 @@ impl<F: Clone> PositionedQueue<F> {
         let mut queue = Self {
             clips: Vec::new(),
             boxes: Vec::new(),
-            order: BinaryHeap::new(),
+            order: PendingBoxes::Ordered(VecDeque::new()),
             open: Vec::new(),
             last: None,
         };
@@ -1723,7 +1896,8 @@ impl<F: Clone> PositionedQueue<F> {
             let key = |run, level| PositionedKey {
                 run,
                 level,
-                place: vec![at],
+                first: at,
+                descendants: Box::default(),
             };
             if held_levels(document, cascade, id) != HeldLevels::None
                 && !hoists_positioned_content(document, cascade, id)
@@ -1753,13 +1927,13 @@ impl<F: Clone> PositionedQueue<F> {
         let clip = self.boxes[taken].0;
         let mut index = 0;
         self.push(frames, clip, &kind, |id| {
-            let mut place = last.place.clone();
-            place.push(index);
+            let descendants = last.descendants.iter().copied().chain([index]).collect();
             index += 1;
             PositionedKey {
                 run: last.run,
                 level: positioned_layer_level(document, cascade, id),
-                place,
+                first: last.first,
+                descendants,
             }
         });
     }
@@ -1969,6 +2143,18 @@ pub fn paints_before_paragraph_lines(
         .is_some_and(|node| node.kind() == NodeKind::Element)
         && box_parent(document, cascade, id, BoxParentScope::Document) == Some(root)
         && !atomic_on_first_line(document, root, id)
+}
+
+/// Whether element `id` paints as a float beside the lines of its
+/// paragraph: a float that is not positioned and forms no stacking context
+/// (CSS 2.1 Appendix E step 5). A float that forms one paints with the
+/// positioned boxes of stack level 0 instead.
+pub fn paints_as_plain_float(document: &Document, cascade: &CascadeResult, id: usize) -> bool {
+    cascade.computed.get(id).is_some_and(|cv| {
+        cv.float != FloatValue::None
+            && cv.position == PositionValue::Static
+            && !forms_stacking_context(document, cascade, id, cv)
+    })
 }
 
 /// Whether the inline content of paragraph `root` holds a box, an inline

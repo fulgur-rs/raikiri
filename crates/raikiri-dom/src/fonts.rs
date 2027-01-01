@@ -571,10 +571,9 @@ pub trait FontFaceLoader {
 
 /// What [`build_inline_document_fonts`] did with one [`FontFaceRegistry`].
 ///
-/// Family names are the `@font-face` `font-family` values as authored. A
-/// family lands in exactly one of the three lists — application is
-/// first-resolvable-source-wins per rule, so a family is never both applied
-/// and skipped.
+/// Family names are the `@font-face` `font-family` values as authored. Each
+/// rule uses its first resolvable source. A family may have both URL and
+/// local faces and is skipped only if none of its faces registered.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct FontFaceApplyReport {
@@ -892,6 +891,7 @@ impl WebFontSource {
         // Over-budget files remain usable for the current registration.
         const MAX_RETAINED: usize = 32 * 1024 * 1024;
         let size = data.as_ref().len();
+        #[allow(deprecated, reason = "Atomic::try_update is unstable on Rust 1.89")]
         if self
             .retained
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
@@ -1046,6 +1046,7 @@ impl DecodedFontCache {
         while !entries.list.is_empty() && entries.list.len() >= self.max_entries {
             self.evict(entries, 0);
         }
+        #[allow(deprecated, reason = "Atomic::try_update is unstable on Rust 1.89")]
         let charged = self
             .process
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {

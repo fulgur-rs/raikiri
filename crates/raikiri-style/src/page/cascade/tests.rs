@@ -2811,6 +2811,7 @@ fn page_column_rule_width_snaps_authored_values_and_preserves_inherit() {
 
     let mut root = ComputedValues::initial();
     root.column_rule.width = crate::resolve::ComputedLength(74.0 / 1.5);
+    root.gap_rules.widths[0] = root.column_rule.width;
     root.column_rule.style = BorderStyle::Solid;
     let mut tree = RuleTree::empty();
     tree.add_stylesheet(
@@ -4385,6 +4386,31 @@ fn absolutize_in_page_context_covers_tab_size_arm() {
     }
 }
 
+/// A length of `shape-margin` becomes pixels; a percentage is left for
+/// layout to resolve against the containing block.
+#[test]
+fn absolutize_in_page_context_covers_shape_margin_arm() {
+    let fs = ComputedLength(20.0);
+    let ctx = ResolveContext::new(ComputedLength(16.0));
+    let styles = Sides::all(BorderStyle::None);
+    for (specified, expected) in [
+        (Length::Em(2.0), Length::Px(40.0)),
+        (Length::Percent(10.0), Length::Percent(10.0)),
+    ] {
+        assert_eq!(
+            absolutize_in_page_context(
+                ResolvedAgainstInherited::for_test(PropertyValue::ShapeMargin(specified)),
+                fs,
+                None,
+                &ctx,
+                PageStyleGates::new(styles, BorderStyle::Solid, OutlineStyle::None),
+                OverflowXY::both(OverflowValue::Visible),
+            ),
+            PropertyValue::ShapeMargin(expected),
+        );
+    }
+}
+
 /// Page context preserves writing modes for standalone margin text.
 #[test]
 fn absolutize_in_page_context_preserves_writing_mode() {
@@ -4712,7 +4738,7 @@ fn absolutize_in_page_context_font_size_relative_safety_net() {
 // Includes page-only inherit markers, which are resolved before this
 // phase and therefore remain unchanged here. ContextualColor is also a
 // computed expression; it requires no page-context length conversion.
-const PHASE_3_PASS_THROUGH_VARIANTS: usize = 207;
+const PHASE_3_PASS_THROUGH_VARIANTS: usize = 241;
 /// Number of corpus variants transformed by page-context resolution.
 /// This is derived from the corpus size and the pass-through count.
 fn phase_3_transformed_variants() -> usize {
@@ -4765,6 +4791,17 @@ macro_rules! property_key_samples {
             }
         };
     }
+
+/// A sample of the gap decoration shorthand `key`: its longhands with their
+/// initial values.
+fn gap_rule_shorthand_sample(key: PropertyKey) -> PropertyValue {
+    let longhands = crate::property::gap_rule_shorthand_longhands(key)
+        .expect("gap decoration shorthand")
+        .iter()
+        .map(|&longhand| sample_for(longhand))
+        .collect::<Vec<_>>();
+    PropertyValue::GapRuleShorthand(crate::property::GapRuleShorthand::new(key, longhands))
+}
 
 property_key_samples! {
     All => PropertyValue::All(CssWideKeyword::RevertLayer),    Color => PropertyValue::Color(RED),
@@ -5358,6 +5395,7 @@ property_key_samples! {
     // initial, same reasoning as `BackgroundAttachment`'s `Fixed`
     // sample above).
     ObjectFit => PropertyValue::ObjectFit(ObjectFit::Contain),
+    ImageRendering => PropertyValue::ImageRendering(crate::property::ImageRendering::Smooth),
     // CSS Images Module Level 3 §5.2 — `Em`/`Rem` worst-case payload on
     // both `Start` and `End` (distinct edges), same convention as
     // `BackgroundPosition` above; type itself (`CssPosition`) is
@@ -5385,6 +5423,51 @@ property_key_samples! {
     // (`isolate`, not `auto`) so a would-be pass-through regression
     // (accidentally routing this arm through a transform) is visible.
     Isolation => PropertyValue::Isolation(Isolation::Isolate),
+    TransformBox => PropertyValue::TransformBox(crate::property::TransformBox::FillBox),
+    // CSS Borders 4 §5.1 — non-initial shapes.
+    CornerShape => PropertyValue::CornerShape([crate::property::CornerShape::Bevel; 4]),
+    CornerTopLeftShape => PropertyValue::CornerTopLeftShape(crate::property::CornerShape::Scoop),
+    CornerTopRightShape => PropertyValue::CornerTopRightShape(crate::property::CornerShape::Notch),
+    CornerBottomRightShape => PropertyValue::CornerBottomRightShape(crate::property::CornerShape::Superellipse(3.0)),
+    CornerBottomLeftShape => PropertyValue::CornerBottomLeftShape(crate::property::CornerShape::Square),
+    TextBoxTrim => PropertyValue::TextBoxTrim(crate::property::TextBoxTrim::TrimStart),
+    TextBoxEdge => PropertyValue::TextBoxEdge(crate::property::TextBoxEdge::Edges {
+        over: crate::property::TextEdge::Cap,
+        under: crate::property::TextEdge::Alphabetic,
+    }),
+    TextBox => PropertyValue::TextBox(crate::property::TextBoxShorthand {
+        trim: crate::property::TextBoxTrim::TrimEnd,
+        edge: crate::property::TextBoxEdge::Auto,
+    }),
+    // CSS Motion Path 1 §2 — non-initial values; the lengths are relative
+    // so that page absolutization has work to do.
+    OffsetPath => PropertyValue::OffsetPath(crate::property::OffsetPath::Ray {
+        ray: crate::property::RayFunction {
+            angle: crate::property::Angle(30.0),
+            size: crate::property::RaySize::Sides,
+            contain: true,
+            position: None,
+        },
+        coord_box: Some(GeometryBox::PaddingBox),
+    }),
+    OffsetDistance => PropertyValue::OffsetDistance(LengthPercentageOrCalc::Length(Length::Em(2.0))),
+    OffsetPosition => PropertyValue::OffsetPosition(crate::property::OffsetPosition::Position(CssPosition {
+        horizontal: CssPositionOffset::Start(Length::Em(2.0)),
+        vertical: CssPositionOffset::End(Length::Rem(1.0)),
+    })),
+    OffsetAnchor => PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Position(CssPosition {
+        horizontal: CssPositionOffset::End(Length::Em(1.0)),
+        vertical: CssPositionOffset::Start(Length::Rem(2.0)),
+    })),
+    OffsetRotate => PropertyValue::OffsetRotate(crate::property::OffsetRotate {
+        mode: crate::property::OffsetRotateMode::Reverse,
+        angle: crate::property::Angle(30.0),
+    }),
+    // CSS Inline 3 §7.2 — non-initial (`3 drop`, not `normal`).
+    InitialLetter => PropertyValue::InitialLetter(crate::property::InitialLetter::Letter {
+        size: 3.0,
+        sink: crate::property::InitialLetterSink::Drop,
+    }),
     // CSS Fragmentation 3 §5.4 — non-initial (`clone`, not `slice`).
     BoxDecorationBreak => PropertyValue::BoxDecorationBreak(BoxDecorationBreak::Clone),
     // CSS Compositing and Blending Level 1 §3.4.1 — non-initial
@@ -5395,10 +5478,52 @@ property_key_samples! {
     ContainerType => PropertyValue::ContainerType(crate::property::ContainerType::Size),
     WillChange => PropertyValue::WillChange(crate::property::WillChange::TRANSFORM),
     // CSS Masking Level 1 §7.1 — non-initial (`Url`, not `None`).
-    MaskImage => PropertyValue::MaskImage(MaskImage::Url("mask.svg".into())),
+    MaskImage => PropertyValue::MaskImage(std::sync::Arc::from([MaskImage::Url("mask.svg".into())])),
+    // CSS Masking 1 §7.3-§7.8 — `Em`/`Rem` worst-case payloads, as for the
+    // background layer longhands above.
+    MaskPosition => PropertyValue::MaskPosition(Arc::from([CssPosition {
+        horizontal: CssPositionOffset::Start(Length::Em(1.0)),
+        vertical: CssPositionOffset::End(Length::Rem(2.0)),
+    }])),
+    MaskSize => PropertyValue::MaskSize(Arc::from([BackgroundSize::Explicit {
+        width: LengthOrAuto::Length(Length::Em(2.0)),
+        height: LengthOrAuto::Auto,
+    }])),
+    MaskRepeat => PropertyValue::MaskRepeat(Arc::from([BackgroundRepeat {
+        x: BackgroundRepeatKeyword::Round,
+        y: BackgroundRepeatKeyword::Space,
+    }])),
+    MaskOrigin => PropertyValue::MaskOrigin(Arc::from([crate::property::MaskBox::ContentBox])),
+    MaskClip => PropertyValue::MaskClip(Arc::from([crate::property::MaskBox::NoClip])),
+    MaskComposite => PropertyValue::MaskComposite(Arc::from([crate::property::MaskComposite::Exclude])),
+    MaskMode => PropertyValue::MaskMode(Arc::from([crate::property::MaskMode::Luminance])),
+    // CSS Masking 1 §7.10 — shorthand fall-through, expanded before phase 3.
+    Mask => PropertyValue::Mask(Box::new(crate::property::MaskShorthand {
+        layers: Box::new([crate::property::MaskLayerSpec {
+            size: BackgroundSize::Explicit {
+                width: LengthOrAuto::Length(Length::Em(2.0)),
+                height: LengthOrAuto::Auto,
+            },
+            ..crate::property::MaskLayerSpec::initial()
+        }]),
+    })),
     // CSS Masking Level 1 §5.1 — non-initial (`GeometryBox`, not
     // `None`).
     ClipPath => PropertyValue::ClipPath(ClipPath::GeometryBox(GeometryBox::PaddingBox)),
+    // CSS Borders 4 §7 — a single non-initial shape.
+    BorderShape => PropertyValue::BorderShape(crate::property::BorderShape::Shapes(Box::new(crate::property::BorderShapes {
+                outer: crate::property::BorderShapeItem {
+                    shape: crate::property::BasicShape::Circle(crate::property::CircleShape { radius: None, position: None }),
+                    reference: None,
+                },
+                inner: None,
+            }))),
+    // CSS Shapes 1 §6 — non-initial.
+    ShapeOutside => PropertyValue::ShapeOutside(crate::property::ShapeOutside::Box(
+        crate::property::ShapeBox::BorderBox,
+    )),
+    ShapeMargin => PropertyValue::ShapeMargin(Length::Em(2.0)),
+    ShapeImageThreshold => PropertyValue::ShapeImageThreshold(0.5),
     // CSS Transforms Level 1 §4 — non-initial (a `translate()` with
     // an `Em`/`Percent` payload, not empty-list `none`) so this
     // sample would exercise a would-be phase-3 absolutization of the
@@ -5410,6 +5535,15 @@ property_key_samples! {
     // CSS Filter Effects Level 1 §5 — non-initial (a `blur()` with an
     // `Em` payload), same rationale as `Transform` above.
     Filter => PropertyValue::Filter(Arc::new(vec![FilterFunction::Blur(Length::Em(1.0))])),
+    // Filter Effects 2 §3 — the shape of `filter`.
+    BackdropFilter => PropertyValue::BackdropFilter(Arc::new(vec![FilterFunction::Blur(Length::Em(1.0))])),
+    // CSS Transforms Level 2 §5.1 — non-initial values; `translate` holds an
+    // `Em` payload like `Transform` above.
+    Translate => PropertyValue::Translate(Some(TransformFunction::Translate(
+        LengthPercentageOrCalc::Length(Length::Em(2.0)),
+        LengthPercentageOrCalc::Length(Length::Percent(50.0))))),
+    Rotate => PropertyValue::Rotate(Some(TransformFunction::Rotate(crate::property::Angle(30.0)))),
+    Scale => PropertyValue::Scale(Some(TransformFunction::Scale(2.0, 3.0))),
     Top => PropertyValue::Top(LengthOrAuto::Auto),
     Right => PropertyValue::Right(LengthOrAuto::Auto),
     Bottom => PropertyValue::Bottom(LengthOrAuto::Auto),
@@ -5427,6 +5561,46 @@ property_key_samples! {
     // above uses the same rationale).
     TableLayout => PropertyValue::TableLayout(TableLayoutValue::Fixed),
     TextOverflow => PropertyValue::TextOverflow(crate::property::TextOverflowValue::Ellipsis),
+    LineClamp => PropertyValue::LineClamp(crate::property::LineClamp::Lines { count: 2, ellipsis: true }),
+    WebkitBoxOrient => PropertyValue::WebkitBoxOrient(crate::property::WebkitBoxOrient::Vertical),
+    RowRuleWidth => PropertyValue::RowRuleWidth(Length::Em(2.0)),
+    RowRuleStyle => PropertyValue::RowRuleStyle(BorderStyle::Dashed),
+    RowRuleColor => PropertyValue::RowRuleColor(BorderColor::Resolved(RED)),
+    ColumnRuleBreak => PropertyValue::ColumnRuleBreak(crate::property::RuleBreak::Intersection),
+    RowRuleBreak => PropertyValue::RowRuleBreak(crate::property::RuleBreak::None),
+    ColumnRuleVisibilityItems => PropertyValue::ColumnRuleVisibilityItems(crate::property::RuleVisibilityItems::Between),
+    RowRuleVisibilityItems => PropertyValue::RowRuleVisibilityItems(crate::property::RuleVisibilityItems::Around),
+    RuleOverlap => PropertyValue::RuleOverlap(crate::property::RuleOverlap::ColumnOverRow),
+    ColumnRuleEdgeInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnEdgeStart, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleEdgeInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnEdgeEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleInteriorInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnInteriorStart, LengthOrNormal::Length(Length::Em(0.5))),
+    ColumnRuleInteriorInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::ColumnInteriorEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleEdgeInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowEdgeStart, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleEdgeInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowEdgeEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleInteriorInsetStart => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowInteriorStart, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRuleInteriorInsetEnd => PropertyValue::GapRuleInset(crate::property::GapRuleInsetSlot::RowInteriorEnd, LengthOrNormal::Length(Length::Em(0.5))),
+    RowRule => gap_rule_shorthand_sample(PropertyKey::RowRule),
+    Rule => gap_rule_shorthand_sample(PropertyKey::Rule),
+    RuleColor => gap_rule_shorthand_sample(PropertyKey::RuleColor),
+    RuleStyle => gap_rule_shorthand_sample(PropertyKey::RuleStyle),
+    RuleWidth => gap_rule_shorthand_sample(PropertyKey::RuleWidth),
+    RuleBreak => gap_rule_shorthand_sample(PropertyKey::RuleBreak),
+    RuleVisibilityItems => gap_rule_shorthand_sample(PropertyKey::RuleVisibilityItems),
+    ColumnRuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleEdgeInset),
+    ColumnRuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInteriorInset),
+    RowRuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::RowRuleEdgeInset),
+    RowRuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::RowRuleInteriorInset),
+    ColumnRuleInsetStart => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInsetStart),
+    ColumnRuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInsetEnd),
+    RowRuleInsetStart => gap_rule_shorthand_sample(PropertyKey::RowRuleInsetStart),
+    RowRuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::RowRuleInsetEnd),
+    ColumnRuleInset => gap_rule_shorthand_sample(PropertyKey::ColumnRuleInset),
+    RowRuleInset => gap_rule_shorthand_sample(PropertyKey::RowRuleInset),
+    RuleEdgeInset => gap_rule_shorthand_sample(PropertyKey::RuleEdgeInset),
+    RuleInteriorInset => gap_rule_shorthand_sample(PropertyKey::RuleInteriorInset),
+    RuleInsetStart => gap_rule_shorthand_sample(PropertyKey::RuleInsetStart),
+    RuleInsetEnd => gap_rule_shorthand_sample(PropertyKey::RuleInsetEnd),
+    RuleInset => gap_rule_shorthand_sample(PropertyKey::RuleInset),
     // CSS Tables 3 §6 border-collapse — non-initial (`collapse`, not
     // `separate`), same rationale as `TableLayout` above.
     BorderCollapse => PropertyValue::BorderCollapse(BorderCollapseValue::Collapse),
@@ -5595,6 +5769,14 @@ fn key_sharing_extras() -> Vec<PropertyValue> {
     };
     vec![
         PropertyValue::ModernColor(RED),
+        PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
+            row: false,
+            list: std::sync::Arc::from(vec![crate::property::GapRuleListItem {
+                repeat: crate::property::GapRuleRepeat::Auto,
+                values: vec![Length::Em(2.0)],
+            }]),
+            computed: false,
+        }),
         PropertyValue::FontSizeRelative(RelativeFontSize::Larger),
         PropertyValue::FontSizeKeyword(crate::property::AbsoluteFontSize::Small),
         PropertyValue::FontSizeCalc(
@@ -5672,8 +5854,16 @@ fn key_sharing_extras() -> Vec<PropertyValue> {
 /// `page_corpus_covers_every_registered_property_value_variant` below
 /// provide the separate guarantee.
 fn page_corpus() -> Vec<PropertyValue> {
-    let mut corpus: Vec<PropertyValue> =
-        ALL_PROPERTY_KEYS.iter().copied().map(sample_for).collect();
+    let mut corpus: Vec<PropertyValue> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // The gap decoration insets and shorthands carry several keys on one
+    // variant (`GapRuleInset`, `GapRuleShorthand`); the corpus keeps one
+    // sample per variant.
+    for value in ALL_PROPERTY_KEYS.iter().copied().map(sample_for) {
+        if seen.insert(std::mem::discriminant(&value)) {
+            corpus.push(value);
+        }
+    }
     corpus.extend(key_sharing_extras());
     corpus
 }
@@ -5717,7 +5907,8 @@ macro_rules! property_value_variant_registry {
             const PROPERTY_VALUE_VARIANT_COUNT: usize = [$(stringify!($variant)),+,
                 "All", "MarginTopInherit", "MarginRightInherit",
                 "MarginBottomInherit", "MarginLeftInherit", "MarginInherit",
-                "BorderRadiusInherit", "QuotesAuto", "GridArea", "Grid", "TransformOrigin"].len();
+                "BorderRadiusInherit", "QuotesAuto", "GridArea", "Grid", "TransformOrigin",
+                "GapRuleInset"].len();
 
             fn property_value_variant_name(value: &PropertyValue) -> &'static str {
                 match value {
@@ -5732,6 +5923,7 @@ macro_rules! property_value_variant_registry {
                     PropertyValue::GridArea(_) => "GridArea",
                     PropertyValue::Grid(_) => "Grid",
                     PropertyValue::TransformOrigin(..) => "TransformOrigin",
+                    PropertyValue::GapRuleInset(..) => "GapRuleInset",
                     $(PropertyValue::$variant(_) => stringify!($variant),)+
                 }
             }
@@ -5946,20 +6138,64 @@ property_value_variant_registry! {
     BackgroundImage,
     Background,
     ObjectFit,
+    ImageRendering,
     ObjectPosition,
     Opacity,
     Isolation,
+    TransformBox,
+    CornerShape,
+    CornerTopLeftShape,
+    CornerTopRightShape,
+    CornerBottomRightShape,
+    CornerBottomLeftShape,
+    TextBoxTrim,
+    TextBoxEdge,
+    TextBox,
+    OffsetPath,
+    OffsetDistance,
+    OffsetPosition,
+    OffsetAnchor,
+    OffsetRotate,
+    InitialLetter,
     MixBlendMode,
     BoxDecorationBreak,
     Contain,
     ContainerType,
     WillChange,
     MaskImage,
+    MaskPosition,
+    MaskSize,
+    MaskRepeat,
+    MaskOrigin,
+    MaskClip,
+    MaskComposite,
+    MaskMode,
+    Mask,
     ClipPath,
+    BorderShape,
+    ShapeOutside,
+    ShapeMargin,
+    ShapeImageThreshold,
     Transform,
     Filter,
+    BackdropFilter,
+    Translate,
+    Rotate,
+    Scale,
     TableLayout,
     TextOverflow,
+    LineClamp,
+    WebkitBoxOrient,
+    RowRuleWidth,
+    RowRuleStyle,
+    RowRuleColor,
+    ColumnRuleBreak,
+    RowRuleBreak,
+    ColumnRuleVisibilityItems,
+    RowRuleVisibilityItems,
+    RuleOverlap,
+    GapRuleShorthand,
+    GapRuleList,
     BorderCollapse,
     BorderSpacing,
     CaptionSide,
@@ -6409,6 +6645,9 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             PropertyValue::TextEmphasisStyle(_)
             | PropertyValue::TextEmphasisColor(_)
             | PropertyValue::TextEmphasis(_) => None,
+            PropertyValue::TextBoxTrim(_)
+            | PropertyValue::TextBoxEdge(_)
+            | PropertyValue::TextBox(_) => None,
             PropertyValue::TextSpacingTrim(_) | PropertyValue::TextSpacingShorthand(_) => None,
             PropertyValue::LineBreak(_) => None,
             PropertyValue::TextJustify(_) => None,
@@ -6475,7 +6714,15 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                     _ => None,
                 }),
             PropertyValue::ColumnRule(rule) => length(rule.width),
-            PropertyValue::ColumnRuleWidth(width) => length(*width),
+            PropertyValue::ColumnRuleWidth(width) | PropertyValue::RowRuleWidth(width) => {
+                length(*width)
+            }
+            PropertyValue::GapRuleInset(_, inset) => length_or_normal(*inset),
+            PropertyValue::GapRuleList(crate::property::GapRuleList::Width { list, .. }) => list
+                .iter()
+                .flat_map(|item| item.values.iter())
+                .find_map(|width| length(*width)),
+            PropertyValue::GapRuleList(_) => None,
             // cov:ignore: auto width has no length residue to report.
             PropertyValue::ColumnWidth(ColumnWidthValue::Auto) => None,
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(l)) => {
@@ -6829,6 +7076,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `<length-percentage>` (reuses `CssPosition`) and gets its own
             // arm below, next to `BackgroundPosition`.
             | PropertyValue::ObjectFit(_)
+            | PropertyValue::ImageRendering(_)
             // `opacity` (CSS Color 4 §3.3) carries a bare `f32`, not a
             // `Length` — this detector only checks for *length* residue, so
             // it reports `None` unconditionally regardless of the value's
@@ -6842,6 +7090,22 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // Level 1 §3.4.2/§3.4.1) carry bare keyword payloads (no
             // `Length` at all, unlike `Opacity`'s `f32`) — always `None`.
             | PropertyValue::Isolation(_)
+            | PropertyValue::TransformBox(_)
+            // `corner-*-shape` holds a keyword or a number, no length.
+            | PropertyValue::CornerShape(_)
+            | PropertyValue::CornerTopLeftShape(_)
+            | PropertyValue::CornerTopRightShape(_)
+            | PropertyValue::CornerBottomRightShape(_)
+            | PropertyValue::CornerBottomLeftShape(_)
+            // `offset-rotate` holds only an angle; the lengths of an
+            // `offset-path` shape are resolved where the path is laid out.
+            | PropertyValue::OffsetRotate(_)
+            // `initial-letter` holds only numbers.
+            | PropertyValue::InitialLetter(_)
+            | PropertyValue::OffsetPath(_)
+            | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Normal)
+            | PropertyValue::OffsetPosition(crate::property::OffsetPosition::Auto)
+            | PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Auto)
             | PropertyValue::MixBlendMode(_)
             | PropertyValue::BoxDecorationBreak(_)
             | PropertyValue::Contain(_)
@@ -6851,7 +7115,14 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `clip-path` (§5.1) — no embedded length at all (no
             // `<basic-shape>` support, `ClipPath` doc's scope note), so
             // `None` here needs no `BackgroundImage`-style caveat.
-            | PropertyValue::ClipPath(_) => None,
+            | PropertyValue::ClipPath(_)
+            // `border-shape` keeps its lengths for the painter, as
+            // `clip-path` does.
+            | PropertyValue::BorderShape(_) => None,
+            // `shape-outside` lengths are resolved by layout against the
+            // float's boxes, and `shape-image-threshold` is a number.
+            PropertyValue::ShapeOutside(_) | PropertyValue::ShapeImageThreshold(_) => None,
+            PropertyValue::ShapeMargin(l) => length(*l),
             PropertyValue::Transform(items) => items.iter().find_map(|f| match *f {
                 TransformFunction::Translate(tx, ty) => {
                     length_percentage_or_calc(tx).or_else(|| length_percentage_or_calc(ty))
@@ -6868,7 +7139,18 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                 | TransformFunction::SkewX(_)
                 | TransformFunction::SkewY(_) => None,
             }),
-            | PropertyValue::Filter(_) => None,
+            PropertyValue::Translate(Some(TransformFunction::Translate(tx, ty))) => {
+                length_percentage_or_calc(*tx).or_else(|| length_percentage_or_calc(*ty))
+            }
+            PropertyValue::Translate(_) | PropertyValue::Rotate(_) | PropertyValue::Scale(_) => None,
+            PropertyValue::OffsetDistance(distance) => length_percentage_or_calc(*distance),
+            PropertyValue::OffsetPosition(crate::property::OffsetPosition::Position(pos))
+            | PropertyValue::OffsetAnchor(crate::property::OffsetAnchor::Position(pos)) => {
+                position_offset_residue(pos.horizontal)
+                    .or_else(|| position_offset_residue(pos.vertical))
+            }
+            | PropertyValue::Filter(_)
+            | PropertyValue::BackdropFilter(_) => None,
             // `table-layout` (CSS Tables 3 §4) / `border-collapse` (CSS
             // Tables 3 §6) / `caption-side` (§7) / `empty-cells` (§8) carry
             // bare keyword payloads (no `Length` at all, unlike `Opacity`'s
@@ -6876,6 +7158,16 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // above use the same reasoning).
             | PropertyValue::TableLayout(_)
             | PropertyValue::TextOverflow(_)
+            | PropertyValue::LineClamp(_)
+            | PropertyValue::WebkitBoxOrient(_)
+            | PropertyValue::RowRuleStyle(_)
+            | PropertyValue::RowRuleColor(_)
+            | PropertyValue::ColumnRuleBreak(_)
+            | PropertyValue::RowRuleBreak(_)
+            | PropertyValue::ColumnRuleVisibilityItems(_)
+            | PropertyValue::RowRuleVisibilityItems(_)
+            | PropertyValue::RuleOverlap(_)
+            | PropertyValue::GapRuleShorthand(_)
             | PropertyValue::BorderCollapse(_)
             | PropertyValue::CaptionSide(_)
             | PropertyValue::EmptyCells(_) => None,
@@ -6940,7 +7232,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // per axis — same shape as `Width`/`Height` above
             // (`length_or_auto` delegate); `cover`/`contain` carry no
             // length.
-            PropertyValue::BackgroundSize(sizes) => sizes.iter().find_map(|size| match size {
+            PropertyValue::BackgroundSize(sizes) | PropertyValue::MaskSize(sizes) => sizes.iter().find_map(|size| match size {
                 BackgroundSize::Cover | BackgroundSize::Contain => None,
                 BackgroundSize::Explicit { width, height } => {
                     length_or_auto((*width).clone()).or_else(|| length_or_auto((*height).clone()))
@@ -6949,7 +7241,7 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // `background-position` stores a `<length-percentage>` per
             // edge/offset (`CssPositionOffset::Start`/`End` both wrap a
             // plain `Length` — the edge itself carries no length).
-            PropertyValue::BackgroundPosition(pos) => pos.iter().find_map(|pos| {
+            PropertyValue::BackgroundPosition(pos) | PropertyValue::MaskPosition(pos) => pos.iter().find_map(|pos| {
                 position_offset_residue(pos.horizontal)
                     .or_else(|| position_offset_residue(pos.vertical))
             }),
@@ -6964,6 +7256,16 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
             // above, but now including the gradient payload's font-relative
             // lengths — `Percent` stays symbolic, same split as
             // `BackgroundImage` below).
+            // The `mask` shorthand holds what its longhands hold.
+            PropertyValue::Mask(shorthand) => crate::property::MaskShorthand::LONGHANDS
+                .into_iter()
+                .filter_map(|key| shorthand.longhand(key))
+                .find_map(|longhand| specified_layer_residue(&longhand)),
+            PropertyValue::MaskRepeat(_)
+            | PropertyValue::MaskOrigin(_)
+            | PropertyValue::MaskClip(_)
+            | PropertyValue::MaskComposite(_)
+            | PropertyValue::MaskMode(_) => None,
             PropertyValue::Background(shorthand) => shorthand.layers.iter().find_map(|layer| {
                 let image_residue = {
                     fn gradient_residue(
@@ -7134,12 +7436,12 @@ fn specified_layer_residue(value: &PropertyValue) -> Option<&'static str> {
                             .or_else(|| offset_residue(cg.position.vertical)),
                     }
                 }
-                match img {
+                img.iter().find_map(|img| match img {
                     crate::property::BackgroundImage::None
                     | crate::property::BackgroundImage::Url(_)
                     | crate::property::BackgroundImage::DensityUrl { .. } => None,
                     crate::property::BackgroundImage::Gradient(g) => gradient_residue(g, length),
-                }
+                })
             }
             // `object-position` stores a `<length-percentage>` per
             // edge/offset — same shape as `background-position` above (both

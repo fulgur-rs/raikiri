@@ -312,7 +312,7 @@ pub struct RuleTree {
     ///
     /// Stylesheet and conditional group parsing passes each valid
     /// [`crate::font_face::FontFaceRule`] with its origin to
-    /// [`FontFaceRegistry::insert_with_origin`]. The registry resolves same-name
+    /// [`FontFaceRegistry::insert_with_origin`]. The registry resolves per-face
     /// precedence by origin, then layer and source order, using
     /// [`crate::cascade::cascade_rank`].
     /// Only rules without a media condition populate this view. Use
@@ -392,6 +392,31 @@ impl RuleTree {
             .iter()
             .chain(self.media_rules.iter().map(|media| &media.rule))
             .any(|rule| rule.selectors.slice().iter().any(is_forward_dependent))
+    }
+
+    /// Whether a `content` declaration may read counters at other elements
+    /// with `target-counter()` or `target-counters()`: content laid out later
+    /// can change what it shows. A value that waits for `var()` substitution,
+    /// and a custom property that can supply one, count when their text names
+    /// either function.
+    pub fn looks_up_target_counters(&self) -> bool {
+        use crate::property::{ContentComponent, PropertyValue};
+        self.style_rules
+            .iter()
+            .chain(self.media_rules.iter().map(|media| &media.rule))
+            .flat_map(|rule| &rule.declarations)
+            .any(|decl| match decl.value() {
+                PropertyValue::Content(content) => content.iter().any(|component| {
+                    matches!(
+                        component,
+                        ContentComponent::TargetCounter { .. }
+                            | ContentComponent::TargetCounters { .. }
+                    )
+                }),
+                PropertyValue::CustomProperty(custom) => names_target_counter(&custom.value),
+                PropertyValue::Deferred(deferred) => names_target_counter(&deferred.value),
+                _ => false,
+            })
     }
 
     /// Screen author and user rules for dependencies on sibling rows or
@@ -605,6 +630,33 @@ impl RuleTree {
                 })
     }
 
+    /// Whether both contexts activate the same rules. This does not
+    /// account for viewport units in the declarations themselves.
+    #[doc(hidden)]
+    pub fn same_active_rules(&self, a: &MediaContext, b: &MediaContext) -> bool {
+        // Conditional layer declarations can reorder otherwise identical rules.
+        let pages = self
+            .page_rules
+            .iter()
+            .filter_map(|r| r.media_condition.as_ref());
+        let fonts = self
+            .font_face_log
+            .iter()
+            .filter_map(|r| r.condition.as_ref());
+        let counters = self
+            .counter_style_log
+            .iter()
+            .filter_map(|r| r.condition.as_ref());
+        self.media_rules
+            .iter()
+            .map(|r| &r.condition)
+            .chain(self.layers.media_conditions())
+            .chain(pages)
+            .chain(fonts)
+            .chain(counters)
+            .all(|condition| condition.matches(a) == condition.matches(b))
+    }
+
     pub(crate) fn layer_order(&self, context: &MediaContext) -> LayerOrder<'_> {
         self.layers.order(Some(context))
     }
@@ -680,7 +732,7 @@ impl RuleTree {
     /// Read-only accessor for the `@font-face` registry.
     ///
     /// Each call to [`RuleTree::add_stylesheet`] populates this regardless of origin.
-    /// The `FontFaceRegistry` itself resolves same-name rules by origin
+    /// The registry resolves competing rules for each face by origin
     /// (see the field docs). An empty `RuleTree` ([`RuleTree::empty`]) has
     /// [`FontFaceRegistry::is_empty`] equal to `true`. Fetching `src: url(...)` and
     /// matching faces are the responsibility of consumers reading this registry.
@@ -3492,6 +3544,12 @@ pub(crate) fn is_supported_selector_list(list: &SelectorList<RaikiriSelectorImpl
     list.slice()
         .iter()
         .all(|selector| is_supported_selector(selector, true))
+}
+
+/// Whether unparsed value text names `target-counter()` or
+/// `target-counters()`, in any ASCII case.
+fn names_target_counter(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("target-counter")
 }
 
 /// Whether `selector` can stop or start matching an element once more of the

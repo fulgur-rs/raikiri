@@ -1565,6 +1565,76 @@ pub(super) fn parse_text_overflow(input: &mut Parser<'_, '_>) -> Option<TextOver
     TextOverflowValue::from_css_ident(input.expect_ident().ok()?)
 }
 
+/// Parses `line-clamp` (CSS Overflow 4 §4.1
+/// <https://drafts.csswg.org/css-overflow-4/#line-clamp>); see the
+/// [`LineClamp`] docs.
+///
+/// Value grammar: `none | auto | <integer [1,∞]> || <'block-ellipsis'>`, where
+/// `<'block-ellipsis'>` is `auto | no-ellipsis` (the `<string>` form is
+/// rejected). A lone `<'block-ellipsis'>` without a number is the `auto`
+/// form, as in Chromium.
+pub(super) fn parse_line_clamp(input: &mut Parser<'_, '_>) -> Option<LineClamp> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(LineClamp::None);
+    }
+    let mut count = None;
+    let mut ellipsis = None;
+    for _ in 0..2 {
+        if count.is_none()
+            && let Ok(value) = input.try_parse(|i| i.expect_integer())
+        {
+            count = Some(u32::try_from(value).ok().filter(|&n| n >= 1)?);
+            continue;
+        }
+        if ellipsis.is_none() {
+            if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+                ellipsis = Some(true);
+                continue;
+            }
+            if input
+                .try_parse(|i| i.expect_ident_matching("no-ellipsis"))
+                .is_ok()
+            {
+                ellipsis = Some(false);
+                continue;
+            }
+        }
+        break;
+    }
+    match (count, ellipsis) {
+        (Some(count), ellipsis) => Some(LineClamp::Lines {
+            count,
+            ellipsis: ellipsis.unwrap_or(true),
+        }),
+        (None, Some(ellipsis)) => Some(LineClamp::Auto { ellipsis }),
+        (None, None) => None,
+    }
+}
+
+/// Parses `-webkit-line-clamp: none | <integer [1,∞]>` (CSS Overflow 4 §4.3
+/// <https://drafts.csswg.org/css-overflow-4/#webkit-line-clamp>) into the
+/// [`LineClamp`] it shares with `line-clamp`.
+pub(super) fn parse_webkit_line_clamp(input: &mut Parser<'_, '_>) -> Option<LineClamp> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(LineClamp::None);
+    }
+    let count = u32::try_from(input.expect_integer().ok()?).ok()?;
+    (count >= 1).then_some(LineClamp::WebkitLegacy { count })
+}
+
+/// Parses `-webkit-box-orient: horizontal | vertical | inline-axis |
+/// block-axis`; see the [`WebkitBoxOrient`] docs.
+pub(super) fn parse_webkit_box_orient(input: &mut Parser<'_, '_>) -> Option<WebkitBoxOrient> {
+    let ident = input.expect_ident().ok()?;
+    if ident.eq_ignore_ascii_case("horizontal") || ident.eq_ignore_ascii_case("inline-axis") {
+        Some(WebkitBoxOrient::Horizontal)
+    } else if ident.eq_ignore_ascii_case("vertical") || ident.eq_ignore_ascii_case("block-axis") {
+        Some(WebkitBoxOrient::Vertical)
+    } else {
+        None
+    }
+}
+
 /// Parses `border-collapse: <ident>` (CSS Tables 3 §6
 /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>); see the
 /// [`BorderCollapseValue`] docs.
@@ -1620,7 +1690,18 @@ pub(super) fn parse_empty_cells(input: &mut Parser<'_, '_>) -> Option<EmptyCells
 }
 
 pub(super) fn parse_display(input: &mut Parser<'_, '_>) -> Option<DisplayValue> {
-    DisplayValue::from_css_ident(input.expect_ident().ok()?)
+    let ident = input.expect_ident().ok()?;
+    // The legacy `-webkit-box` / `-webkit-inline-box` boxes are not laid out
+    // as legacy flexboxes; they establish a block formatting context, which
+    // is how Chromium lays out the `-webkit-line-clamp` container they are
+    // used for (CSS Overflow 4 §4.3).
+    if ident.eq_ignore_ascii_case("-webkit-box") {
+        return Some(DisplayValue::FlowRoot);
+    }
+    if ident.eq_ignore_ascii_case("-webkit-inline-box") {
+        return Some(DisplayValue::InlineBlock);
+    }
+    DisplayValue::from_css_ident(ident)
 }
 
 /// Parse `list-style-image: <image> | none` for the images a marker can

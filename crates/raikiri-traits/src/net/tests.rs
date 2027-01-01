@@ -629,3 +629,66 @@ fn fetch_with_policy_never_follows_more_redirects_than_fetch_does() {
         MAX_AUTO_REDIRECT_HOPS + 1
     );
 }
+
+#[test]
+fn recorded_destinations_include_intermediate_and_effective_urls() {
+    let chain = RedirectChain::new(vec![
+        ("https://via.test/b", 302),
+        ("https://end.test/c", 302),
+    ]);
+    let request = image_request("https://example.test/a");
+    let (_, record) = fetch_recorded(&chain, request.clone(), None).unwrap();
+    let mut policy = TestPolicy::new(vec!["example.test", "end.test"]);
+    assert_eq!(
+        violation(record.check(&request, &policy).unwrap_err()).1,
+        "https://via.test/b"
+    );
+    policy.hosts.push("via.test");
+    record.check(&request, &policy).unwrap();
+    policy.hops = 1;
+    assert_eq!(
+        violation(record.check(&request, &policy).unwrap_err()).0,
+        "redirect denied"
+    );
+    let endless = RedirectChain::new(vec![("https://example.test/a", 302); 20]);
+    assert!(fetch_recorded(&endless, request.clone(), None).is_err());
+
+    struct Effective;
+    impl NetworkProvider for Effective {
+        fn fetch_one_hop(&self, _: Request) -> Result<FetchOutcome, NetworkError> {
+            Ok(FetchOutcome::Body(FetchedResource::new(
+                Bytes::new(),
+                Url::parse("https://other.test/").unwrap(),
+            )))
+        }
+    }
+    assert!(fetch_recorded(&Effective, request.clone(), Some(&policy)).is_err());
+    let (_, record) = fetch_recorded(&Effective, request.clone(), None).unwrap();
+    assert!(record.check(&request, &policy).is_err());
+}
+
+#[test]
+fn dropping_a_fragment_on_a_direct_response_does_not_spend_a_redirect() {
+    struct Direct;
+    impl NetworkProvider for Direct {
+        fn fetch_one_hop(&self, mut request: Request) -> Result<FetchOutcome, NetworkError> {
+            request.url.set_fragment(None);
+            Ok(FetchOutcome::Body(FetchedResource::new(
+                Bytes::new(),
+                request.url,
+            )))
+        }
+    }
+    let request = image_request("https://example.test/image.png?v=1#icon");
+    let mut policy = TestPolicy::new(vec!["example.test"]);
+    policy.hops = 0;
+    let (_, record) = fetch_recorded(&Direct, request.clone(), Some(&policy)).unwrap();
+    record.check(&request, &policy).unwrap();
+    assert_eq!(record.extra_bytes(), 0);
+
+    let redirect = RedirectChain::new(vec![("https://example.test/image.png?v=1#other", 302)]);
+    assert_eq!(
+        violation(fetch_with_policy(&redirect, request, &policy).unwrap_err()).0,
+        "redirect denied"
+    );
+}

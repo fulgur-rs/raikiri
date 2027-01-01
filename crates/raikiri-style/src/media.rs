@@ -37,16 +37,21 @@ pub enum MediaType {
 ///
 /// The default print environment is a nominal 5in × 3in page box (480 × 288 CSS
 /// pixels). Consumers selecting another paper size should supply its dimensions
-/// with [`MediaContext::with_viewport`]; layout page defaults are independent.
+/// with [`MediaContext::with_viewport`] or [`MediaContext::with_fractional_viewport`].
+/// Layout page defaults are independent.
 /// See <https://www.w3.org/TR/mediaqueries-4/#width> and
 /// <https://www.w3.org/TR/css-page-3/#page-size>.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediaContext {
     media_type: MediaType,
-    viewport_width: u32,
-    viewport_height: u32,
+    viewport_width: f64,
+    viewport_height: f64,
 }
+
+// Private, finite dimensions keep equality reflexive. f64 also represents
+// every u32 from the integer constructor exactly.
+impl Eq for MediaContext {}
 
 impl MediaContext {
     /// Create a context for the given media type with its default viewport.
@@ -57,11 +62,7 @@ impl MediaContext {
             MediaType::Print => (480, 288),
             MediaType::Screen => (800, 600),
         };
-        Self {
-            media_type,
-            viewport_width,
-            viewport_height,
-        }
+        Self::with_viewport(media_type, viewport_width, viewport_height)
     }
 
     /// Create a context with explicit output dimensions in CSS pixels.
@@ -71,9 +72,36 @@ impl MediaContext {
     pub const fn with_viewport(media_type: MediaType, width: u32, height: u32) -> Self {
         Self {
             media_type,
-            viewport_width: width,
-            viewport_height: height,
+            viewport_width: width as f64,
+            viewport_height: height as f64,
         }
+    }
+
+    /// Set dimensions in CSS pixels without rounding a physical sheet to whole pixels.
+    /// Negative or non-finite dimensions are treated as zero.
+    pub fn with_fractional_viewport(media_type: MediaType, width: f32, height: f32) -> Self {
+        let dimension = |px: f32| {
+            if px.is_finite() && px > 0.0 {
+                f64::from(px)
+            } else {
+                0.0
+            }
+        };
+        Self {
+            media_type,
+            viewport_width: dimension(width),
+            viewport_height: dimension(height),
+        }
+    }
+
+    /// Return the viewport width in CSS pixels, including fractional pixels.
+    pub const fn viewport_width_px(self) -> f32 {
+        self.viewport_width as f32
+    }
+
+    /// Return the viewport height in CSS pixels, including fractional pixels.
+    pub const fn viewport_height_px(self) -> f32 {
+        self.viewport_height as f32
     }
 
     /// Return the default paged-output context.
@@ -91,14 +119,14 @@ impl MediaContext {
         self.media_type
     }
 
-    /// Return the viewport or print page-box width in CSS pixels.
+    /// Return the viewport or print page-box width rounded to whole CSS pixels.
     pub const fn viewport_width(self) -> u32 {
-        self.viewport_width
+        (self.viewport_width + 0.5) as u32
     }
 
-    /// Return the viewport or print page-box height in CSS pixels.
+    /// Return the viewport or print page-box height rounded to whole CSS pixels.
     pub const fn viewport_height(self) -> u32 {
-        self.viewport_height
+        (self.viewport_height + 0.5) as u32
     }
 }
 
@@ -159,21 +187,40 @@ impl Cmp {
 pub(crate) struct ViewportFeature {
     axis: Axis,
     cmp: Cmp,
+    threshold: MediaLength,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MediaLength {
     px: f32,
+    physical: bool,
 }
 
 impl ViewportFeature {
     fn matches(self, context: &MediaContext) -> bool {
         let value = match self.axis {
-            Axis::Width => context.viewport_width,
-            Axis::Height => context.viewport_height,
-        } as f32;
+            Axis::Width => context.viewport_width_px(),
+            Axis::Height => context.viewport_height_px(),
+        };
+        let MediaLength { px, physical } = self.threshold;
+        // Independent physical-unit conversions can round in opposite directions.
+        // Snap only positive physical thresholds, including both ends of a range.
+        let px = if physical
+            && px.is_finite()
+            && value > 0.0
+            && px > 0.0
+            && value.to_bits().abs_diff(px.to_bits()) <= 2
+        {
+            value
+        } else {
+            px
+        };
         match self.cmp {
-            Cmp::Lt => value < self.px,
-            Cmp::Le => value <= self.px,
-            Cmp::Eq => value == self.px,
-            Cmp::Ge => value >= self.px,
-            Cmp::Gt => value > self.px,
+            Cmp::Lt => value < px,
+            Cmp::Le => value <= px,
+            Cmp::Eq => value == px,
+            Cmp::Ge => value >= px,
+            Cmp::Gt => value > px,
         }
     }
 }
@@ -794,8 +841,12 @@ fn parse_mf_plain<'i>(input: &mut Parser<'i, '_>) -> PResult<'i, ViewportFeature
         _ => return Err(location.new_custom_error(())),
     };
     input.expect_colon()?;
-    let px = parse_mf_value(input)?;
-    Ok(ViewportFeature { axis, cmp, px })
+    let threshold = parse_mf_value(input)?;
+    Ok(ViewportFeature {
+        axis,
+        cmp,
+        threshold,
+    })
 }
 
 /// `<mf-boolean> = <mf-name>`: true when the value is not zero.
@@ -804,7 +855,10 @@ fn parse_mf_boolean<'i>(input: &mut Parser<'i, '_>) -> PResult<'i, ViewportFeatu
     Ok(ViewportFeature {
         axis,
         cmp: Cmp::Gt,
-        px: 0.0,
+        threshold: MediaLength {
+            px: 0.0,
+            physical: false,
+        },
     })
 }
 
@@ -832,29 +886,33 @@ fn parse_mf_range<'i>(input: &mut Parser<'i, '_>) -> PResult<'i, FeatureConditio
                     viewport_condition(ViewportFeature {
                         axis,
                         cmp: first.flipped(),
-                        px: low,
+                        threshold: low,
                     }),
                     viewport_condition(ViewportFeature {
                         axis,
                         cmp: second,
-                        px: high,
+                        threshold: high,
                     }),
                 ]))
             },
             &|input| {
                 let axis = parse_mf_name(input)?;
                 let cmp = parse_mf_comparison(input)?;
-                let px = parse_mf_value(input)?;
-                Ok(viewport_condition(ViewportFeature { axis, cmp, px }))
+                let threshold = parse_mf_value(input)?;
+                Ok(viewport_condition(ViewportFeature {
+                    axis,
+                    cmp,
+                    threshold,
+                }))
             },
             &|input| {
-                let px = parse_mf_value(input)?;
+                let threshold = parse_mf_value(input)?;
                 let cmp = parse_mf_comparison(input)?;
                 let axis = parse_mf_name(input)?;
                 Ok(viewport_condition(ViewportFeature {
                     axis,
                     cmp: cmp.flipped(),
-                    px,
+                    threshold,
                 }))
             },
         ],
@@ -878,13 +936,24 @@ fn parse_mf_name<'i>(input: &mut Parser<'i, '_>) -> PResult<'i, Axis> {
 /// `rlh` need a line height that has no initial length, so they are unknown.
 /// Viewport-percentage lengths are not evaluated here either: the value is
 /// parsed before a media context is known.
-fn parse_mf_value<'i>(input: &mut Parser<'i, '_>) -> PResult<'i, f32> {
+fn parse_mf_value<'i>(input: &mut Parser<'i, '_>) -> PResult<'i, MediaLength> {
     let location = input.current_source_location();
     let initial = ComputedLength(INITIAL_FONT_SIZE_PX);
     match parse_length_allow_negative(input) {
         Some(Length::Lh(_) | Length::Rlh(_)) | None => Err(location.new_custom_error(())),
         Some(length) if length.is_viewport_relative() => Err(location.new_custom_error(())),
-        Some(length) => Ok(resolve_length(length, initial, None, &ResolveContext::new(initial)).0),
+        Some(length) => Ok(MediaLength {
+            physical: matches!(
+                length,
+                Length::Cm(_)
+                    | Length::Mm(_)
+                    | Length::In(_)
+                    | Length::Pt(_)
+                    | Length::Pc(_)
+                    | Length::Q(_)
+            ),
+            px: resolve_length(length, initial, None, &ResolveContext::new(initial)).0,
+        }),
     }
 }
 

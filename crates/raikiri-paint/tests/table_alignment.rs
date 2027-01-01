@@ -1692,7 +1692,8 @@ fn comments_and_processing_instructions_leave_a_cell_empty_after_membership_refr
 
 #[test]
 fn block_in_inline_and_preserved_lines_align_to_identical_cell_content() {
-    let html = "<style>html,body{margin:0;font-family:Ahem;font-size:10px;line-height:10px}table{border-spacing:0}td{padding:0}.inline{display:inline}.block{display:block;margin:10px 0}pre{font-family:Ahem;font-size:10px;line-height:10px;margin:10px 0}</style><table><tr><td><div class=block><div class=inline>A<div class=block>B</div><div class=block>C</div>D<div class=block>E</div>F<div class=block>G</div></div></div></td><td><pre>A\n\nB\n\nC\n\nD\n\nE\n\nF\n\nG</pre></td></tr></table>";
+    // Standards mode keeps both cells on the same inherited 10px metrics.
+    let html = "<!doctype html><style>html,body{margin:0;font-family:Ahem;font-size:10px;line-height:10px}table{border-spacing:0}td{padding:0}.inline{display:inline}.block{display:block;margin:10px 0}pre{font-family:Ahem;font-size:10px;line-height:10px;margin:10px 0}</style><table><tr><td><div class=block><div class=inline>A<div class=block>B</div><div class=block>C</div>D<div class=block>E</div>F<div class=block>G</div></div></div></td><td><pre>A\n\nB\n\nC\n\nD\n\nE\n\nF\n\nG</pre></td></tr></table>";
     let options = raikiri_html::ParseOptions::new();
     let mut parsed = raikiri_html::parse(html.as_bytes(), &options).unwrap();
     parsed.dom.set_font_collection(

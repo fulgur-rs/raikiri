@@ -1762,11 +1762,7 @@ fn should_mirror_default_page_margin(
     if !test_uses_only_default_margin {
         return false;
     }
-    let reference_has_authored_edge = reference_rules.iter().any(PageRuleEdges::has_authored_edge);
-    if reference_has_authored_edge {
-        return false;
-    }
-    true
+    !reference_rules.iter().any(PageRuleEdges::has_authored_edge)
 }
 
 // Resolve page-context units once using the same nominal basis as the probe.
@@ -2980,6 +2976,7 @@ impl CascadeImagePreparer for FileCascadeImagePreparer<'_> {
                 self.base_url,
                 self.resolver,
             );
+            crate::http_resources::prepare_mask_layers(computed, self.base_url, self.resolver);
             if computed.display == raikiri_style::DisplayValue::ListItem
                 && computed.list_style_position == raikiri_style::ListStylePosition::Inside
             {

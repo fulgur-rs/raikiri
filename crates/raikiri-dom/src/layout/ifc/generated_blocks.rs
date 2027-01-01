@@ -940,13 +940,24 @@ impl OpenBlock {
     pub(crate) fn line_options(&self, lines: usize) -> (LineOptions, bool) {
         let mut options = self.own_options;
         let first = lines == self.lines_before && !self.continues;
-        // The engine starts the line after the box's start token as one after
-        // a forced break, not as a first line: its `text-indent` is the
-        // box's first-line indent only when it applies to such lines too.
+        // Unless the box holds the paragraph's first line, the engine starts
+        // the line after the box's start token as one after a forced break,
+        // not as a first line: its `text-indent` is the box's first-line
+        // indent only when it applies to such lines too.
         if first {
             options.text_indent.each_line = true;
         }
         (options, first)
+    }
+
+    /// Whether the box's lines trim their end and the box has a line among
+    /// the paragraph's first `lines`.
+    pub(crate) fn trims_end_of(&self, lines: usize) -> bool {
+        lines > self.lines_before
+            && matches!(
+                self.own_options.text_box_trim,
+                shodo::style::TextBoxTrim::TrimEnd | shodo::style::TextBoxTrim::TrimBoth
+            )
     }
 
     /// Whether the box was placed clear of the floats before it, so that no

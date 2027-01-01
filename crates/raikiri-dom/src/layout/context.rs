@@ -51,6 +51,9 @@ pub(crate) struct LayoutContext {
     pub(crate) table_layout_error: Option<String>,
     pub(super) table_cache: super::table::cache::TableCache,
     pub(crate) ifc_width_probe: bool,
+    // Independent warning sink for the first intrinsic scan of plain text.
+    // Allocate it only for layouts that actually measure these widths.
+    pub(super) intrinsic_cx: Option<Box<shodo::LayoutContext>>,
     /// What the paragraph answering the last width-only probe would answer
     /// under min-content and under max-content, and what it did answer.
     pub(crate) ifc_probe_widths: Option<IfcProbeWidths>,

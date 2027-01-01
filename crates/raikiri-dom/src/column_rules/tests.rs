@@ -3,6 +3,10 @@ use crate::layout::test_support::ahem_paragraph;
 use crate::layout_single_page;
 use raikiri_traits::PageBox;
 
+fn rects(rules: &[GapRuleRect]) -> Vec<PaintRect> {
+    rules.iter().map(|rule| rule.rect).collect()
+}
+
 #[test]
 fn layout_retains_rules_and_style_changes_clear_them() {
     let (mut document, cascade, owner) = ahem_paragraph(
@@ -11,7 +15,7 @@ fn layout_retains_rules_and_style_changes_clear_them() {
     );
     layout_single_page(&mut document, &cascade, PageBox::default()).unwrap();
     assert_eq!(
-        document.column_rules[&owner],
+        rects(&document.column_rules[&owner]),
         [PaintRect::new(49.0, 0.0, 2.0, 20.0)]
     );
     document.set_element_inline_style(
@@ -65,7 +69,7 @@ fn hidden_descendants_and_zero_height_containers_do_not_create_rules() {
         raikiri_style::cascade(&document, &raikiri_style::build_rule_tree(&document)).unwrap();
     layout_single_page(&mut document, &cascade, PageBox::default()).unwrap();
     assert_eq!(
-        document.column_rules[&owner],
+        rects(&document.column_rules[&owner]),
         [PaintRect::new(49.0, 0.0, 2.0, 20.0)]
     );
 }

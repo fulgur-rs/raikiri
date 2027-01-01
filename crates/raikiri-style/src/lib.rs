@@ -52,15 +52,17 @@ pub use style_dom::{
 pub mod property;
 pub use property::{
     BackgroundAttachment, BackgroundRepeat, BackgroundRepeatKeyword, BackgroundSize, BasicShape,
-    BorderRadius, BoxShadowItem, CircleShape, ClipPath, ColumnCountValue, ColumnWidthValue,
-    ColumnsShorthand, CounterResetValue, CssColor, CssPosition, CssPositionOffset, DisplayValue,
-    EllipseShape, FillRule, FontFamilyKind, FontFamilyName, GeometryBox, InsetBorderRadius,
-    InsetShape, Length, LengthOrAuto, LengthOrNormal, LetterSpacingValue, ListStylePosition,
-    ListStyleType, ObjectFit, Outline, OutlineColor, OutlineStyle, PathShape, PolygonShape,
-    PropertyKey, PropertyValue, ShapeRadius, Sides, TextDecorationSkipInk,
-    TextDecorationSkipSpaces, TextOrientation, TextShadowColor, TextShadowItem, TextShadowLength,
-    TextSpacingTrim, TextUnderlineOffset, ViewportSize, ViewportUnit, VisualBox,
-    WordSpaceTransform, WordSpacingValue,
+    BorderRadius, BorderShape, BorderShapeBox, BorderShapeItem, BorderShapes, BoxShadowItem,
+    CircleShape, ClipPath, ColumnCountValue, ColumnWidthValue, ColumnsShorthand, CounterResetValue,
+    CssColor, CssPosition, CssPositionOffset, DisplayValue, EllipseShape, FillRule, FontFamilyKind,
+    FontFamilyName, GeometryBox, ImageRendering, InitialLetter, InitialLetterSink,
+    InsetBorderRadius, InsetShape, Length, LengthOrAuto, LengthOrNormal, LetterSpacingValue,
+    ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskMode, ObjectFit, Outline,
+    OutlineColor, OutlineStyle, PathShape, PolygonShape, PropertyKey, PropertyValue, RectShape,
+    ShapeRadius, Sides, TextBoxEdge, TextBoxShorthand, TextBoxTrim, TextDecorationSkipInk,
+    TextDecorationSkipSpaces, TextEdge, TextOrientation, TextShadowColor, TextShadowItem,
+    TextShadowLength, TextSpacingTrim, TextUnderlineOffset, TransformBox, ViewportSize,
+    ViewportUnit, VisualBox, WordSpaceTransform, WordSpacingValue, XywhShape,
 };
 
 mod layer;
@@ -109,8 +111,9 @@ pub use ruletree::{
 
 pub mod computed;
 pub use computed::{
-    ChFontKey, ComputedBackgroundLayer, ComputedBorderImage, ComputedProperty, ComputedValues,
-    ContentSizeKeyword, FontSizeKeywordInfo, MAX_PAINTED_BACKGROUND_LAYERS, VerticalLogicalSize,
+    ChFontKey, ComputedBackgroundLayer, ComputedBorderImage, ComputedMaskLayer, ComputedProperty,
+    ComputedValues, ContentSizeKeyword, FontSizeKeywordInfo, MAX_PAINTED_BACKGROUND_LAYERS,
+    VerticalLogicalSize,
 };
 pub use triomphe::Arc as PseudoValueArc;
 pub mod computed_api;
@@ -232,7 +235,7 @@ impl ToCss for AttrValue {
     fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
         use fmt::Write as _;
         dest.write_char('"')?;
-        write!(cssparser::CssStringWriter::new(dest), "{}", &self.0)?;
+        write!(cssparser::CssStringWriter::new(dest), "{}", self.0)?;
         dest.write_char('"')
     }
 }
@@ -672,3 +675,7 @@ pub use computed::custom_property_diagnostics::{
 #[cfg(any(test, feature = "grid-area-diagnostics"))]
 #[doc(hidden)]
 pub mod grid_area_diagnostics;
+
+#[cfg(feature = "rendering-diagnostics")]
+#[doc(hidden)]
+pub mod rendering_diagnostics;

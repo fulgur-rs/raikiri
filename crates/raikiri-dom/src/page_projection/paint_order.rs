@@ -14,7 +14,7 @@ use crate::{
 use raikiri_style::property::{ColumnCountValue, DisplayValue, PositionValue};
 use raikiri_style::{CascadeResult, PseudoElem};
 use raikiri_traits::{NodeId, NodeKind, PaintClip, PaintRect, PaintTransform};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -228,7 +228,7 @@ struct Layer {
 /// How the queue of a layer's positioned boxes reads its frames.
 fn positioned_frame(frame: &Frame) -> paint_rules::PositionedFrame {
     match frame {
-        Frame::Visit(node_id) | Frame::InlineGroup(_, node_id, _) => {
+        Frame::Visit(node_id) | Frame::InlineGroup(_, node_id, _) | Frame::Paragraph(node_id) => {
             paint_rules::PositionedFrame::Box(*node_id)
         }
         Frame::PushClip(owner) => paint_rules::PositionedFrame::Open(*owner),
@@ -354,7 +354,7 @@ struct PageItems<'a> {
     #[cfg(test)]
     full_paragraph_listing: bool,
     paragraph_listings: RefCell<ParagraphListings<'a>>,
-    paragraph_nodes: RefCell<Option<HashMap<usize, Arc<HashSet<usize>>>>>,
+    paragraph_nodes: OnceCell<HashMap<usize, HashSet<usize>>>,
     paragraph_slots: RefCell<HashMap<(usize, bool), Arc<structure::PageParagraphSlots>>>,
 }
 
@@ -427,6 +427,20 @@ impl Document {
         runs: &[PositionedGlyphRun<'a>],
         local: impl Fn(NodeId) -> T,
     ) -> Vec<PaintEvent<'a>> {
+        self.page_paint_order_with_cached_runs(cascade, page_index, runs, local, None)
+    }
+
+    /// The cache must belong to this immutable document and cascade and
+    /// must only be used for paint walks with supplied text runs.
+    #[doc(hidden)]
+    pub fn page_paint_order_with_cached_runs<'a, T: Into<Option<NodeId>>>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        page_index: u32,
+        runs: &[PositionedGlyphRun<'a>],
+        local: impl Fn(NodeId) -> T,
+        cache: Option<&std::cell::OnceCell<paint_rules::NegativeLevels>>,
+    ) -> Vec<PaintEvent<'a>> {
         let mut lines = TextLines::default();
         let mut seen = HashSet::new();
         for run in runs
@@ -464,7 +478,7 @@ impl Document {
         {
             paragraph.sort_unstable_by_key(|line| line.index);
         }
-        self.page_paint_order_impl(cascade, page_index, Some(&lines), true)
+        self.paint_order_cached(cascade, page_index, Some(&lines), true, cache)
     }
 
     /// The element whose inline opacity group paints `run`, if any.
@@ -579,6 +593,29 @@ impl Document {
         lines: Option<&TextLines>,
         skip_empty: bool,
     ) -> Vec<PaintEvent<'a>> {
+        self.paint_order_cached(cascade, page_index, lines, skip_empty, None)
+    }
+
+    /// The cache must belong to this immutable document and cascade and
+    /// must only be used for paint walks without supplied text runs.
+    #[doc(hidden)]
+    pub fn page_paint_order_cached<'a>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        page_index: u32,
+        cache: Option<&std::cell::OnceCell<paint_rules::NegativeLevels>>,
+    ) -> Vec<PaintEvent<'a>> {
+        self.paint_order_cached(cascade, page_index, None, true, cache)
+    }
+
+    fn paint_order_cached<'a>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        page_index: u32,
+        lines: Option<&TextLines>,
+        skip_empty: bool,
+        cache: Option<&std::cell::OnceCell<paint_rules::NegativeLevels>>,
+    ) -> Vec<PaintEvent<'a>> {
         let Some(page_position) = self.page_projection.page_position(page_index) else {
             return Vec::new();
         };
@@ -614,16 +651,16 @@ impl Document {
             .then(|| self.page_paint_nodes(&items, page_index, lines))
             .flatten();
 
-        let events = walk::PaintWalk::new(
-            self,
-            cascade,
-            &items,
-            items.source_lines.as_ref(),
-            page_index,
-            entered,
-            root,
-        )
-        .run();
+        let build = || paint_rules::NegativeLevels::new(self, cascade, root, lines.is_some());
+        let owned;
+        let levels = if let Some(cache) = cache {
+            cache.get_or_init(build)
+        } else {
+            owned = build();
+            &owned
+        };
+        let events =
+            walk::PaintWalk::new(self, cascade, &items, levels, page_index, entered, root).run();
         event_clips::clip_events(self, cascade, &items, events)
     }
 
@@ -653,6 +690,15 @@ impl Document {
         } else {
             Frame::Visit(key)
         }
+    }
+
+    /// Whether `frame` visits a float that paints with the floats rather
+    /// than at a stack level.
+    fn paints_as_float(&self, cascade: &CascadeResult, frame: &Frame) -> bool {
+        let Frame::Visit(key) = *frame else {
+            return false;
+        };
+        paint_rules::paints_as_plain_float(self, cascade, key)
     }
 
     /// The paint key of box `key` laid out beside the lines of a paragraph
@@ -732,7 +778,7 @@ impl Document {
                 .collect();
             // Pseudo-element groups are found after the element groups of
             // the same pass; tree order puts them among those.
-            groups.sort_by_key(|&(at, _)| at.map_or((usize::MAX, u8::MAX), |at| at));
+            groups.sort_by_key(|&(at, _)| at.unwrap_or((usize::MAX, u8::MAX)));
             // The first entry beyond a tree position is found from prefix
             // maxima, even when the original boxes are not in tree order.
             // Previously inserted groups are sorted and cannot be that
@@ -792,7 +838,14 @@ impl Document {
         }
         entries.sort_by_key(|(key, _)| *key);
         let split = entries.partition_point(|(((bucket, _), _, _), _)| *bucket == 0);
-        let above = entries.split_off(split);
+        let (floats, above): (Vec<_>, Vec<_>) = entries
+            .split_off(split)
+            .into_iter()
+            .partition(|(_, frame)| self.paints_as_float(cascade, frame));
+        // Floats paint below the inline content beside them, which can
+        // overlap them where a shape lets the lines in (CSS 2.1 Appendix E
+        // steps 5 and 7).
+        entries.extend(floats);
         ParagraphFrames {
             below: entries.into_iter().map(|(_, frame)| frame).collect(),
             blocks: Vec::new(),
@@ -1115,7 +1168,7 @@ fn pseudo_box(
     root: usize,
     group: usize,
     part: LinePart,
-) -> Option<PaintRect> {
+) -> Option<(PaintRect, raikiri_traits::PaintInsets)> {
     let (owner, pseudo) = crate::generated_content::generated_origin(group)?;
     let kind = match pseudo {
         PseudoElem::Before => GeneratedKind::Before,
@@ -1127,7 +1180,7 @@ fn pseudo_box(
         .get(&(root, owner, kind))?
         .iter()
         .find(|piece| part.admits(piece.line))
-        .map(|piece| piece.rect)
+        .map(|piece| (piece.rect, piece.edges))
 }
 
 /// The group the `::before` or `::after` of `element` forms in paragraph

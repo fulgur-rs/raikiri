@@ -12,7 +12,12 @@ fn steps() -> usize {
 /// `lines` lines of Ahem text that are as wide as the page. Returns the top of
 /// each below the section, the page count and the children of parents that
 /// were read to place them.
-fn blocks_in_a_section(count: usize, lines: usize, css: &str) -> (Vec<f32>, usize, usize) {
+fn blocks_in_a_section(
+    count: usize,
+    lines: usize,
+    css: &str,
+    skipped: usize,
+) -> (Vec<f32>, usize, usize) {
     use crate::layout::test_support::with_ahem;
     use raikiri_style::{build_rule_tree, cascade};
     use raikiri_traits::PageBox;
@@ -25,6 +30,9 @@ fn blocks_in_a_section(count: usize, lines: usize, css: &str) -> (Vec<f32>, usiz
         Some("display:block;margin:0;width:100px;font:10px/10px Ahem"),
     );
     let section = doc.append_element(Some(body), "section", Some("display:block"));
+    let prefix: Vec<_> = (0..skipped)
+        .map(|_| doc.append_element(Some(section), "div", Some("display:block")))
+        .collect();
     let blocks: Vec<usize> = (0..count)
         .map(|_| {
             let block = doc.append_element(Some(section), "div", Some(css));
@@ -34,7 +42,8 @@ fn blocks_in_a_section(count: usize, lines: usize, css: &str) -> (Vec<f32>, usiz
         .collect();
     doc.mark_in_document_flags();
     let rules = build_rule_tree(&doc);
-    let cascade = cascade(&doc, &rules).unwrap();
+    let mut cascade = cascade(&doc, &rules).unwrap();
+    doc.skip_layout(&mut cascade, &prefix);
     let mut page = PageBox::new();
     page.width = 100.0;
     page.height = 100.0;
@@ -53,7 +62,7 @@ fn blocks_in_a_section(count: usize, lines: usize, css: &str) -> (Vec<f32>, usiz
 fn work_for_four_times_the_blocks(lines: usize, css: &str, expected_pages: [usize; 2]) {
     let mut work = [0, 0];
     for (at, count) in [64, 256].into_iter().enumerate() {
-        let (tops, pages, steps) = blocks_in_a_section(count, lines, css);
+        let (tops, pages, steps) = blocks_in_a_section(count, lines, css, 0);
         assert_eq!(pages, expected_pages[at], "{css}: pages for {count}");
         // Every block starts a page of its own.
         let expected: Vec<f32> = (0..count).map(|index| index as f32 * 100.0).collect();
@@ -218,4 +227,14 @@ fn only_boxes_in_the_flow_before_a_child_count() {
             "{kinds:?} at {at}"
         );
     }
+}
+
+#[test]
+fn resumed_lines_do_not_rescan_hidden_siblings_on_every_page() {
+    let (expected, pages, _) = blocks_in_a_section(256, 1, "display:block", 0);
+    let (actual, resumed_pages, reads) = blocks_in_a_section(256, 1, "display:block", 512);
+    assert_eq!(pages, 26);
+    assert_eq!(resumed_pages, pages);
+    assert_eq!(actual, expected);
+    assert!(reads < 512 * 4, "visited {reads} siblings");
 }

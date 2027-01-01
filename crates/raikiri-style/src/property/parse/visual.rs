@@ -952,7 +952,7 @@ pub(crate) fn parse_mask_image(input: &mut Parser<'_, '_>) -> Option<MaskImage> 
 
 /// Parse `<geometry-box>` (see the [`GeometryBox`] grammar: seven
 /// keywords).
-fn parse_geometry_box(input: &mut Parser<'_, '_>) -> Option<GeometryBox> {
+pub(super) fn parse_geometry_box(input: &mut Parser<'_, '_>) -> Option<GeometryBox> {
     GeometryBox::from_css_ident(input.expect_ident().ok()?)
 }
 
@@ -1002,8 +1002,71 @@ pub(super) fn parse_clip_path(input: &mut Parser<'_, '_>) -> Option<ClipPath> {
     parse_url_value(input).map(ClipPath::Url)
 }
 
-/// `<basic-shape>` — `circle()` / `ellipse()` / `inset()` / `polygon()` / `path()`.
-fn parse_basic_shape(input: &mut Parser<'_, '_>) -> Option<BasicShape> {
+/// `border-shape: none | [ <basic-shape> <geometry-box>? ]{1,2}` (CSS Borders
+/// 4 §7.1), where the box may also be `half-border-box` (see the
+/// [`BorderShape`] docs).
+pub(super) fn parse_border_shape(input: &mut Parser<'_, '_>) -> Option<BorderShape> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(BorderShape::None);
+    }
+    let item = |input: &mut Parser<'_, '_>| -> Option<BorderShapeItem> {
+        let shape = input
+            .try_parse(|i| parse_basic_shape(i).ok_or_else(|| i.new_custom_error::<_, ()>(())))
+            .ok()?;
+        let reference = input
+            .try_parse(|i| -> Result<BorderShapeBox, ParseError<'_, ()>> {
+                let ident = i.expect_ident()?.clone();
+                if ident.eq_ignore_ascii_case("half-border-box") {
+                    return Ok(BorderShapeBox::HalfBorderBox);
+                }
+                GeometryBox::from_css_ident(&ident)
+                    .map(BorderShapeBox::Geometry)
+                    .ok_or_else(|| i.new_custom_error(()))
+            })
+            .ok();
+        Some(BorderShapeItem { shape, reference })
+    };
+    let outer = item(input)?;
+    let inner = item(input);
+    Some(BorderShape::Shapes(Box::new(BorderShapes { outer, inner })))
+}
+
+/// `shape-outside: none | [ <basic-shape> || <shape-box> ] | <image>` (CSS
+/// Shapes 1 §4.1).
+pub(super) fn parse_shape_outside(input: &mut Parser<'_, '_>) -> Option<ShapeOutside> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(ShapeOutside::None);
+    }
+    fn shape_box<'i>(i: &mut Parser<'i, '_>) -> Result<ShapeBox, ParseError<'i, ()>> {
+        let ident = i.expect_ident()?.clone();
+        ShapeBox::from_css_ident(&ident).ok_or_else(|| i.new_custom_error(()))
+    }
+    fn basic_shape<'i>(i: &mut Parser<'i, '_>) -> Result<BasicShape, ParseError<'i, ()>> {
+        parse_basic_shape(i).ok_or_else(|| i.new_custom_error(()))
+    }
+    if let Ok(shape) = input.try_parse(basic_shape) {
+        let reference = input.try_parse(shape_box).ok();
+        return Some(ShapeOutside::Shape {
+            shape: Box::new(shape),
+            reference,
+        });
+    }
+    if let Ok(reference) = input.try_parse(shape_box) {
+        return Some(match input.try_parse(basic_shape) {
+            Ok(shape) => ShapeOutside::Shape {
+                shape: Box::new(shape),
+                reference: Some(reference),
+            },
+            Err(_) => ShapeOutside::Box(reference),
+        });
+    }
+    let image = parse_background_image(input)?;
+    (!matches!(image, BackgroundImage::None)).then_some(ShapeOutside::Image(image))
+}
+
+/// `<basic-shape>` — `circle()` / `ellipse()` / `inset()` / `polygon()` /
+/// `path()` / `rect()` / `xywh()`.
+pub(super) fn parse_basic_shape(input: &mut Parser<'_, '_>) -> Option<BasicShape> {
     let name = input
         .try_parse(|i| -> Result<String, ParseError<'_, ()>> {
             let token = i.next()?.clone();
@@ -1044,21 +1107,94 @@ fn parse_basic_shape(input: &mut Parser<'_, '_>) -> Option<BasicShape> {
             })
             .ok()
             .map(BasicShape::Path),
+        "rect" => input
+            .parse_nested_block(|i| -> Result<RectShape, ParseError<'_, ()>> {
+                parse_rect_shape(i).ok_or_else(|| i.new_custom_error(()))
+            })
+            .ok()
+            .map(BasicShape::Rect),
+        "xywh" => input
+            .parse_nested_block(|i| -> Result<XywhShape, ParseError<'_, ()>> {
+                parse_xywh_shape(i).ok_or_else(|| i.new_custom_error(()))
+            })
+            .ok()
+            .map(BasicShape::Xywh),
         _ => None,
     }
+}
+
+/// The optional `round <'border-radius'>` that ends `inset()`, `rect()` and
+/// `xywh()`, then the end of the function. `None` when the rest is invalid.
+fn parse_shape_round(input: &mut Parser<'_, '_>) -> Option<Option<InsetBorderRadius>> {
+    let border_radius = if input
+        .try_parse(|i| i.expect_ident_matching("round"))
+        .is_ok()
+    {
+        Some(parse_inset_border_radius(input)?)
+    } else {
+        None
+    };
+    input.is_exhausted().then_some(border_radius)
+}
+
+/// `rect( [ <length-percentage> | auto ]{4} [ round <'border-radius'> ]? )`
+/// (CSS Shapes 1 §3.1).
+fn parse_rect_shape(input: &mut Parser<'_, '_>) -> Option<RectShape> {
+    let mut edges = [None; 4];
+    for edge in &mut edges {
+        if input
+            .try_parse(|i| i.expect_ident_matching("auto"))
+            .is_err()
+        {
+            *edge =
+                Some(parse_length_value(input, true).filter(|length| !length.payload().is_nan())?);
+        }
+    }
+    let [top, right, bottom, left] = edges;
+    Some(RectShape {
+        top,
+        right,
+        bottom,
+        left,
+        border_radius: parse_shape_round(input)?,
+    })
+}
+
+/// `xywh( <length-percentage>{2} <length-percentage [0,∞]>{2} [ round
+/// <'border-radius'> ]? )` (CSS Shapes 1 §3.1).
+fn parse_xywh_shape(input: &mut Parser<'_, '_>) -> Option<XywhShape> {
+    let mut values = [Length::Px(0.0); 4];
+    for (index, value) in values.iter_mut().enumerate() {
+        let length = parse_length_value(input, true)?;
+        if length.payload().is_nan() || (index >= 2 && length.payload() < 0.0) {
+            return None;
+        }
+        *value = length;
+    }
+    let [x, y, width, height] = values;
+    Some(XywhShape {
+        x,
+        y,
+        width,
+        height,
+        border_radius: parse_shape_round(input)?,
+    })
 }
 
 fn parse_fill_rule(input: &mut Parser<'_, '_>) -> Option<FillRule> {
     FillRule::from_css_ident(input.expect_ident().ok()?)
 }
 
-/// Try to parse `<shape-radius>` as `closest-side` / `farthest-side` or `<length-percentage [0,∞]>`.
+/// Try to parse `<shape-radius>` as `closest-side` / `farthest-side` /
+/// `closest-corner` / `farthest-corner` or `<length-percentage [0,∞]>`.
 fn try_parse_shape_radius(input: &mut Parser<'_, '_>) -> Option<ShapeRadius> {
     if let Ok(sr) = input.try_parse(|i| -> Result<ShapeRadius, ParseError<'_, ()>> {
         let ident = i.expect_ident()?.as_ref().to_ascii_lowercase();
         match ident.as_str() {
             "closest-side" => Ok(ShapeRadius::ClosestSide),
             "farthest-side" => Ok(ShapeRadius::FarthestSide),
+            "closest-corner" => Ok(ShapeRadius::ClosestCorner),
+            "farthest-corner" => Ok(ShapeRadius::FarthestCorner),
             _ => Err(i.new_custom_error(())),
         }
     }) {
@@ -1095,12 +1231,10 @@ fn parse_ellipse_shape(input: &mut Parser<'_, '_>) -> Option<EllipseShape> {
             try_parse_shape_radius(i).ok_or_else(|| i.new_custom_error(()))
         })
         .ok();
+    // A radius comes with the other one or not at all, as Chromium parses
+    // `ellipse( [ <shape-radius>{2} ]? [ at <position> ]? )`.
     let radius_y = if radius_x.is_some() {
-        input
-            .try_parse(|i| -> Result<ShapeRadius, ParseError<'_, ()>> {
-                try_parse_shape_radius(i).ok_or_else(|| i.new_custom_error(()))
-            })
-            .ok()
+        Some(try_parse_shape_radius(input)?)
     } else {
         None
     };
@@ -1137,17 +1271,7 @@ fn parse_inset_shape(input: &mut Parser<'_, '_>) -> Option<InsetShape> {
     if insets.is_empty() {
         return None;
     }
-    let border_radius = if input
-        .try_parse(|i| i.expect_ident_matching("round"))
-        .is_ok()
-    {
-        Some(parse_inset_border_radius(input)?)
-    } else {
-        None
-    };
-    if !input.is_exhausted() {
-        return None;
-    }
+    let border_radius = parse_shape_round(input)?;
     let (top, right, bottom, left) = match insets.len() {
         1 => (insets[0], insets[0], insets[0], insets[0]),
         2 => (insets[0], insets[1], insets[0], insets[1]),
@@ -1290,15 +1414,17 @@ fn parse_path_shape(input: &mut Parser<'_, '_>) -> Option<PathShape> {
         fill_rule = fr;
         consumed = true;
     }
-    if consumed {
-        if input.try_parse(|i| i.expect_comma()).is_err() {
-            return None;
-        }
-    } else {
-        let _ = input.try_parse(|i| i.expect_comma()).ok();
+    if consumed && input.try_parse(|i| i.expect_comma()).is_err() {
+        return None;
     }
     let path_str = input.expect_string().ok()?.as_ref().to_string();
     if !input.is_exhausted() {
+        return None;
+    }
+    // The string is SVG path data with at least one command (CSS Shapes 1
+    // §3.1 `path()`): an empty or broken one makes the function invalid.
+    let mut segments = svgtypes::PathParser::from(path_str.as_str()).peekable();
+    if segments.peek().is_none() || !segments.all(|segment| segment.is_ok()) {
         return None;
     }
     Some(PathShape {
@@ -1553,6 +1679,142 @@ pub(super) fn parse_transform(input: &mut Parser<'_, '_>) -> Option<Vec<Transfor
         functions.push(function);
     }
     (!functions.is_empty()).then_some(functions)
+}
+
+/// Parse `translate: none | <length-percentage> [<length-percentage> <length>?]?`
+/// (CSS Transforms Level 2 §5.1). A missing Y is `0`. A Z length is checked and
+/// then dropped (see [`PropertyValue::Translate`]).
+pub(super) fn parse_translate(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let x = parse_transform_length_percentage(input)?;
+    let Ok(y) = input.try_parse(|i| parse_transform_length_percentage(i).ok_or(())) else {
+        return Some(Some(TransformFunction::Translate(
+            x,
+            LengthPercentageOrCalc::Length(Length::Px(0.0)),
+        )));
+    };
+    // The Z slot is a `<length>`, so a percentage there is left unconsumed and
+    // makes the declaration invalid.
+    let _z = input.try_parse(|i| parse_length_value(i, false).ok_or(()));
+    Some(Some(TransformFunction::Translate(x, y)))
+}
+
+/// Parse `rotate: none | <angle> | [x | y | z | <number>{3}] && <angle>`
+/// (CSS Transforms Level 2 §5.1). A rotation about the Z axis (`z`, or an
+/// axis vector `0 0 n`, where `n < 0` turns the other way) is a 2D
+/// [`TransformFunction::Rotate`]. Rendering is two-dimensional with no
+/// perspective, so a rotation about another axis is kept as the 2D part of
+/// its 3D matrix, which is how the flat element looks when the depth is
+/// flattened; a zero axis vector is the identity.
+pub(super) fn parse_rotate(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let mut angle = None;
+    let mut axis: Option<[f32; 3]> = None;
+    for _ in 0..2 {
+        if axis.is_none()
+            && let Ok(a) = input.try_parse(parse_rotate_axis)
+        {
+            axis = Some(a);
+        } else if angle.is_none()
+            && let Ok(a) = input.try_parse(parse_rotate_angle)
+        {
+            angle = Some(a);
+        } else {
+            break;
+        }
+    }
+    let angle = angle?;
+    let [x, y, z] = axis.unwrap_or([0.0, 0.0, 1.0]);
+    if x == 0.0 && y == 0.0 {
+        // A zero vector has no direction: the rotation is the identity.
+        let turn = if z == 0.0 { 0.0 } else { angle.0 * z.signum() };
+        return Some(Some(TransformFunction::Rotate(Angle(turn))));
+    }
+    Some(Some(TransformFunction::Matrix(flattened_rotation(
+        [x, y, z],
+        angle,
+    ))))
+}
+
+/// The `<angle>` of `rotate`. Unlike the `rotate()` function, the property
+/// takes no unitless zero; neither do `ray()` and `offset-rotate`.
+pub(super) fn parse_rotate_angle<'i>(
+    input: &mut Parser<'i, '_>,
+) -> Result<Angle, ParseError<'i, ()>> {
+    let start = input.state();
+    if matches!(input.next(), Ok(Token::Number { .. })) {
+        return Err(input.new_custom_error(()));
+    }
+    input.reset(&start);
+    parse_angle_reject_nan(input).ok_or_else(|| input.new_custom_error(()))
+}
+
+/// The X/Y part of the `rotate3d()` matrix (CSS Transforms Level 2 §13.1)
+/// for a non-zero axis, as `matrix()` coefficients with no translation.
+fn flattened_rotation(axis: [f32; 3], angle: Angle) -> [f32; 6] {
+    let [x, y, z] = axis.map(f64::from);
+    let length = (x * x + y * y + z * z).sqrt();
+    let (x, y, z) = (x / length, y / length, z / length);
+    let half = f64::from(angle.0).to_radians() / 2.0;
+    let sc = half.sin() * half.cos();
+    let sq = half.sin() * half.sin();
+    [
+        1.0 - 2.0 * (y * y + z * z) * sq,
+        2.0 * (x * y * sq + z * sc),
+        2.0 * (x * y * sq - z * sc),
+        1.0 - 2.0 * (x * x + z * z) * sq,
+        0.0,
+        0.0,
+    ]
+    .map(|v| v as f32)
+}
+
+fn parse_rotate_axis<'i>(input: &mut Parser<'i, '_>) -> Result<[f32; 3], ParseError<'i, ()>> {
+    if let Ok(ident) = input.try_parse(|i| i.expect_ident_cloned()) {
+        return match ident.as_ref().to_ascii_lowercase().as_str() {
+            "x" => Ok([1.0, 0.0, 0.0]),
+            "y" => Ok([0.0, 1.0, 0.0]),
+            "z" => Ok([0.0, 0.0, 1.0]),
+            _ => Err(input.new_custom_error(())),
+        };
+    }
+    let mut axis = [0.0; 3];
+    for slot in &mut axis {
+        *slot = parse_transform_number(input).ok_or_else(|| input.new_custom_error(()))?;
+    }
+    Ok(axis)
+}
+
+/// Parse `scale: none | [<number> | <percentage>]{1,3}` (CSS Transforms
+/// Level 2 §5.1). A missing Y copies X. A Z factor is checked and then
+/// dropped (see [`PropertyValue::Scale`]).
+pub(super) fn parse_scale(input: &mut Parser<'_, '_>) -> Option<Option<TransformFunction>> {
+    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+        return Some(None);
+    }
+    let x = parse_scale_factor(input)?;
+    let Ok(y) = input.try_parse(|i| parse_scale_factor(i).ok_or(())) else {
+        return Some(Some(TransformFunction::Scale(x, x)));
+    };
+    // A Z factor of 0 still makes the matrix non-invertible, and an element
+    // with such a matrix is not rendered (CSS Transforms Level 1 §6); keep
+    // that by collapsing the 2D factors, which has the same effect here.
+    if input.try_parse(|i| parse_scale_factor(i).ok_or(())) == Ok(0.0) {
+        return Some(Some(TransformFunction::Scale(0.0, 0.0)));
+    }
+    Some(Some(TransformFunction::Scale(x, y)))
+}
+
+fn parse_scale_factor(input: &mut Parser<'_, '_>) -> Option<f32> {
+    let factor = match input.try_parse(|i| expect_percentage_stable(i)) {
+        Ok(fraction) => fraction,
+        Err(_) => expect_number_stable(input).ok()?,
+    };
+    (!factor.is_nan()).then_some(factor)
 }
 
 /// `<number-percentage>` for the 7 `filter` amount functions
@@ -2025,19 +2287,65 @@ fn parse_gradient_stop_position<'i>(
     }
 }
 
-/// `<linear-color-stop> = <color> <length-percentage>?`
-/// (see [`GradientColorStop`]). The hint in front of the stop is filled in by
-/// [`parse_gradient_color_stop_list`].
+/// A color stop as written: its color and zero, one or two positions
+/// (`<linear-color-stop> = <color> <length-percentage>{1,2}?` and
+/// `<angular-color-stop> = <color> <angle-percentage>{1,2}?`, CSS Images 4
+/// §3.5.1). Two positions form a solid band of the stop color between them
+/// (for example `#eee 0 8px` covers 0..8px in `#eee`). The style values
+/// carry one optional position per stop, so a double position expands into
+/// two stops sharing the color in [`expand_authored_stops`].
+struct AuthoredStop<P> {
+    color: GradientStopColor,
+    positions: Vec<P>,
+}
+
+/// Parse one authored stop: the color, then up to two positions. The second
+/// position is only attempted after the first, so `red` yields no position
+/// and `red 0` does not consume the next stop.
+fn parse_authored_stop<'i, P>(
+    input: &mut Parser<'i, '_>,
+    parse_position: fn(&mut Parser<'i, '_>) -> Result<P, ParseError<'i, ()>>,
+) -> Result<AuthoredStop<P>, ParseError<'i, ()>> {
+    let color = parse_gradient_stop_color(input).ok_or_else(|| input.new_custom_error(()))?;
+    let mut positions = Vec::with_capacity(2);
+    while positions.len() < 2 {
+        match input.try_parse(parse_position) {
+            Ok(position) => positions.push(position),
+            Err(_) => break,
+        }
+    }
+    Ok(AuthoredStop { color, positions })
+}
+
+/// Expand authored stops into single-position stops (see [`AuthoredStop`]).
+/// The hint in front of a double-position stop stays with the first of the
+/// two entries. The list needs at least two stops after expansion, so one
+/// double-position stop alone is a valid list.
+fn expand_authored_stops<'i, P, S>(
+    input: &Parser<'i, '_>,
+    list: StopList<AuthoredStop<P>, P>,
+    make_stop: fn(GradientStopColor, Option<P>, Option<P>) -> S,
+) -> Result<ParsedStops<S>, ParseError<'i, ()>> {
+    let mut stops = Vec::with_capacity(list.stops.len() * 2);
+    for (hint, stop) in list.stops {
+        let mut positions = stop.positions.into_iter();
+        stops.push(make_stop(stop.color, positions.next(), hint));
+        stops.extend(positions.map(|position| make_stop(stop.color, Some(position), None)));
+    }
+    if stops.len() < 2 {
+        return Err(input.new_custom_error(()));
+    }
+    Ok(ParsedStops {
+        stops,
+        syntax: list.syntax,
+    })
+}
+
+/// `<linear-color-stop>` in authored form (see [`AuthoredStop`]).
 fn parse_gradient_color_stop<'i>(
     input: &mut Parser<'i, '_>,
-) -> Result<GradientColorStop, ParseError<'i, ()>> {
-    let color = parse_gradient_stop_color(input).ok_or_else(|| input.new_custom_error(()))?;
-    let position = input.try_parse(parse_gradient_stop_position).ok();
-    Ok(GradientColorStop {
-        color,
-        position,
-        hint: None,
-    })
+) -> Result<AuthoredStop<LengthPercentageOrCalc>, ParseError<'i, ()>> {
+    parse_authored_stop(input, parse_gradient_stop_position)
 }
 
 /// One comma-separated entry of a color stop list: a stop, or the transition
@@ -2064,7 +2372,7 @@ struct ParsedStops<Stop> {
 /// A color stop list `<stop> , [ <hint>? , <stop> ]#` (CSS Images 3 §3.4.1):
 /// a hint only between two stops and never two hints in a row. Each hint is
 /// returned with the stop that follows it. How many stops the list needs is
-/// left to the caller, because a conic stop with two positions counts twice.
+/// left to the caller, because a stop with two positions counts twice.
 fn parse_stop_list_with_hints<'i, Stop, Hint>(
     input: &mut Parser<'i, '_>,
     parse_stop: fn(&mut Parser<'i, '_>) -> Result<Stop, ParseError<'i, ()>>,
@@ -2101,9 +2409,9 @@ fn parse_stop_list_with_hints<'i, Stop, Hint>(
     Ok(StopList { stops, syntax })
 }
 
-/// `<color-stop-list>` (see the scope carving in [`GradientColorStop`]: at
-/// least two stops, with a transition hint allowed between two of them).
-/// Shared by `linear-gradient()` and `radial-gradient()`.
+/// `<color-stop-list>`: at least two stops after a double position
+/// expands (see [`AuthoredStop`]), with a transition hint allowed between two
+/// of them. Shared by `linear-gradient()` and `radial-gradient()`.
 fn parse_gradient_color_stop_list<'i>(
     input: &mut Parser<'i, '_>,
 ) -> Result<ParsedStops<GradientColorStop>, ParseError<'i, ()>> {
@@ -2112,103 +2420,35 @@ fn parse_gradient_color_stop_list<'i>(
         parse_gradient_color_stop,
         parse_gradient_stop_position,
     )?;
-    if list.stops.len() < 2 {
-        return Err(input.new_custom_error(()));
-    }
-    Ok(ParsedStops {
-        stops: list
-            .stops
-            .into_iter()
-            .map(|(hint, stop)| GradientColorStop { hint, ..stop })
-            .collect(),
-        syntax: list.syntax,
+    expand_authored_stops(input, list, |color, position, hint| GradientColorStop {
+        color,
+        position,
+        hint,
     })
 }
 
-/// Authored `<angular-color-stop> = <color> <color-stop-angle>{1,2}?`
-/// (see [`AngularColorStop`]).
-///
-/// CSS Images 4 §3.5.1 allows one or two `<angle-percentage>` positions per
-/// stop. Two positions form a solid band of the stop color between them
-/// (for example `red 0 25%` covers 0%..25% in red). The paint layer only
-/// consumes single-position [`AngularColorStop`] entries, so a double
-/// position expands here into two entries sharing the same color.
-struct AngularStopAuthored {
-    color: GradientStopColor,
-    first: Option<AnglePercentage>,
-    second: Option<AnglePercentage>,
-}
-
-/// One comma-separated `<angular-color-stop>` in authored form (see
-/// [`AngularStopAuthored`]). Parse the color, then up to two
-/// `<angle-percentage>` positions. The second is only attempted when the
-/// first matched, so `red` yields `(None, None)` and `red 0` yields
-/// `(Some(0), None)` rather than consuming the next stop.
+/// `<angular-color-stop>` in authored form (see [`AuthoredStop`]).
 fn parse_angular_color_stop_authored<'i>(
     input: &mut Parser<'i, '_>,
-) -> Result<AngularStopAuthored, ParseError<'i, ()>> {
-    let color = parse_gradient_stop_color(input).ok_or_else(|| input.new_custom_error(()))?;
-    let first = input.try_parse(parse_angle_percentage).ok();
-    let second = if first.is_some() {
-        input.try_parse(parse_angle_percentage).ok()
-    } else {
-        None
-    };
-    Ok(AngularStopAuthored {
-        color,
-        first,
-        second,
-    })
+) -> Result<AuthoredStop<AnglePercentage>, ParseError<'i, ()>> {
+    parse_authored_stop(input, parse_angle_percentage)
 }
 
 /// `<angular-color-stop-list>`: conic version of [`parse_gradient_color_stop_list`]
-/// (with the same two-stop minimum and the same rules for hints). Double
-/// positions expand into two single-position [`AngularColorStop`] entries (see
-/// [`AngularStopAuthored`]); the hint in front of such a stop stays with the
-/// first of the two.
+/// (with the same two-stop minimum, the same rules for hints and the same
+/// expansion of double positions).
 fn parse_angular_color_stop_list<'i>(
     input: &mut Parser<'i, '_>,
 ) -> Result<ParsedStops<AngularColorStop>, ParseError<'i, ()>> {
-    let authored = parse_stop_list_with_hints(
+    let list = parse_stop_list_with_hints(
         input,
         parse_angular_color_stop_authored,
         parse_angle_percentage,
     )?;
-    let mut stops = Vec::with_capacity(authored.stops.len() * 2);
-    for (hint, stop) in authored.stops {
-        match (stop.first, stop.second) {
-            (None, None) => stops.push(AngularColorStop {
-                color: stop.color,
-                position: None,
-                hint,
-            }),
-            (Some(first), None) => stops.push(AngularColorStop {
-                color: stop.color,
-                position: Some(first),
-                hint,
-            }),
-            (Some(first), Some(second)) => {
-                stops.push(AngularColorStop {
-                    color: stop.color,
-                    position: Some(first),
-                    hint,
-                });
-                stops.push(AngularColorStop {
-                    color: stop.color,
-                    position: Some(second),
-                    hint: None,
-                });
-            }
-            // cov:ignore: unreachable by construction, second is only parsed when first matched
-            (None, Some(_)) => return Err(input.new_custom_error(())),
-        }
-    }
-    if stops.len() < 2 {
-        return Err(input.new_custom_error(()));
-    }
-    Ok(ParsedStops {
-        stops,
-        syntax: authored.syntax,
+    expand_authored_stops(input, list, |color, position, hint| AngularColorStop {
+        color,
+        position,
+        hint,
     })
 }
 
@@ -2743,6 +2983,10 @@ pub(super) fn parse_will_change(input: &mut Parser<'_, '_>) -> Option<WillChange
             "transform" | "translate" | "rotate" | "scale" | "perspective" => WillChange::TRANSFORM,
             "filter" | "backdrop-filter" => WillChange::FILTER,
             "contain" => WillChange::CONTAIN,
+            // spec: https://drafts.fxtf.org/filter-effects-2/#BackdropRoot
+            "opacity" | "clip-path" | "mask" | "mask-image" | "mask-border" | "mix-blend-mode" => {
+                WillChange::BACKDROP_ROOT
+            }
             _ => WillChange::AUTO,
         })
     })
@@ -2878,13 +3122,95 @@ pub(crate) fn parse_background_position_and_size(
     input: &mut Parser<'_, '_>,
 ) -> Option<(CssPosition, Option<BackgroundSize>)> {
     let position = parse_bg_position(input)?;
-    let size = input
+    Some((position, parse_size_after_position(input)))
+}
+
+/// The `/ <bg-size>` that may follow a position in a layer of the
+/// `background` or `mask` shorthand.
+fn parse_size_after_position(input: &mut Parser<'_, '_>) -> Option<BackgroundSize> {
+    input
         .try_parse(|i| -> Result<BackgroundSize, ParseError<'_, ()>> {
             i.expect_delim('/')?;
             parse_background_size(i).ok_or_else(|| i.new_custom_error(()))
         })
-        .ok();
-    Some((position, size))
+        .ok()
+}
+
+/// `mask: <mask-layer>#` (CSS Masking 1 §7.10).
+pub(crate) fn parse_mask_shorthand(input: &mut Parser<'_, '_>) -> Option<MaskShorthand> {
+    let layers = parse_comma_list_before_important(input, |i| {
+        parse_mask_layer(i).ok_or_else(|| i.new_custom_error::<_, ()>(()))
+    })
+    .ok()?;
+    Some(MaskShorthand {
+        layers: layers.into_boxed_slice(),
+    })
+}
+
+/// One `<mask-layer>`: `<mask-reference> || <position> [ / <bg-size> ]? ||
+/// <repeat-style> || <geometry-box> || [ <geometry-box> | no-clip ] ||
+/// <compositing-operator> || <masking-mode>`, in any order and at least one
+/// of them, read with the slot loop of `parse_background_layer`. One box sets
+/// both `mask-origin` and `mask-clip`; with two, the first is the origin and
+/// the second the clip. `no-clip`, which only the clip takes, sets the clip
+/// wherever it stands.
+fn parse_mask_layer(input: &mut Parser<'_, '_>) -> Option<MaskLayerSpec> {
+    fn slot<'i, T>(
+        input: &mut Parser<'i, '_>,
+        parse: impl FnOnce(&mut Parser<'i, '_>) -> Option<T>,
+    ) -> Option<T> {
+        input
+            .try_parse(|i| parse(i).ok_or_else(|| i.new_custom_error::<_, ()>(())))
+            .ok()
+    }
+    let mut layer = MaskLayerSpec::initial();
+    let (mut image, mut position, mut repeat, mut composite, mut mode) =
+        (false, false, false, false, false);
+    let mut boxes: Vec<MaskBox> = Vec::new();
+    loop {
+        if !image && let Some(v) = slot(input, parse_mask_image) {
+            (layer.image, image) = (v, true);
+        } else if !position
+            && let Some((p, size)) = slot(input, |i| {
+                let position = parse_position_strict(i)?;
+                Some((position, parse_size_after_position(i)))
+            })
+        {
+            layer.position = p;
+            layer.size = size.unwrap_or(layer.size);
+            position = true;
+        } else if !repeat && let Some(v) = slot(input, parse_background_repeat) {
+            (layer.repeat, repeat) = (v, true);
+        } else if boxes.len() < 2
+            && let Some(v) = slot(input, |i| MaskBox::from_css_ident(i.expect_ident().ok()?))
+        {
+            boxes.push(v);
+        } else if !composite
+            && let Some(v) = slot(input, |i| {
+                MaskComposite::from_css_ident(i.expect_ident().ok()?)
+            })
+        {
+            (layer.composite, composite) = (v, true);
+        } else if !mode
+            && let Some(v) = slot(input, |i| MaskMode::from_css_ident(i.expect_ident().ok()?))
+        {
+            (layer.mode, mode) = (v, true);
+        } else {
+            break;
+        }
+    }
+    match (boxes.first().copied(), boxes.get(1).copied()) {
+        (None, _) if !(image || position || repeat || composite || mode) => return None,
+        (None, _) => {}
+        (Some(MaskBox::NoClip), None) => layer.clip = MaskBox::NoClip,
+        (Some(one), None) => (layer.origin, layer.clip) = (one, one),
+        (Some(MaskBox::NoClip), Some(MaskBox::NoClip)) => return None,
+        (Some(MaskBox::NoClip), Some(origin)) => {
+            (layer.origin, layer.clip) = (origin, MaskBox::NoClip)
+        }
+        (Some(origin), Some(clip)) => (layer.origin, layer.clip) = (origin, clip),
+    }
+    Some(layer)
 }
 
 /// Parse the `background` shorthand (see the grammar section of the

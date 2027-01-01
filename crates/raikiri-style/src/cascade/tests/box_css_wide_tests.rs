@@ -523,3 +523,15 @@ fn the_page_context_resets_to_the_initial_values() {
         );
     }
 }
+
+#[test]
+fn corner_shape_substitutes_into_its_longhands() {
+    use crate::property::CornerShape::{Bevel, Notch, Scoop};
+    let values = child("#target { --s: bevel scoop; corner-shape: var(--s) }");
+    assert_eq!(values.border_radius.shape, [Bevel, Scoop, Bevel, Scoop]);
+    let values =
+        child("#target { --s: bevel; corner-shape: var(--s); corner-bottom-left-shape: notch }");
+    assert_eq!(values.border_radius.shape, [Bevel, Bevel, Bevel, Notch]);
+    let values = child("#target { corner-shape: superellipse(0) scoop }");
+    assert_eq!(values.border_radius.shape, [Bevel, Scoop, Bevel, Scoop]);
+}

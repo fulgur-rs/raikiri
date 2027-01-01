@@ -774,6 +774,7 @@ pub(super) fn layout(
             })
             .map(|piece| piece.column)
             .collect();
+        let last_column = occupied.last().copied().unwrap_or(0);
         for &column in &occupied {
             if occupied.contains(&(column + 1)) {
                 let middle = if context.rtl {
@@ -785,6 +786,9 @@ pub(super) fn layout(
                     block_left(row.start, length),
                     column_top(column) + middle,
                     length,
+                    // The gaps of the row run up to its last column of
+                    // content, overflow columns included.
+                    crate::gap_decorations::GapIndex::new(column, last_column, false),
                 ));
             }
         }

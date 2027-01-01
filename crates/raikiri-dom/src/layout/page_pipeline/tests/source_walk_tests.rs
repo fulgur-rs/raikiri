@@ -156,6 +156,7 @@ fn text_source() -> PageFragmentSource {
         height: 4.0,
         content_insets: None,
         line_metrics: Some(Vec::new()),
+        inline_lines_y: None,
         lines_along_x: false,
         line_start_offset: 0,
         is_repeat: true,

@@ -288,6 +288,13 @@ pub(crate) fn finish_document(
         StylesheetKind::UserAgent,
     );
 
+    if doc.quirks_mode == raikiri_traits::QuirksMode::Quirks {
+        doc.dom.add_stylesheet(
+            Cow::Borrowed(crate::ua::QUIRKS_UA_CSS),
+            StylesheetKind::UserAgent,
+        );
+    }
+
     doc.user_stylesheet_insertion_index = doc.dom.stylesheets().count();
 
     // The HTML document base URL also resolves relative `@import` rules in

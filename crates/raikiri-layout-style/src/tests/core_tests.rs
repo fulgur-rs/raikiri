@@ -486,3 +486,96 @@ fn content_reads_unresolved_left_and_right_as_the_edges_of_a_left_to_right_conta
         values::AlignContent::END
     );
 }
+
+fn assert_block_components(view: LayoutStyleView<'_>) {
+    assert_eq!(view.height(), view.size().height);
+    assert_eq!(view.min_height(), view.min_size().height);
+    assert_eq!(view.max_height(), view.max_size().height);
+    assert_eq!(view.margin_top(), view.margin().top);
+    assert_eq!(view.margin_bottom(), view.margin().bottom);
+}
+
+#[test]
+fn block_components_follow_writing_mode_projection_and_overrides() {
+    let mut cv = ComputedValues::initial();
+    cv.width = L::Px(90.0);
+    cv.height = L::Calc(CalcLengthPercentage {
+        px: 7.0,
+        percent: 20.0,
+    });
+    cv.min_width = L::Px(11.0);
+    cv.min_height = L::Px(12.0);
+    cv.max_width = L::Px(101.0);
+    cv.max_height = L::Px(102.0);
+    cv.margin.top = L::Auto;
+    cv.margin.right = L::Px(2.0);
+    cv.margin.bottom = L::Percent(3.0);
+    cv.margin.left = L::Px(4.0);
+    let prepared = PreparedStyle::prepare(&cv, StyleMetadata::default());
+    let pass = [
+        PropertyOverride::length(LengthProperty::MarginTop, LengthValue::resolved(17.0)).unwrap(),
+    ];
+    let scoped =
+        [PropertyOverride::length(LengthProperty::Height, LengthValue::resolved(27.0)).unwrap()];
+    for layout_wm in [
+        WritingMode::HorizontalTb,
+        WritingMode::VerticalRl,
+        WritingMode::VerticalLr,
+        WritingMode::SidewaysRl,
+        WritingMode::SidewaysLr,
+    ] {
+        for bridge_projection in [
+            BridgeProjection::Identity,
+            BridgeProjection::BlockTranspose {
+                right_to_left: true,
+            },
+            BridgeProjection::BlockTranspose {
+                right_to_left: false,
+            },
+        ] {
+            let context = ViewContext {
+                layout_wm,
+                bridge_projection,
+                ..ViewContext::default()
+            };
+            assert_block_components(LayoutStyleView::new(&prepared, context, &[], &[]));
+            assert_block_components(LayoutStyleView::new(&prepared, context, &pass, &scoped));
+        }
+    }
+}
+
+#[test]
+fn block_components_preserve_flex_and_table_adjustments() {
+    let mut cv = ComputedValues::initial();
+    cv.height = L::Stretch;
+    cv.margin.top = L::Auto;
+    cv.margin.bottom = L::Auto;
+    query(&cv, StyleFlags::EMPTY, |view| {
+        assert_block_components(view.with_hidden_table_height());
+        for context in [
+            ViewContext {
+                carried_min_height: Some(8.0),
+                unbounded_max: [false, true],
+                ..ViewContext::default()
+            },
+            ViewContext {
+                zero_min_main_axis: Some(Axis::Y),
+                ..ViewContext::default()
+            },
+            ViewContext {
+                held_cross_size: Some(HeldCrossSize {
+                    axis: Axis::Y,
+                    size: Some(42.0),
+                    min: true,
+                    max: true,
+                    main_min: None,
+                }),
+                ..ViewContext::default()
+            },
+        ] {
+            assert_block_components(view.with_context(context));
+        }
+    });
+    cv.min_height = L::Px(20.0);
+    query(&cv, StyleFlags::TABLE_CELL, assert_block_components);
+}

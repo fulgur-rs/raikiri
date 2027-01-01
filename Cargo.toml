@@ -21,7 +21,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.17"
+version = "0.0.24"
 edition = "2024"
 rust-version = "1.89.0"
 license = "MIT OR Apache-2.0"
@@ -29,19 +29,17 @@ repository = "https://github.com/fulgur-rs/raikiri"
 
 [workspace.dependencies]
 # ── In-repo (populated per crate as they land in Tasks 2–6) ────────────
-raikiri-traits       = { version = "0.0.17", path = "./crates/raikiri-traits" }
-raikiri-svg          = { version = "0.0.17", path = "./crates/raikiri-svg" }
-raikiri-style        = { version = "0.0.17", path = "./crates/raikiri-style" }
-raikiri-layout-geometry = { version = "0.0.17", path = "./crates/raikiri-layout-geometry" }
-raikiri-layout-style = { version = "0.0.17", path = "./crates/raikiri-layout-style" }
-raikiri-net          = { version = "0.0.17", path = "./crates/raikiri-net" }
-raikiri-dom          = { version = "0.0.17", path = "./crates/raikiri-dom" }
-raikiri-html         = { version = "0.0.17", path = "./crates/raikiri-html" }
-raikiri-paint        = { version = "0.0.17", path = "./crates/raikiri-paint" }
-raikiri              = { version = "0.0.17", path = "./crates/raikiri" }
-raikiri-wpt          = { version = "0.0.17", path = "./crates/raikiri-wpt" }
-raikiri-vrt          = { version = "0.0.17", path = "./crates/raikiri-vrt" }
-raikiri-js           = { version = "0.0.17", path = "./crates/raikiri-js" }
+raikiri-traits       = { version = "0.0.24", path = "./crates/raikiri-traits" }
+raikiri-svg          = { version = "0.0.24", path = "./crates/raikiri-svg" }
+raikiri-style        = { version = "0.0.24", path = "./crates/raikiri-style" }
+raikiri-layout-geometry = { version = "0.0.24", path = "./crates/raikiri-layout-geometry" }
+raikiri-layout-style = { version = "0.0.24", path = "./crates/raikiri-layout-style" }
+raikiri-net          = { version = "0.0.24", path = "./crates/raikiri-net" }
+raikiri-dom          = { version = "0.0.24", path = "./crates/raikiri-dom" }
+raikiri-html         = { version = "0.0.24", path = "./crates/raikiri-html" }
+raikiri-paint        = { version = "0.0.24", path = "./crates/raikiri-paint" }
+raikiri              = { version = "0.0.24", path = "./crates/raikiri" }
+raikiri-js           = { version = "0.0.24", path = "./crates/raikiri-js" }
 
 # ── Servo (cssparser + selectors) ──────────────────────────────────────
 cssparser = "0.37"
@@ -68,7 +66,7 @@ taffy = { version = "=0.15.1", default-features = false, features = [
 
 # ── Text (shodo) ───────────────────────────────────────────────────────
 # Exact pin: the 0.0.x line may change its public API in any release.
-shodo  = { version = "=0.0.54", default-features = false, features = ["system-fonts"] }
+shodo  = { version = "=0.0.69", default-features = false, features = ["system-fonts"] }
 skrifa = "0.50"
 # Script of a character, for choosing a fallback face for SVG text. Already
 # in the build graph through usvg's text support.
@@ -84,6 +82,7 @@ bytes      = "1"
 rustc-hash = "2.1"
 smol_str   = "0.3"
 stacker    = "0.1.24"
+percent-encoding = "2.3"
 url        = "2.5"
 
 # ── HTTP client (raikiri-net's SSRF-hardened NetworkProvider) ──────────
@@ -94,17 +93,25 @@ url        = "2.5"
 # doc comment). A caret requirement here could silently pick up a breaking
 # change to that surface.
 #
-# `default-features = ["rustls", "gzip"]` is kept: `rustls` is required for
-# `https://` fetches (the overwhelming majority of real resource URLs) and
-# `gzip` for real-world compressed CSS/font/image responses. `rustls`'s
-# default crypto provider (`ring`) has a `[build-dependencies] cc` edge —
-# checked via `cargo tree -e normal,build` against this exact pin — so this
+# `rustls` is required for `https://` fetches (the overwhelming majority of
+# real resource URLs) and `gzip` for real-world compressed CSS/font/image
+# responses. ureq's own `rustls` feature bundles the `aws-lc-rs` crypto
+# provider, which builds a C library with CMake, so ureq takes
+# `rustls-no-provider` and raikiri-net hands its agents `ring`'s provider
+# (the `rustls` entry below). `ring` has a `[build-dependencies] cc` edge —
+# checked via `cargo tree -e normal,build` with these two entries — so this
 # is a real Non-Pure-Rust build-graph edge (walls.md wall 7's "add a Non-Pure-Rust
 # dependency" trigger category). It does not fire the wasm32 half of that
 # trigger ("no WASM support and no alternative") because this dependency is `optional
 # = true` behind raikiri-net's non-default `http-ureq` feature and is never
 # part of a wasm32-unknown-unknown build of this crate's default features.
-ureq = "=3.4.2"
+ureq = { version = "=3.6.0", default-features = false, features = [
+    "rustls-no-provider",
+    "rustls-webpki-roots",
+    "gzip",
+] }
+# The crypto provider of ureq's TLS connections (see `ureq` above).
+rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
 
 # ── Image decode (Pure Rust) ────────────────────────────────────────────
 # raikiri-net's ImageResolver decodes fetched or data: <img> bytes to raw
@@ -233,7 +240,9 @@ unsafe_code = "deny"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
-# Extend as needed after M1. Keep this empty in M0 to focus on resolver="3" behavior.
+# Pixel operations consume slices. Keep chunks_exact iterators without
+# converting every row into arrays and discarding a separate remainder.
+chunks_exact_to_as_chunks = "allow"
 
 [profile.dev]
 # Keep backtrace locations while reducing build time and disk usage.

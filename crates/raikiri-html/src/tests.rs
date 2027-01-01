@@ -3868,10 +3868,83 @@ fn minimal_ua_css_covers_required_display_block_selectors() {
 }
 
 #[test]
-fn parse_injects_default_ua_stylesheet_into_document() {
+fn only_full_quirks_resets_inherited_table_styles() {
+    use raikiri_traits::QuirksMode;
+
+    let initial = raikiri_style::ComputedValues::initial();
+    for (doctype, mode) in [
+        ("", QuirksMode::Quirks),
+        ("<!doctype html>", QuirksMode::NoQuirks),
+        (
+            r#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
+                "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">"#,
+            QuirksMode::LimitedQuirks,
+        ),
+    ] {
+        let html = format!(
+            r#"{doctype}<style>body {{
+                font-weight: bold; font-style: italic; font-size: 20px; line-height: 1.6;
+                font-variant-caps: small-caps; font-variant-ligatures: none;
+                font-variant-position: super; font-variant-numeric: oldstyle-nums;
+                font-variant-east-asian: full-width; font-variant-emoji: text;
+                white-space: nowrap; text-align: right;
+            }}</style><table><tr><td>Invoice</td></tr></table>"#
+        );
+        let doc = parse(html.as_bytes(), &empty_options()).unwrap();
+        assert_eq!(doc.quirks_mode, mode);
+        let cascade = raikiri_style::cascade(&doc.dom, &build_rule_tree(&doc)).unwrap();
+        let style = |tag: &str| {
+            let id = find_first_by_tag(&doc.dom, tag).unwrap();
+            &cascade.computed[id.0 as usize]
+        };
+        let body = style("body");
+        let expected = if mode == QuirksMode::Quirks {
+            &initial
+        } else {
+            body
+        };
+        let table = style("table");
+        assert_eq!(table.font_size.px(), expected.font_size.px());
+        assert_eq!(table.line_height, expected.line_height);
+        assert_eq!(style("td").line_height, expected.line_height);
+        assert_eq!(table.font_weight, expected.font_weight);
+        assert_eq!(table.font_style, expected.font_style);
+        assert_eq!(table.font_variant_caps, expected.font_variant_caps);
+        assert_eq!(
+            table.font_variant_ligatures,
+            expected.font_variant_ligatures
+        );
+        assert_eq!(table.font_variant_position, expected.font_variant_position);
+        assert_eq!(table.font_variant_numeric, expected.font_variant_numeric);
+        assert_eq!(
+            table.font_variant_east_asian,
+            expected.font_variant_east_asian
+        );
+        assert_eq!(table.font_variant_emoji, expected.font_variant_emoji);
+        assert_eq!(table.white_space, expected.white_space);
+        assert_eq!(table.text_align, expected.text_align);
+    }
+}
+
+#[test]
+fn author_table_style_wins_in_full_quirks() {
+    let html = b"<style>table {font-size: 24px; line-height: 2}</style><table><tr><td>x";
+    let doc = parse(&html[..], &empty_options()).unwrap();
+    let cascade = raikiri_style::cascade(&doc.dom, &build_rule_tree(&doc)).unwrap();
+    let cell = find_first_by_tag(&doc.dom, "td").unwrap();
+    let style = &cascade.computed[cell.0 as usize];
+    assert_eq!(style.font_size.px(), 24.0);
+    assert_eq!(
+        style.line_height,
+        raikiri_style::ComputedLineHeight::Number(2.0)
+    );
+}
+
+#[test]
+fn standards_mode_injects_only_the_common_ua_stylesheet() {
     use raikiri_traits::StylesheetKind;
 
-    let html = b"<html><body><p>Hi</p></body></html>";
+    let html = b"<!doctype html><html><body><p>Hi</p></body></html>";
     let opts = empty_options();
     let doc = parse(&html[..], &opts).expect("parse ok");
 
@@ -4067,6 +4140,46 @@ fn heading_ua_rules_set_weight_size_and_block_margins_per_level() {
         (cv.font_size.px() - 32.0).abs() < 1e-3,
         "the size still comes from the UA rule"
     );
+}
+
+#[test]
+fn description_list_ua_defaults_respect_nesting_and_author_styles() {
+    use raikiri_style::{ComputedLengthPercentageOrAuto::Px, DisplayValue, Origin};
+
+    for (html, block_margin, indent, display) in [
+        (
+            r#"<!doctype html><dl style="font-size:20px"><dt>Term</dt>
+               <dd>Definition<ul><li>Item</li></ul></dd></dl>"#,
+            20.0,
+            40.0,
+            DisplayValue::Block,
+        ),
+        (
+            r#"<!doctype html><ol><li><dl><dt>Term</dt>
+               <dd style="display:inline;margin-left:0"><ul><li>Item</li></ul></dd>
+               </dl></li></ol>"#,
+            0.0,
+            0.0,
+            DisplayValue::Inline,
+        ),
+    ] {
+        let doc = parse(html.as_bytes(), &empty_options()).unwrap();
+        let mut tree = raikiri_style::build_rule_tree(&doc.dom);
+        tree.add_stylesheet(MINIMAL_UA_CSS, Origin::UserAgent);
+        let cascade = raikiri_style::cascade(&doc.dom, &tree).unwrap();
+        let style = |tag: &str| {
+            let id = find_first_by_tag(&doc.dom, tag).unwrap();
+            &cascade.computed[id.0 as usize]
+        };
+        assert_eq!(style("dl").display, DisplayValue::Block);
+        assert_eq!(style("dt").display, DisplayValue::Block);
+        assert_eq!(style("dd").display, display);
+        assert_eq!(style("dl").margin.top, Px(block_margin));
+        assert_eq!(style("dl").margin.bottom, Px(block_margin));
+        assert_eq!(style("dd").margin.left, Px(indent));
+        assert_eq!(style("ul").margin.top, Px(0.0));
+        assert_eq!(style("ul").margin.bottom, Px(0.0));
+    }
 }
 
 #[test]

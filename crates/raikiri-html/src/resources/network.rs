@@ -143,20 +143,6 @@ impl ResourceNetworkProvider<'_> {
         Ok(())
     }
 
-    fn check_response_size(&self, request: &Request, actual: u64) -> Result<(), NetworkError> {
-        if let Some(limit) = self.byte_limit(request.kind)
-            && actual > limit
-        {
-            return Err(Self::violation(
-                request,
-                &request.url,
-                ViolationType::FetchTooLarge { limit, actual },
-                "resource response exceeded its byte limit",
-            ));
-        }
-        Ok(())
-    }
-
     fn check_response_mime(
         &self,
         request: &Request,
@@ -196,30 +182,79 @@ impl ResourceNetworkProvider<'_> {
         Ok(())
     }
 
-    /// Adds `actual` bytes to the budget shared by every fetch of this
-    /// document, streaming layout, or SVG picture source, unless that would
-    /// pass the aggregate limit.
-    fn charge_aggregate_budget(&self, request: &Request, actual: u64) -> Result<(), NetworkError> {
-        let mut used = self
-            .budget
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let total = used.saturating_add(actual);
-        if let Some(limit) = self.limits.max_aggregate_resource_bytes
-            && total > limit
+    // Reserve before calling out. Never hold the ledger across a provider
+    // or policy callback. In-flight reservations share the inline image ledger.
+    fn fetch_bounded(&self, request: &mut Request) -> Result<FetchedResource, NetworkError> {
+        let per_request = min_limit(request.max_response_bytes, self.byte_limit(request.kind));
+        let aggregate = self.limits.max_aggregate_resource_bytes;
+        let reservation = if let Some(limit) = aggregate {
+            let mut used = self
+                .budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let remaining = limit.saturating_sub(*used);
+            if remaining == 0 {
+                return Err(Self::violation(
+                    request,
+                    &request.url,
+                    ViolationType::FetchTooLarge {
+                        limit,
+                        actual: limit.saturating_add(1),
+                    },
+                    AGGREGATE_REFUSAL,
+                ));
+            }
+            let reserved = remaining.min(per_request.unwrap_or(u64::MAX));
+            *used += reserved;
+            Some(reserved)
+        } else {
+            None
+        };
+        request.max_response_bytes = reservation.or(per_request);
+        let result = self.fetch_checked_hops(request);
+        // A provider that stopped at its cap has already consumed that many
+        // bytes. A provider ignoring the hint still pays for the whole body,
+        // including bodies later rejected for their type or size.
+        let actual = match &result {
+            Ok(body) => body.bytes.len() as u64,
+            Err(NetworkError::PolicyViolation(v)) => match v.violation_type {
+                ViolationType::FetchTooLarge { actual, limit } => {
+                    actual.max(limit.saturating_add(1))
+                }
+                _ => 0,
+            },
+            Err(_) => 0,
+        };
+        if let (Some(limit), Some(reserved)) = (aggregate, reservation) {
+            let mut used = self
+                .budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let total = (*used - reserved).saturating_add(actual);
+            *used = total;
+            if total > limit {
+                return Err(Self::violation(
+                    request,
+                    &request.url,
+                    ViolationType::FetchTooLarge {
+                        limit,
+                        actual: total,
+                    },
+                    AGGREGATE_REFUSAL,
+                ));
+            }
+        }
+        if let Some(limit) = per_request
+            && actual > limit
         {
             return Err(Self::violation(
                 request,
                 &request.url,
-                ViolationType::FetchTooLarge {
-                    limit,
-                    actual: total,
-                },
-                AGGREGATE_REFUSAL,
+                ViolationType::FetchTooLarge { limit, actual },
+                "resource response exceeded its byte limit",
             ));
         }
-        *used = total;
-        Ok(())
+        result
     }
 
     fn byte_limit(&self, kind: ResourceKind) -> Option<u64> {
@@ -231,13 +266,10 @@ impl ResourceNetworkProvider<'_> {
 }
 
 impl NetworkProvider for ResourceNetworkProvider<'_> {
-    fn fetch_one_hop(&self, request: Request) -> Result<FetchOutcome, NetworkError> {
+    fn fetch_one_hop(&self, mut request: Request) -> Result<FetchOutcome, NetworkError> {
         self.check_url_policy(&request, &request.url)?;
-        let fetched = self.fetch_checked_hops(&request)?;
-        let actual = fetched.bytes.len() as u64;
-        self.check_response_size(&request, actual)?;
+        let fetched = self.fetch_bounded(&mut request)?;
         self.check_response_mime(&request, &fetched)?;
-        self.charge_aggregate_budget(&request, actual)?;
         Ok(FetchOutcome::Body(fetched))
     }
 

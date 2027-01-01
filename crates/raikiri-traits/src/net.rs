@@ -95,82 +95,130 @@ pub fn fetch_with_policy(
     request: Request,
     policy: &dyn ResourcePolicy,
 ) -> Result<FetchedResource, NetworkError> {
-    let kind = request.kind;
-    let refuse = |url: &Url, violation_type: ViolationType, details: &str| {
-        NetworkError::PolicyViolation(Box::new(PolicyViolation::new(
+    fetch_recorded(network, request, Some(policy)).map(|(body, _)| body)
+}
+
+/// Authorization inputs retained with a cache entry, without its body.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct FetchRecord {
+    redirects: Vec<Url>,
+    content_type: Option<String>,
+    bytes: u64,
+}
+
+impl FetchRecord {
+    /// Charge redirect URLs and MIME storage beyond the fixed 64-byte
+    /// allowance per entry. The cache bounds entry count separately.
+    pub fn extra_bytes(&self) -> u64 {
+        let mime = self.content_type.as_ref().map_or(0, String::len);
+        self.redirects
+            .iter()
+            .map(|url| url.as_str().len() as u64)
+            .sum::<u64>()
+            .saturating_add(mime.saturating_sub(64) as u64)
+    }
+
+    /// Recheck the original request and every destination under today's policy.
+    pub fn check(
+        &self,
+        request: &Request,
+        policy: &dyn ResourcePolicy,
+    ) -> Result<(), NetworkError> {
+        let mut from = &request.url;
+        check_destination(request.kind, policy, from, None)?;
+        for (index, to) in self.redirects.iter().enumerate() {
+            check_destination(request.kind, policy, to, Some((from, index as u32 + 1)))?;
+            from = to;
+        }
+        check_body(
+            request.kind,
+            policy,
+            from,
+            self.bytes,
+            self.content_type.as_deref(),
+        )
+    }
+}
+
+fn refusal(
+    kind: ResourceKind,
+    url: &Url,
+    violation_type: ViolationType,
+    details: &str,
+) -> NetworkError {
+    NetworkError::PolicyViolation(Box::new(PolicyViolation::new(
+        kind,
+        url.clone(),
+        violation_type,
+        details.to_owned(),
+    )))
+}
+
+fn check_destination(
+    kind: ResourceKind,
+    policy: &dyn ResourcePolicy,
+    url: &Url,
+    redirect: Option<(&Url, u32)>,
+) -> Result<(), NetworkError> {
+    if let Some((from, hop)) = redirect
+        && (hop > policy.max_redirect_hops(kind).min(MAX_AUTO_REDIRECT_HOPS)
+            || !policy.allow_redirect(from, url, hop))
+    {
+        return Err(refusal(
             kind,
-            url.clone(),
-            violation_type,
-            details.to_owned(),
-        )))
-    };
-    let check_url = |url: &Url| {
-        if !policy.is_scheme_allowed(url.scheme(), kind) {
-            Err(refuse(
-                url,
-                ViolationType::SchemeNotAllowed,
-                "resource URL scheme is denied by policy",
-            ))
-        } else if !policy.is_host_allowed(url.host_str().unwrap_or(""), kind) {
-            Err(refuse(
-                url,
-                ViolationType::HostNotAllowed,
-                "resource URL host is denied by policy",
-            ))
-        } else {
-            Ok(())
-        }
-    };
-    check_url(&request.url)?;
-    let mut current = request;
-    let mut hop = 0u32;
-    let fetched = loop {
-        match network.fetch_one_hop(current.clone())? {
-            FetchOutcome::Body(fetched) => break fetched,
-            FetchOutcome::Redirect { location, status } => {
-                let next = current
-                    .redirected(location.clone(), status)
-                    .map_err(|error| {
-                        refuse(&location, ViolationType::RedirectDenied, &error.to_string())
-                    })?;
-                if hop >= policy.max_redirect_hops(kind).min(MAX_AUTO_REDIRECT_HOPS)
-                    || !policy.allow_redirect(&current.url, &location, hop + 1)
-                {
-                    return Err(refuse(
-                        &location,
-                        ViolationType::RedirectDenied,
-                        "resource redirect is denied by policy",
-                    ));
-                }
-                hop += 1;
-                check_url(&location)?;
-                current = next;
-            }
-        }
-    };
-    let actual = fetched.bytes.len() as u64;
+            url,
+            ViolationType::RedirectDenied,
+            "resource redirect is denied by policy",
+        ));
+    }
+    if !policy.is_scheme_allowed(url.scheme(), kind) {
+        Err(refusal(
+            kind,
+            url,
+            ViolationType::SchemeNotAllowed,
+            "resource URL scheme is denied by policy",
+        ))
+    } else if !policy.is_host_allowed(url.host_str().unwrap_or(""), kind) {
+        Err(refusal(
+            kind,
+            url,
+            ViolationType::HostNotAllowed,
+            "resource URL host is denied by policy",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn check_body(
+    kind: ResourceKind,
+    policy: &dyn ResourcePolicy,
+    url: &Url,
+    actual: u64,
+    content_type: Option<&str>,
+) -> Result<(), NetworkError> {
     if let Some(limit) = policy.max_fetch_bytes(kind)
         && actual > limit
     {
-        return Err(refuse(
-            &current.url,
+        return Err(refusal(
+            kind,
+            url,
             ViolationType::FetchTooLarge { limit, actual },
             "resource response exceeded its byte limit",
         ));
     }
     let allowed = policy.allowed_mime_types(kind);
     if !allowed.is_empty() {
-        let mime = fetched
-            .content_type
-            .as_deref()
-            .map_or("", |value| value.split(';').next().unwrap_or("").trim());
+        let mime = content_type.unwrap_or("");
         if !allowed
             .iter()
             .any(|candidate| candidate.eq_ignore_ascii_case(mime))
         {
             let mime = if mime.is_empty() { "<missing>" } else { mime };
-            return Err(refuse(
-                &current.url,
+            return Err(refusal(
+                kind,
+                url,
                 ViolationType::MimeNotAllowed {
                     mime: mime.to_owned(),
                 },
@@ -178,7 +226,89 @@ pub fn fetch_with_policy(
             ));
         }
     }
-    Ok(fetched)
+    Ok(())
+}
+
+/// Follow redirects while retaining the authorization inputs for cache hits.
+#[doc(hidden)]
+pub fn fetch_recorded(
+    network: &(impl NetworkProvider + ?Sized),
+    mut request: Request,
+    policy: Option<&dyn ResourcePolicy>,
+) -> Result<(FetchedResource, FetchRecord), NetworkError> {
+    let kind = request.kind;
+    if let Some(policy) = policy {
+        check_destination(kind, policy, &request.url, None)?;
+        if let Some(limit) = policy.max_fetch_bytes(kind) {
+            request.max_response_bytes =
+                Some(limit.min(request.max_response_bytes.unwrap_or(u64::MAX)));
+        }
+    }
+    let mut redirects = Vec::new();
+    let fetched = loop {
+        match network.fetch_one_hop(request.clone())? {
+            FetchOutcome::Body(body) => break body,
+            FetchOutcome::Redirect { location, status } => {
+                let next = request
+                    .redirected(location.clone(), status)
+                    .map_err(|error| {
+                        NetworkError::PolicyViolation(Box::new(PolicyViolation::new(
+                            kind,
+                            location.clone(),
+                            ViolationType::RedirectDenied,
+                            error.to_string(),
+                        )))
+                    })?;
+                if let Some(policy) = policy {
+                    check_destination(
+                        kind,
+                        policy,
+                        &location,
+                        Some((&request.url, redirects.len() as u32 + 1)),
+                    )?;
+                } else if redirects.len() >= MAX_AUTO_REDIRECT_HOPS as usize {
+                    return Err(NetworkError::Other("too many redirects".to_owned()));
+                }
+                redirects.push(location);
+                request = next;
+            }
+        }
+    };
+    // HTTP response URIs omit fragments. Only a different resource
+    // counts as an implicit hop. Explicit redirects were checked above.
+    if fetched.final_url[..url::Position::AfterQuery] != request.url[..url::Position::AfterQuery] {
+        if let Some(policy) = policy {
+            check_destination(
+                kind,
+                policy,
+                &fetched.final_url,
+                Some((&request.url, redirects.len() as u32 + 1)),
+            )?;
+        }
+        redirects.push(fetched.final_url.clone());
+    }
+    let bytes = fetched.bytes.len() as u64;
+    let content_type = fetched
+        .content_type
+        .as_deref()
+        .map(|s| s.split(';').next().unwrap_or("").trim().to_owned());
+    if let Some(policy) = policy {
+        check_body(
+            kind,
+            policy,
+            &fetched.final_url,
+            bytes,
+            content_type.as_deref(),
+        )?;
+    }
+    Ok((
+        fetched,
+        FetchRecord {
+            redirects,
+            content_type,
+            bytes,
+        },
+    ))
 }
 
 /// Outcome of [`NetworkProvider::fetch_one_hop`].
@@ -221,6 +351,9 @@ pub struct Request {
     pub signal: Option<AbortSignal>,
     /// Raikiri addition: purpose of the fetch (blitz uses doc_id; raikiri uses context).
     pub kind: ResourceKind,
+    /// Maximum decoded response body bytes to buffer at the provider.
+    /// Providers should stop reading at the first excess byte.
+    pub max_response_bytes: Option<u64>,
 }
 
 impl Request {
@@ -233,6 +366,7 @@ impl Request {
             headers: HeaderMap::new(),
             body: Body::Empty,
             signal: None,
+            max_response_bytes: None,
             kind,
         }
     }

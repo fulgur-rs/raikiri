@@ -146,6 +146,75 @@ fn a_vertical_paragraph_continues_at_the_height_of_later_pages() {
 }
 
 #[test]
+fn a_vertical_body_cannot_restart_the_document_after_a_narrow_page() {
+    // The 224px body fits on the first page. After the first 32px article
+    // the remaining 192px can extend 2px beyond the next 190px page.
+    assert_alternating_article_pages("writing-mode:vertical-rl", 16.0, 7);
+}
+
+#[test]
+fn a_negative_body_margin_cannot_leave_sideways_text_below_the_page() {
+    // Restarting at the body can silently reuse a 171px inline size on
+    // the 150px pages, putting the bottom-to-top runs outside the sheet.
+    // Give that retry room to finish so the test also checks placement.
+    assert_alternating_article_pages("writing-mode:sideways-lr;margin-block-start:-1px", 15.0, 64);
+}
+
+fn assert_alternating_article_pages(body_style: &str, first_width: f32, limit: u32) {
+    let articles: String = (0..7)
+        .map(|i| format!("<article><h2>A{i}</h2><p>B{i}</p></article>"))
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:240px 150px;margin:0}}\
+         @page:left{{size:190px 171px}}body,h2,p{{margin:0;font:12px/16px Ahem}}\
+         body{{{body_style}}}div{{display:flow-root}}\
+         article+article{{break-before:page}}</style><div>{articles}</div>"
+    );
+    let out = run_with_page_limit(&html, limit);
+    assert_eq!(out.slices.len(), 7);
+    for page in 0..7 {
+        let (doc, cascade) = out.layout_for_page(page);
+        let runs = doc.page_text_runs(cascade, page);
+        let words: Vec<_> = runs.iter().map(|r| r.text.to_owned()).collect();
+        assert_eq!(words, [format!("A{page}"), format!("B{page}")]);
+        let height = if page % 2 == 0 { 150.0 } else { 171.0 };
+        for run in runs {
+            assert!(
+                (0.0..=height).contains(&run.origin.1),
+                "page {page} at {:?}",
+                run.origin
+            );
+        }
+        // A negative start margin clips only the very first column.
+        let width = if page == 0 { first_width } else { 16.0 };
+        assert_eq!(text_sizes(&out, page), [(width, height), (16.0, height)]);
+    }
+}
+
+#[test]
+fn the_body_overhang_is_still_projected_when_no_further_width_changes() {
+    let html = format!(
+        "<!doctype html><style>@page{{size:190px 171px;margin:0}}\
+         @page:first{{size:240px 150px}}body,h2,p{{margin:0;font:12px/16px Ahem}}\
+         body{{writing-mode:vertical-rl}}div{{display:flow-root}}\
+         article+article{{break-before:page}}</style><div>{}</div>",
+        "<article><h2>A</h2><p>B</p></article>".repeat(7)
+    );
+    let out = run_with_page_limit(&html, 7);
+    assert_eq!(out.slices.len(), 7);
+    let (doc, cascade) = out.layout_for_page(2);
+    let body = raikiri_dom::paint_rules::find_paint_root(doc).unwrap();
+    let overhang = doc
+        .page_fragments(2)
+        .find(|f| f.node().0 as usize == body)
+        .unwrap();
+    assert_eq!(overhang.rect().width, 2.0);
+    let start = doc.page_start(cascade, 2).unwrap();
+    let node = doc.get_node(start.token.node()).unwrap();
+    assert_eq!(node.tag_name(), Some("article"));
+}
+
+#[test]
 fn a_vertical_page_start_after_a_percentage_width_box_is_measured_in_the_page_area() {
     // A definite 160px body makes the box 80px wide, leaving eight lines
     // on page 0 for 24 words. The other 76 take eleven 360px lines. The
@@ -199,6 +268,48 @@ fn pages_of_one_width_keep_a_single_layout() {
         .flatten()
         .collect();
     assert_eq!(all, expected);
+}
+
+#[test]
+fn alternating_widths_reuse_whole_paragraphs_inside_articles() {
+    let articles: String = (0..16)
+        .map(|i| {
+            format!("<article><p>Job {i}</p><p>Line item <strong>{i}</strong> pieces</p></article>")
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page {{size: 240px 160px; margin: 10px}}\
+         @page:left {{margin-right: 60px}} body {{margin:0}}\
+         p {{font:10px/14px Ahem; margin:4px 0}} strong {{color:green}}\
+         article+article {{break-before:page}}</style><body>{articles}"
+    );
+    #[cfg(feature = "rendering-diagnostics")]
+    let (out, work) = crate::rendering_diagnostics::measure(|| run(&html));
+    #[cfg(not(feature = "rendering-diagnostics"))]
+    let out = run(&html);
+
+    assert_eq!(out.slices.len(), 16);
+    assert_eq!(out.continuations.len(), 15);
+    assert!(
+        out.continuations
+            .iter()
+            .all(|copy| copy.document.is_continuation_window())
+    );
+    for page in 0..16 {
+        let number = page.to_string();
+        let mut expected = vec![vec!["Job", &number], vec!["Line", "item", &number]];
+        let width = if page % 2 == 0 {
+            expected[1].push("pieces");
+            220.0
+        } else {
+            expected.push(vec!["pieces"]);
+            170.0
+        };
+        assert_eq!(page_lines(&out, page), expected);
+        assert_eq!(out.geometries[page as usize].content_box.width, width);
+    }
+    #[cfg(feature = "rendering-diagnostics")]
+    assert_eq!(work.layout.paragraphs, 32);
 }
 
 #[test]
@@ -327,16 +438,53 @@ fn narrower_later_pages_count_toward_the_page_limit() {
         </style><p>{}</p>",
         words(200).join(" ")
     );
+    assert_page_limit_exceeded(&html, 2);
+}
+
+#[test]
+fn a_short_last_page_cannot_hide_overflow_after_the_width_changes() {
+    // Each word after the cover and any named page occupies one line.
+    // Successive pages hold five and twenty lines. A larger page budget
+    // must leave every word on the same page.
+    let intro = "<div style='break-after:page'>open</div><div style='page:intro'>intro</div>";
+    for (prefix, first, count, pages) in [("", 1, 100, 9), ("", 1, 180, 16), (intro, 3, 180, 18)] {
+        let expected = words(count);
+        let html = format!(
+            "<style>@page {{size:50px 200px; margin:0}}\
+             @page:left {{size:50px 50px}} @page:first {{size:500px 200px}}\
+             @page intro {{size:50px 60px}}\
+             body,p,div {{margin:0; font:10px/10px Ahem}} p {{orphans:1; widows:1}}\
+             </style><div style='height:30px;break-after:page'>cover</div>{prefix}<p>{}</p>",
+            expected.join(" ")
+        );
+        for limit in [pages + 5, pages] {
+            let PipelineRun::Completed(out) = layout_with_page_limit(&html, limit).unwrap() else {
+                panic!("expected a completed layout");
+            };
+            assert_eq!(out.slices.len(), pages as usize);
+            let mut actual = Vec::new();
+            for index in first..pages {
+                let lines = page_lines(&out, index);
+                assert_eq!(lines.len(), if index % 2 == 1 { 5 } else { 20 });
+                actual.extend(lines.into_iter().flatten());
+            }
+            assert_eq!(actual, expected);
+        }
+        assert_page_limit_exceeded(&html, pages - 1);
+    }
+}
+
+fn layout_with_page_limit(html: &str, limit: u32) -> Result<PipelineRun, RenderError> {
     let resources = RenderResources::new().fonts(super::ahem_fonts());
     let config = LayoutConfig::builder()
         .limits(
             raikiri_traits::RenderLimits::builder()
-                .max_document_pages(Some(2))
+                .max_document_pages(Some(limit))
                 .build(),
         )
         .build();
-    let result = run_pipeline(
-        &parse(&html),
+    run_pipeline(
+        &parse(html),
         PageDefaults::default(),
         &config,
         PipelineInputs {
@@ -347,14 +495,18 @@ fn narrower_later_pages_count_toward_the_page_limit() {
             resume: None,
             shared_fetches: None,
         },
-    );
+    )
+}
+
+fn assert_page_limit_exceeded(html: &str, limit: u32) {
+    let result = layout_with_page_limit(html, limit);
     assert!(matches!(
         result,
         Err(RenderError::LimitExceeded {
             kind: raikiri_traits::LimitKind::Pages,
-            limit: 2,
-            actual: 3,
-        })
+            limit: cap,
+            actual,
+        }) if cap == u64::from(limit) && actual == u64::from(limit) + 1
     ));
 }
 
@@ -959,4 +1111,33 @@ fn relayouts_resolve_the_geometry_of_their_own_pages_only() {
         super::super::page_layout::RESOLVED_FIRST_PAGES.with(std::cell::Cell::get),
         0
     );
+}
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_distinguishes_geometry_and_measurement_retries() {
+    use crate::render::continuation::LEAVE_CONTENT_OUT;
+    // Keep the growing paragraph in the copy so it exceeds the measuring page limit.
+    let previous = LEAVE_CONTENT_OUT.replace(false);
+    let (out, work) =
+        crate::rendering_diagnostics::measure(|| run_with_page_limit(&growing_paragraph(120), 2));
+    LEAVE_CONTENT_OUT.set(previous);
+    assert_eq!(out.slices.len(), 2);
+    assert!(work.retries.geometry_changed > 0);
+    assert!(work.retries.measure_limit > 0);
+}
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_a_float_moved_to_the_next_page() {
+    let (_, work) = crate::rendering_diagnostics::measure(|| {
+        run(
+            "<style>@page{size:200px 100px;margin:0} body{margin:0}</style>\
+            <div style='height:60px'></div>\
+            <div style='float:left;width:50px;height:60px;break-inside:avoid'></div>text",
+        )
+    });
+    assert!(work.layout.float_retries > 0);
+    assert_eq!(work.layout.pagination_retries, work.layout.float_retries);
+    assert_eq!(work.layout.column_retries, 0);
 }

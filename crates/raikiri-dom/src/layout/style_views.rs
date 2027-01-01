@@ -1,5 +1,5 @@
 use rustc_hash::FxHashMap as HashMap;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 
 use super::box_style_data::{BoxStyleData, LayoutBase, PreparedStamp, recipes};
@@ -12,7 +12,7 @@ use raikiri_layout_style::values::{
     Dimension, Direction as LayoutDirection, LengthPercentageAuto, Position,
 };
 use raikiri_layout_style::{
-    LayoutStyleView, OwnedPropertyOverride, PercentBasis, PreparedData, PreparedStyle,
+    BoxStyle, LayoutStyleView, OwnedPropertyOverride, PercentBasis, PreparedData, PreparedStyle,
     StyleMetadata, ViewContext,
 };
 use raikiri_style::{CascadeResult, ComputedValues};
@@ -68,23 +68,23 @@ impl BlockAxis<'_> {
     }
 
     pub(crate) fn height(&self) -> Dimension {
-        self.read(|facts| facts.height, |style| style.size().height)
+        self.read(|facts| facts.height, |style| style.height())
     }
 
     pub(crate) fn min_height(&self) -> LengthPercentageAuto {
-        self.read(|facts| facts.min_height, |style| style.min_size().height)
+        self.read(|facts| facts.min_height, |style| style.min_height())
     }
 
     pub(crate) fn max_height(&self) -> LengthPercentageAuto {
-        self.read(|facts| facts.max_height, |style| style.max_size().height)
+        self.read(|facts| facts.max_height, |style| style.max_height())
     }
 
     pub(crate) fn margin_top(&self) -> LengthPercentageAuto {
-        self.read(|facts| facts.margin.top, |style| style.margin().top)
+        self.read(|facts| facts.margin.top, |style| style.margin_top())
     }
 
     pub(crate) fn margin_bottom(&self) -> LengthPercentageAuto {
-        self.read(|facts| facts.margin.bottom, |style| style.margin().bottom)
+        self.read(|facts| facts.margin.bottom, |style| style.margin_bottom())
     }
 
     pub(crate) fn aspect_ratio(&self) -> Option<f32> {
@@ -97,12 +97,50 @@ pub(crate) struct PreparedBox<'a> {
     context: ViewContext,
     /// The reduced physical style of the box, filled by the first read that no
     /// override and no percentage basis touches. It dies with the preparation.
-    physical: OnceCell<Box<raikiri_layout_style::BoxStyle>>,
+    physical: OnceCell<Box<BoxStyle>>,
+}
+
+// Every preparation visits all source nodes in arena order. Only generated
+// boxes need a lookup by their separate, potentially sparse keys.
+#[derive(Default)]
+struct PreparedBoxes<'a> {
+    source: Vec<PreparedBox<'a>>,
+    generated: HashMap<BoxKey, PreparedBox<'a>>,
+    // Adjacent cells and paragraphs often share their immutable inputs. Keep
+    // one unmodified reduction across boxes, even when their borders differ.
+    recent: RefCell<Option<(BoxKey, BoxStyle)>>,
+}
+
+impl<'a> PreparedBoxes<'a> {
+    fn clear(&mut self) {
+        self.source.clear();
+        self.generated.clear();
+        *self.recent.get_mut() = None;
+    }
+
+    fn get(&self, key: &BoxKey) -> Option<&PreparedBox<'a>> {
+        match key {
+            BoxKey::Source(index) => self.source.get(*index),
+            _ => self.generated.get(key),
+        }
+    }
+
+    fn get_mut(&mut self, key: &BoxKey) -> Option<&mut PreparedBox<'a>> {
+        match key {
+            BoxKey::Source(index) => self.source.get_mut(*index),
+            _ => self.generated.get_mut(key),
+        }
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &BoxKey) -> bool {
+        self.get(key).is_some()
+    }
 }
 
 pub(crate) struct StyleViews<'a> {
     cascade: &'a CascadeResult,
-    boxes: HashMap<BoxKey, PreparedBox<'a>>,
+    boxes: PreparedBoxes<'a>,
     // Primitives may retain snapshot handles after their frame has been popped.
     // Keep unique payloads across bridge replacement for the rest of the session.
     snapshot_calcs: HashMap<usize, Arc<raikiri_layout_style::AlignedCalc>>,
@@ -136,7 +174,7 @@ impl<'a> StyleViews<'a> {
     pub(crate) fn new(cascade: &'a CascadeResult) -> Self {
         Self {
             cascade,
-            boxes: HashMap::default(),
+            boxes: PreparedBoxes::default(),
             snapshot_calcs: HashMap::default(),
             prepared_publication: None,
             prepared_stamp: None,
@@ -146,47 +184,74 @@ impl<'a> StyleViews<'a> {
         }
     }
 
-    fn prepare(&mut self, doc: &mut Document, scoped: &ScopedOverrides) {
-        let keys = doc.nodes.layout_keys().collect();
-        self.prepare_keys(doc, keys, scoped);
+    // A validation covers exactly one immutable pair of values and bindings.
+    // Keep borrowed and recipe-owned values in separate lifetime domains.
+    fn same_inputs(&self, a: &BoxStyleData, b: &BoxStyleData) -> bool {
+        Arc::ptr_eq(&a.prepared, &b.prepared)
+            && match (&a.base, &b.base) {
+                (LayoutBase::Source(x), LayoutBase::Source(y)) => {
+                    std::ptr::eq(&self.cascade.computed[*x], &self.cascade.computed[*y])
+                }
+                (LayoutBase::Synthetic(x), LayoutBase::Synthetic(y)) => Arc::ptr_eq(x, y),
+                _ => false,
+            }
     }
 
-    fn prepare_keys(&mut self, doc: &mut Document, keys: Vec<usize>, scoped: &ScopedOverrides) {
+    fn prepare(&mut self, doc: &mut Document, scoped: &ScopedOverrides) {
         scoped.assert_inactive();
         doc.layout_cache_context.publish_metadata();
         doc.box_style_data.invalidate_metadata();
         self.prepared_stamp = None;
         self.prepare_foundations(doc);
-        let mut boxes = HashMap::with_capacity_and_hasher(keys.len(), Default::default());
-        for idx in keys {
+        self.boxes.clear();
+        self.boxes.source.reserve(doc.nodes.len());
+        // Text recipes often alternate with elements sharing a computed style.
+        let mut last_source = None::<(&BoxStyleData, usize)>;
+        let mut last_recipe = None::<(&BoxStyleData, usize)>;
+        for idx in doc.nodes.layout_keys() {
             let key = doc.nodes.box_key(idx).expect("prepared layout key exists");
             let record = doc
                 .box_style_data
                 .get(key)
                 .expect("box foundation is prepared");
-            let prepared = match &record.base {
-                LayoutBase::Source(source) => PreparedStyle::from_data(
-                    &self.cascade.computed[*source],
-                    record.metadata,
-                    record.prepared.clone(),
-                ),
-                LayoutBase::Synthetic(values) => PreparedStyle::from_shared_data(
-                    values.clone(),
-                    record.metadata,
-                    record.prepared.clone(),
-                ),
+            let last = match record.base {
+                LayoutBase::Source(_) => &mut last_source,
+                LayoutBase::Synthetic(_) => &mut last_recipe,
+            };
+            let prepared = if let Some((previous, index)) = *last
+                && self.same_inputs(previous, record)
+            {
+                let mut prepared = self.boxes.source[index].prepared.clone();
+                prepared.set_metadata(record.metadata);
+                prepared
+            } else {
+                match &record.base {
+                    LayoutBase::Source(source) => PreparedStyle::from_data(
+                        &self.cascade.computed[*source],
+                        record.metadata,
+                        record.prepared.clone(),
+                    ),
+                    LayoutBase::Synthetic(values) => PreparedStyle::from_shared_data(
+                        values.clone(),
+                        record.metadata,
+                        record.prepared.clone(),
+                    ),
+                }
+                .expect("foundation data is checked against the current computed values")
+            };
+            let entry = PreparedBox {
+                prepared,
+                context: ViewContext::default(),
+                physical: OnceCell::new(),
+            };
+            if let BoxKey::Source(index) = key {
+                debug_assert_eq!(index, self.boxes.source.len());
+                *last = Some((record, index));
+                self.boxes.source.push(entry);
+            } else {
+                self.boxes.generated.insert(key, entry);
             }
-            .expect("foundation data is checked against the current computed values");
-            boxes.insert(
-                key,
-                PreparedBox {
-                    prepared,
-                    context: ViewContext::default(),
-                    physical: OnceCell::new(),
-                },
-            );
         }
-        self.boxes = boxes;
         let stamp = doc.box_style_data.stamp();
         assert!(
             doc.box_style_data.finish_publication(stamp),
@@ -200,6 +265,8 @@ impl<'a> StyleViews<'a> {
         // Every live box needs a foundation even when Taffy never queries its view.
         // The range iterator owns indices; source values stay externally borrowed.
         let inline_boxes = metadata::inline_boxes(doc, self.cascade);
+        let mut last_empty: Option<&ComputedValues> = None;
+        let mut last_recipe = None;
         for idx in doc.nodes.layout_keys() {
             let key = doc.nodes.box_key(idx).expect("foundation key is live");
             if doc.box_style_data.get(key).is_none()
@@ -225,6 +292,7 @@ impl<'a> StyleViews<'a> {
             }
             match doc.box_style_data.get(key) {
                 Some(record) => {
+                    let is_recipe = record.recipe.is_some();
                     assert_eq!(
                         matches!(record.base, LayoutBase::Synthetic(_)),
                         record.recipe.is_some(),
@@ -264,6 +332,9 @@ impl<'a> StyleViews<'a> {
                             );
                         }
                     } else if let LayoutBase::Synthetic(values) = &record.base
+                        && !last_recipe
+                            .and_then(|old| doc.box_style_data.get(old))
+                            .is_some_and(|old| self.same_inputs(old, record))
                         && PreparedStyle::from_shared_data(
                             values.clone(),
                             record.metadata,
@@ -291,6 +362,9 @@ impl<'a> StyleViews<'a> {
                             },
                         );
                     }
+                    if is_recipe {
+                        last_recipe = Some(key);
+                    }
                 }
                 None => {
                     let BoxKey::Source(source) = key else {
@@ -309,7 +383,17 @@ impl<'a> StyleViews<'a> {
                         idx,
                         inline_boxes.get(idx).copied().unwrap_or(false),
                     );
-                    let prepared = self.prepare_data(doc, &self.cascade.computed[source]);
+                    // Only empty bindings can be reused across new boxes.
+                    let values = &self.cascade.computed[source];
+                    let prepared = if last_empty.is_some_and(|old| std::ptr::eq(old, values)) {
+                        recipes::empty_prepared_data()
+                    } else {
+                        let data = self.prepare_data(doc, values);
+                        if data.owners().len() == 0 {
+                            last_empty = Some(values);
+                        }
+                        data
+                    };
                     doc.box_style_data.insert(
                         key,
                         BoxStyleData {
@@ -484,6 +568,16 @@ impl LayoutSession<'_> {
         }
     }
 
+    /// The computed values of the source element a box is generated by, if
+    /// it is generated by one.
+    pub(crate) fn source_computed(&self, idx: usize) -> Option<&raikiri_style::ComputedValues> {
+        let key = self.nodes.box_key(idx)?;
+        let LayoutBase::Source(source) = self.box_style_data.get(key)?.base else {
+            return None;
+        };
+        self.style_views.cascade().computed.get(source)
+    }
+
     /// The authored height keyword retained by a source box, unless a pass
     /// or scoped override intentionally replaces its height. This reads
     /// metadata only; it does not resolve a preferred height.
@@ -508,36 +602,80 @@ impl LayoutSession<'_> {
         self.style_views.cascade().computed[source].height_keyword
     }
 
-    /// `reduce` applied to the box's physical style.
-    ///
-    /// Layout asks for the same reduction of a box on every pass over it. While
-    /// nothing overrides the box and its percentage basis is Taffy's, the
-    /// reduction depends only on the prepared style, so the first one is kept
-    /// until the next preparation.
+    /// Reduce a physical view, retaining the result for later sizing passes.
     pub(crate) fn reduced_physical_style(
         &self,
         idx: usize,
-        reduce: impl FnOnce(LayoutStyleView<'_>) -> raikiri_layout_style::BoxStyle,
-    ) -> raikiri_layout_style::BoxStyle {
-        let Some(prepared) = self.unmodified_box(idx) else {
-            return reduce(self.physical_style(idx));
-        };
-        self.assert_style_queries_allowed();
-        (**prepared
-            .physical
-            .get_or_init(|| Box::new(reduce(self.physical_style(idx)))))
-        .clone()
+        reduce: impl FnOnce(LayoutStyleView<'_>) -> BoxStyle,
+    ) -> BoxStyle {
+        self.reduce_box(idx, None, reduce)
     }
 
-    /// The prepared box when its physical style is the prepared style alone:
-    /// no pass or scoped override and no replaced percentage basis.
-    fn unmodified_box(&self, idx: usize) -> Option<&PreparedBox<'_>> {
-        let key = self.nodes.box_key(idx)?;
-        let prepared = self.style_views.boxes.get(&key)?;
-        (prepared.context.percent_basis == PercentBasis::Taffy
-            && self.document.box_style_data.get(key)?.pass.is_empty()
-            && self.scoped_overrides.entries(key).is_empty())
-        .then_some(prepared)
+    /// A block role can change the axes, the minimum width from a ratio, or
+    /// the percentage basis for the top and bottom padding and border.
+    pub(crate) fn reduced_block_style(
+        &self,
+        idx: usize,
+        view: LayoutStyleView<'_>,
+        reduce: impl FnOnce(LayoutStyleView<'_>) -> BoxStyle,
+    ) -> BoxStyle {
+        if !self.context.transposed_blocks.is_empty()
+            || view.context().ratio_edge_min_width.is_some()
+        {
+            return reduce(view);
+        }
+        self.reduce_box(idx, Some(view), reduce)
+    }
+
+    fn reduce_box(
+        &self,
+        idx: usize,
+        block: Option<LayoutStyleView<'_>>,
+        reduce: impl FnOnce(LayoutStyleView<'_>) -> BoxStyle,
+    ) -> BoxStyle {
+        self.assert_style_queries_allowed();
+        let (key, prepared, record) = self.prepared_box(idx);
+        let scoped = self.scoped_overrides.entries(key);
+        if prepared.context.percent_basis != PercentBasis::Taffy
+            || !record.pass.is_empty()
+            || !scoped.iter().all(OwnedPropertyOverride::is_physical_border)
+        {
+            return reduce(block.unwrap_or_else(|| self.physical_style(idx)));
+        }
+
+        let recent = &self.style_views.boxes.recent;
+        let mut style = if let Some(own) = prepared.physical.get() {
+            (**own).clone()
+        } else if let Some((previous, style)) = &*recent.borrow()
+            && let Some(previous) = self.document.box_style_data.get(*previous)
+            && previous.metadata == record.metadata
+            && self.style_views.same_inputs(previous, record)
+        {
+            style.clone()
+        } else {
+            // Only the prepared values and their calc owners may survive a
+            // scope. A block read or a border scope needs no per-box allocation.
+            let mut context = prepared.context;
+            context.claims_policy = raikiri_layout_style::ClaimsPolicy::Positioning;
+            let view = LayoutStyleView::with_owned_overrides(&prepared.prepared, context, &[], &[]);
+            let style = reduce(view);
+            if block.is_none() && scoped.is_empty() {
+                prepared.physical.get_or_init(|| Box::new(style.clone()));
+            }
+            *recent.borrow_mut() = Some((key, style.clone()));
+            style
+        };
+        // Apply temporary values only to the caller's copy. The view handles
+        // projection, nested overrides and the lifetime of scoped calc values.
+        if let Some(view) = block
+            && view.context().block_item_basis.is_some()
+        {
+            style.padding = view.padding();
+            style.border = view.border();
+        } else if !scoped.is_empty() {
+            style.border = block.unwrap_or_else(|| self.physical_style(idx)).border();
+        }
+        style
     }
 
     /// The paginator's view of the laid-out box `idx`.
@@ -1543,7 +1681,7 @@ impl LayoutSession<'_> {
     }
 
     #[inline]
-    fn prepared_style_view(&self, idx: usize) -> LayoutStyleView<'_> {
+    fn prepared_box(&self, idx: usize) -> (BoxKey, &PreparedBox<'_>, &BoxStyleData) {
         let key = self.nodes.box_key(idx).expect("style query has a box key");
         let views = &self.style_views;
         assert!(
@@ -1554,15 +1692,20 @@ impl LayoutSession<'_> {
             .boxes
             .get(&key)
             .unwrap_or_else(|| panic!("missing prepared style for {key:?}"));
+        let record = self
+            .document
+            .box_style_data
+            .get(key)
+            .expect("prepared foundation exists");
+        (key, prepared, record)
+    }
+
+    fn prepared_style_view(&self, idx: usize) -> LayoutStyleView<'_> {
+        let (key, prepared, record) = self.prepared_box(idx);
         LayoutStyleView::with_owned_overrides(
             &prepared.prepared,
             prepared.context,
-            &self
-                .document
-                .box_style_data
-                .get(key)
-                .expect("prepared foundation exists")
-                .pass,
+            &record.pass,
             self.scoped_overrides.entries(key),
         )
     }

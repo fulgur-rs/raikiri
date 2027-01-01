@@ -177,6 +177,10 @@ pub(super) struct AnonymousParagraphFrame<'a> {
     /// Whether the paragraph's lines wait for the end of the layer,
     /// as those of the explicit cells beside it do.
     pub(super) defer: bool,
+    /// Whether the paragraph is the box of a positioned `::before` or
+    /// `::after` that waits for the end of its layer with the positioned
+    /// boxes.
+    pub(super) positioned: bool,
 }
 
 /// The lines of one paragraph, drawn where this frame pops: in place
@@ -266,7 +270,9 @@ pub(super) fn positioned_frame(
     frame: &PaintFrame<'_>,
 ) -> raikiri_dom::paint_rules::PositionedFrame {
     match frame {
-        PaintFrame::Visit(VisitFrame { node_id, .. }) | PaintFrame::InlineGroup { node_id, .. } => {
+        PaintFrame::Visit(VisitFrame { node_id, .. })
+        | PaintFrame::InlineGroup { node_id, .. }
+        | PaintFrame::AnonymousParagraph(AnonymousParagraphFrame { key: node_id, .. }) => {
             raikiri_dom::paint_rules::PositionedFrame::Box(*node_id)
         }
         PaintFrame::PushClip { node_id, .. } => {
@@ -364,6 +370,18 @@ pub(super) fn set_aside<'a>(
         } else {
             layer.positioned.push(frame);
         }
+        return None;
+    }
+    // The box of a positioned `::before` or `::after` waits for the end of
+    // its layer as a positioned element does.
+    if let PaintFrame::AnonymousParagraph(AnonymousParagraphFrame {
+        positioned: true, ..
+    }) = &frame
+        && let Some(layer) = deferral_scopes.last_mut()
+        && layer.allowed
+        && !layer.flushing
+    {
+        layer.positioned.push(frame);
         return None;
     }
     // The lines of an anonymous cell in a table part that defers wait

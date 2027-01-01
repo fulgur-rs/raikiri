@@ -618,10 +618,6 @@ fn load_from_workspace_root_reads_the_header_only_files() {
             "The reference scrolls the window from script; printed as pages nothing scrolls",
         ),
         (
-            "css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html",
-            "An absolutely positioned ::before with a negative z-index is not painted, with or without background-clip:text (RAIKIRI-1938)",
-        ),
-        (
             "css/css-backgrounds/background-clip/clip-border-area-border-on-top.html",
             "background-clip multi-layer (border-area, border-box) with background-image list not implemented (single-layer scope carving)",
         ),
@@ -632,10 +628,6 @@ fn load_from_workspace_root_reads_the_header_only_files() {
         (
             "css/css-backgrounds/background-clip/clip-border-area-text.html",
             "background-clip border-area text union (CSS Backgrounds 4 §2.6) requires glyph + border-area compositing not implemented",
-        ),
-        (
-            "css/css-backgrounds/background-clip/clip-border-area-border-shape-background-position.html",
-            "border-shape inset(0) background-position interaction not implemented (CSS Borders 4)",
         ),
         (
             "css/css-backgrounds/background-clip/clip-border-shape-table-part-background.html",

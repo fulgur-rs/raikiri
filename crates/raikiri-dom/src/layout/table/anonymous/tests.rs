@@ -132,6 +132,7 @@ fn owner_generated_cells_keep_source_children_and_shared_projection_limits() {
                 &computed,
                 owner,
                 &cell.content,
+                None,
                 &fonts,
                 &limits,
                 &GeneratedCounters::default(),
@@ -144,6 +145,7 @@ fn owner_generated_cells_keep_source_children_and_shared_projection_limits() {
                 &computed,
                 owner,
                 &cell.content,
+                None,
                 &fonts,
                 &Limits::default(),
                 &GeneratedCounters::default(),
@@ -172,7 +174,7 @@ fn source_owner_enumeration_is_linear_across_many_anonymous_rows() {
     for (node, cv) in doc.nodes.iter_mut().zip(&computed.computed) {
         node.set_display(cv.display);
     }
-    prepare(&mut doc, &computed).unwrap();
+    prepare(&mut doc, &computed, true).unwrap();
     OWNER_CELL_VISITS.with(|visits| visits.set(0));
     for owner in owners {
         let cells: Vec<_> = doc.anonymous_table_cells(owner).collect();
@@ -432,7 +434,7 @@ fn prototypes_exclude_real_canvas_payloads_and_rebuild_with_source_changes() {
         );
         doc.mark_in_document_flags();
         let computed = cascade(&doc, &build_rule_tree(&doc)).unwrap();
-        assert!(anonymous_prototype(&doc, table).ifc.is_none());
+        assert!(anonymous_prototype(&doc, &computed, table).ifc.is_none());
         crate::layout::layout_single_page(&mut doc, &computed, raikiri_traits::PageBox::A4)
             .unwrap();
         assert_eq!(doc.anonymous_table_cells(table).count(), 2);
@@ -502,7 +504,7 @@ fn deep_overlay_contents_metadata_is_linear_and_keeps_source_children() {
     std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
-            prepare(&mut doc, &computed).unwrap();
+            prepare(&mut doc, &computed, true).unwrap();
             assert_eq!(doc.anonymous_table_cells(owner).count(), 1);
             assert_eq!(
                 doc.table_objects.cells[0].content,

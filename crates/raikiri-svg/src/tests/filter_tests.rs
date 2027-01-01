@@ -212,7 +212,7 @@ fn a_primitive_whose_time_grows_with_a_number_of_the_document_is_bounded() {
     let merge = format!(
         "<filter id='f'><feMerge>{}</feMerge></filter>{}",
         "<feMergeNode in='SourceGraphic'/>".repeat(100),
-        "<rect width='1000' height='1000' filter='url(#f)'/>".repeat(40),
+        "<rect width='1000' height='1000' filter='url(#f)'/>".repeat(2),
     );
     assert_over_the_work_budget(1000, &merge);
     // A region smaller than a pixel is still drawn as a whole pixel.
@@ -235,7 +235,7 @@ fn a_primitive_whose_time_grows_with_a_number_of_the_document_is_bounded() {
 
 #[test]
 fn the_work_of_all_the_filters_of_a_picture_adds_up() {
-    let morphology = "<feMorphology operator='dilate' radius='10'/>";
+    let morphology = "<feMorphology operator='dilate' radius='3'/>";
     let rect = "<rect width='1000' height='1000' filter='url(#f)'/>";
     let one = format!("<filter id='f'>{morphology}</filter>{rect}");
     rasterize(&document(1000, 1000, &one), 1000, 1000).unwrap();

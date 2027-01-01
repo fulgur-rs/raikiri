@@ -19,7 +19,7 @@ use usvg::{Fill, Stroke};
 const MAX_FILTER_PIXELS: u64 = 8 * (DEFAULT_MAX_OUTPUT_BYTES / 4);
 /// Most work all the filters of one picture may do, in pixel operations. A
 /// blur or a flood over a layer is one operation per pixel.
-const MAX_FILTER_WORK: u64 = 1 << 32;
+const MAX_FILTER_WORK: u64 = 1 << 27;
 /// Pixel operations of one octave of turbulence at one pixel.
 const OCTAVE_WORK: f64 = 16.0;
 /// How many canvases wide and high resvg lets a filter layer be.

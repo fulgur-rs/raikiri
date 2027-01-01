@@ -2934,6 +2934,7 @@ mod aspect_ratio_tests;
 mod clamp_warning_tests;
 mod content_limit_bridge_tests;
 mod keyword_height_inset_tests;
+mod pass_guard_tests;
 mod replaced_sizing_tests;
 
 #[test]
@@ -2979,3 +2980,4 @@ fn a_block_in_columns_records_its_content_limits() {
     let (limits, ..) = &bridged_content_limits(&cases)[0];
     assert_ne!(*limits, ContentLimits::NONE);
 }
+mod sparse_component_tests;

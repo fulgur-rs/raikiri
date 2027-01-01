@@ -36,6 +36,7 @@ fn a_constant_next_timeout_still_expires_at_the_true_deadline() {
     let timeout = NextTimeout {
         after: UreqDuration::from_millis(500),
         reason: Timeout::Global,
+        ..NextTimeout::default()
     };
 
     let start = StdInstant::now();
@@ -69,6 +70,7 @@ fn an_unchanged_next_timeout_does_not_extend_the_deadline_but_a_changed_one_anch
     let first = NextTimeout {
         after: UreqDuration::from_secs(10),
         reason: Timeout::Global,
+        ..NextTimeout::default()
     };
     transport
         .remaining(first)
@@ -97,6 +99,7 @@ fn an_unchanged_next_timeout_does_not_extend_the_deadline_but_a_changed_one_anch
     let second = NextTimeout {
         after: UreqDuration::from_secs(5),
         reason: Timeout::RecvBody,
+        ..NextTimeout::default()
     };
     transport
         .remaining(second)
@@ -124,6 +127,7 @@ fn a_write_to_an_unread_peer_times_out_mid_write() {
     let timeout = NextTimeout {
         after: UreqDuration::from_millis(200),
         reason: Timeout::Global,
+        ..NextTimeout::default()
     };
 
     let start = StdInstant::now();
@@ -206,6 +210,7 @@ fn is_open_resets_deadline_tracking_for_pooled_connection_reuse() {
     let timeout = NextTimeout {
         after: UreqDuration::from_secs(10),
         reason: Timeout::Global,
+        ..NextTimeout::default()
     };
     transport
         .remaining(timeout)

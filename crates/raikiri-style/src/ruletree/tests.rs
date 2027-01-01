@@ -3586,6 +3586,36 @@ fn forward_dependent_selectors_are_detected() {
 }
 
 #[test]
+fn target_counter_content_is_found_in_rules() {
+    for (css, expected) in [
+        (
+            "a::after { content: target-counter(attr(href), page) }",
+            true,
+        ),
+        (
+            "@media print { a::after { content: target-counters('#x', s, '.') } }",
+            true,
+        ),
+        ("a::after { content: counter(page) ' ' attr(href) }", false),
+        ("a { color: red }", false),
+        (
+            "a { --xref: Target-Counter(attr(href), page) } a::after { content: var(--xref) }",
+            true,
+        ),
+        (
+            "a::after { content: var(--pre) target-counters(attr(href), s, '.') }",
+            true,
+        ),
+        ("a { --gap: 1px } a::after { content: var(--label) }", false),
+        ("a::after { content: var(--label) }", false),
+    ] {
+        let mut tree = RuleTree::empty();
+        tree.add_stylesheet(css, Origin::Author);
+        assert_eq!(tree.looks_up_target_counters(), expected, "{css}");
+    }
+}
+
+#[test]
 fn eof_closes_blocks_in_at_rule_preludes() {
     for (source, prelude) in [
         ("@foo (a", " (a)"),
@@ -3689,5 +3719,25 @@ fn namespace_after_other_rules_declares_nothing() {
         let mut tree = RuleTree::empty();
         tree.add_stylesheet(source, Origin::Author);
         assert!(tree.style_rules.is_empty(), "{source:?}");
+    }
+}
+
+#[test]
+fn print_reuse_checks_conditional_rules_and_layer_order() {
+    let narrow = MediaContext::print();
+    let wide = MediaContext::with_viewport(crate::MediaType::Print, 800, 1000);
+    for rule in [
+        "p {color:blue}",
+        "@page {margin:2cm}",
+        "@font-face {font-family:wide;src:url(wide.woff)}",
+        "@counter-style c {system:cyclic;symbols:'X'}",
+        "@layer first, second;",
+    ] {
+        let mut tree = RuleTree::empty();
+        tree.add_stylesheet(
+            &format!("@media (min-width:700px) {{{rule}}}"),
+            Origin::Author,
+        );
+        assert!(!tree.same_active_rules(&narrow, &wide), "{rule}");
     }
 }

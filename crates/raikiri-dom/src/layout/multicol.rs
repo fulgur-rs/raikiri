@@ -278,6 +278,7 @@ fn clear_vertical_gaps(tree: &mut LayoutSession<'_>, index: usize, inputs: Layou
     if inputs.run_mode == RunMode::PerformLayout {
         tree.nodes[index].vertical_column_gaps.clear();
         tree.nodes[index].row_column_gaps = None;
+        tree.nodes[index].column_row_gaps.clear();
     }
 }
 
@@ -8092,8 +8093,15 @@ impl AncestorFacts {
         } else {
             parent_width.max(0.0)
         };
-        self.intrinsic_width[id] = super::bridge::width_sized_by_keyword(doc, cascade, id)
-            || parent.is_some_and(|parent| self.intrinsic_width[parent]);
+        // A vertical logical size can supply a keyword even if the physical
+        // width is auto. Rebreaking needs this fact even without projection.
+        self.intrinsic_width[id] = parent.is_some_and(|parent| self.intrinsic_width[parent])
+            || ((cv.width.is_content_keyword() || cv.vertical_logical_size.is_some())
+                && super::bridge::width_sized_by_keyword(doc, cascade, id));
+        #[cfg(test)]
+        assert!(
+            self.intrinsic_width[id] || !super::bridge::width_sized_by_keyword(doc, cascade, id)
+        );
         let Some(parent) = parent else {
             self.vertical[id] = vertical_self;
             return;
@@ -8108,21 +8116,9 @@ impl AncestorFacts {
                 PositionValue::Absolute | PositionValue::Fixed
             );
         self.non_block_flow_ancestor[id] = self.non_block_flow_ancestor[parent]
-            || width_follows_height(doc, cascade, parent)
-            || (doc.nodes[parent].display().is_flex_or_grid_container()
-                || matches!(
-                    doc.nodes[parent].display(),
-                    DisplayValue::Table
-                        | DisplayValue::InlineTable
-                        | DisplayValue::TableRowGroup
-                        | DisplayValue::TableHeaderGroup
-                        | DisplayValue::TableFooterGroup
-                        | DisplayValue::TableRow
-                        | DisplayValue::TableColumnGroup
-                        | DisplayValue::TableColumn
-                        | DisplayValue::TableCell
-                        | DisplayValue::TableCaption
-                ));
+            || doc.nodes[parent].display().is_flex_or_grid_container()
+            || super::dispatch::is_table_box(doc.nodes[parent].display())
+            || width_follows_height(doc, cascade, parent);
         self.containing_width_ancestor[id] = if self.projected_auto_width[parent] {
             Some(parent)
         } else if doc.nodes[parent].display() == DisplayValue::Contents
@@ -8156,7 +8152,12 @@ impl AncestorFacts {
                     _ => self.laid_out_container[parent],
                 }
             };
-        self.projected_auto_width[id] = self.can_project_auto_width(doc, cascade, id);
+        // Do not inspect sizing or alignment inside a formatting context
+        // that resolves its own widths. The ancestor facts above still
+        // apply to descendants and to the text rebreak pass.
+        self.projected_auto_width[id] = !self.non_block_flow_ancestor[id]
+            && !self.out_of_flow_ancestor[id]
+            && self.can_project_auto_width(doc, cascade, id);
         // `laid_out_container` of the children reads `context_root[id]`, so it
         // is settled here, right after the projected test it depends on.
         self.context_root[id] = self.projected_auto_width[id]
@@ -8218,8 +8219,6 @@ impl AncestorFacts {
             || node.roots_block_context()
             || AuthoredBox::new(doc, cascade, id).is_floated()
             || width_follows_height(doc, cascade, id)
-            || self.out_of_flow_ancestor[id]
-            || self.non_block_flow_ancestor[id]
             || AuthoredBox::new(doc, cascade, id).is_replaced()
             // A box that `justify-self` places at a position fits its content.
             || justify_self_positions(doc, cascade, id)
@@ -8380,39 +8379,55 @@ pub(crate) fn prepare_authored_block_widths(
     cascade: &CascadeResult,
     fallback_width: f32,
 ) {
-    let ancestors = AncestorFacts::new(doc, cascade, fallback_width);
-    for idx in 0..doc.nodes.len() {
-        if doc.nodes[idx].kind() != NodeKind::Element {
-            continue;
+    // Only an explicit length, percentage or calculation can seed a
+    // containing width. Without one there is no first auto width to project.
+    // Rebreaking builds its own facts and still needs the other fields.
+    let has_width = cascade.computed.iter().any(|cv| {
+        !matches!(cv.width, ComputedLengthPercentageOrAuto::Auto) && !cv.width.is_content_keyword()
+    });
+    if has_width {
+        let ancestors = AncestorFacts::new(doc, cascade, fallback_width);
+        for idx in 0..doc.nodes.len() {
+            if doc.nodes[idx].kind() != NodeKind::Element {
+                continue;
+            }
+            // Used widths for descendants of a multicol container are supplied by
+            // the recursive Taffy seam. Do not pre-project them from cascade
+            // fallback widths; that was the source of the nested-width bug.
+            if ancestors.multicol_ancestor[idx] {
+                continue;
+            }
+            if ancestors.projected_auto_width[idx]
+                && !ancestors.context_root[idx]
+                && !ancestors.laid_out_container[idx]
+                && let Some(width) = ancestors.authored_containing_width(idx)
+            {
+                let used_width = if AuthoredBox::new(doc, cascade, idx).is_border_box() {
+                    width
+                } else {
+                    ancestors.content_width[idx]
+                };
+                doc.record_pass_override(
+                    idx,
+                    raikiri_layout_style::OwnedPropertyOverride::length(
+                        raikiri_layout_style::LengthProperty::Width,
+                        ComputedLengthPercentageOrAuto::Px(used_width),
+                        true,
+                    )
+                    .expect("resolved physical multicol width"),
+                );
+            }
         }
-        // Used widths for descendants of a multicol container are supplied by
-        // the recursive Taffy seam. Do not pre-project them from cascade
-        // fallback widths; that was the source of the nested-width bug.
-        if ancestors.multicol_ancestor[idx] {
-            continue;
-        }
-        if !ancestors.projected_auto_width[idx]
-            || ancestors.context_root[idx]
-            || ancestors.laid_out_container[idx]
-        {
-            continue;
-        }
-        if let Some(width) = ancestors.authored_containing_width(idx) {
-            let used_width = if AuthoredBox::new(doc, cascade, idx).is_border_box() {
-                width
-            } else {
-                ancestors.content_width[idx]
-            };
-            doc.record_pass_override(
-                idx,
-                raikiri_layout_style::OwnedPropertyOverride::length(
-                    raikiri_layout_style::LengthProperty::Width,
-                    ComputedLengthPercentageOrAuto::Px(used_width),
-                    true,
-                )
-                .expect("resolved physical multicol width"),
-            );
-        }
+    }
+    #[cfg(test)]
+    if !has_width {
+        let reference = AncestorFacts::new(doc, cascade, fallback_width);
+        assert!(
+            !reference
+                .projected_auto_width
+                .iter()
+                .any(|&projected| projected)
+        );
     }
 }
 

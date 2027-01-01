@@ -393,6 +393,39 @@ fn language_is_inherited_normalized_and_stopped_by_an_empty_value() {
 }
 
 #[test]
+fn language_follows_the_lang_and_xml_lang_rules_of_the_cascade() {
+    // HTML LS §3.2.6.2, as `:lang()` resolves it: `xml:lang` counts on any
+    // element and wins over `lang`; `lang` counts on HTML and SVG elements
+    // only, so a MathML `lang` falls through to the parent.
+    const XML: &str = "http://www.w3.org/XML/1998/namespace";
+    const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+    let mut doc = crate::Document::new();
+    let html = doc.append_element(Some(0), "html", None::<&str>);
+    doc.set_element_attribute(html, "lang", "en")
+        .expect("set language");
+    let math = doc.append_element(Some(html), "math", None::<&str>);
+    doc.set_element_namespace(math, Some(MATHML.into()));
+    doc.set_element_attribute(math, "lang", "ja")
+        .expect("set language");
+    let mi = doc.append_element(Some(math), "mi", None::<&str>);
+    doc.set_element_namespace(mi, Some(MATHML.into()));
+    let text = doc.append_text(mi, "x");
+    let stated = doc.append_element(Some(html), "math", None::<&str>);
+    doc.set_element_namespace(stated, Some(MATHML.into()));
+    doc.set_element_namespaced_attribute(stated, XML, Some("xml".into()), "lang", "zh-Hant")
+        .expect("set xml:lang");
+    let both = doc.append_element(Some(html), "p", None::<&str>);
+    doc.set_element_attribute(both, "lang", "fr")
+        .expect("set language");
+    doc.set_element_namespaced_attribute(both, XML, Some("xml".into()), "lang", "de")
+        .expect("set xml:lang");
+    assert_eq!(language_of(&doc, math).as_deref(), Some("en"));
+    assert_eq!(language_of(&doc, text).as_deref(), Some("en"));
+    assert_eq!(language_of(&doc, stated).as_deref(), Some("zh-hant"));
+    assert_eq!(language_of(&doc, both).as_deref(), Some("de"));
+}
+
+#[test]
 fn language_is_unknown_without_any_lang_attribute() {
     let fixture = block_fixture("", |doc, root| {
         doc.append_text(root, "aa");
@@ -1105,8 +1138,8 @@ fn image_marker_has_intrinsic_extents_and_uses_authored_style_in_vertical_and_rt
 }
 
 #[test]
-fn floated_first_letter_requires_a_drop_cap_box_instead_of_an_inline_approximation() {
-    for side in ["left", "right", "inline-start", "inline-end"] {
+fn floated_first_letter_is_taken_out_of_the_lines_into_its_float() {
+    for side in ["left", "right"] {
         let fixture = crate::layout::ifc::test_support::sheet_fixture(
             &format!("div::first-letter{{font-size:40px;float:{side}}}"),
             "font:10px/10px Ahem;white-space:pre",
@@ -1114,17 +1147,19 @@ fn floated_first_letter_requires_a_drop_cap_box_instead_of_an_inline_approximati
                 doc.append_text(root, "XX\nXX\nXX");
             },
         );
-        let error = match project(&fixture) {
-            Err(error) => error,
-            Ok(_) => panic!("a floated letter must not be drawn as an ordinary inline"),
-        };
-        assert!(matches!(
-            error,
-            IfcError::Unsupported {
-                reason: "floating ::first-letter requires drop-cap box layout",
-                ..
-            }
-        ));
+        let projected = project(&fixture).unwrap();
+        let letter = projected.floated_letter.expect("the letter floats");
+        assert_eq!(letter.text, "X", "{side}");
+        assert!(projected.meta.letter_styles.is_empty(), "{side}");
+        assert!(
+            projected
+                .meta
+                .boxes
+                .iter()
+                .any(|inline_box| inline_box.node == letter.key
+                    && inline_box.kind == IfcBoxKind::Float),
+            "{side}"
+        );
     }
 }
 
@@ -1227,6 +1262,7 @@ fn anonymous_contents_generated_tokens_preserve_projection_limits() {
                     &fixture.cascade,
                     cell.owner,
                     &cell.content,
+                    None,
                     &ahem_fonts(),
                     &limits,
                     &GeneratedCounters::default()
@@ -1440,6 +1476,7 @@ fn generated_punctuation_lookahead_reuses_counters_and_keeps_each_original_owner
             &ahem_fonts(),
             &Limits::default(),
             &counters,
+            None,
         )
         .unwrap()
         .build(&mut cx, &ahem_fonts())

@@ -18,6 +18,9 @@ pub(crate) enum Content {
     Node(usize),
     Before(usize),
     After(usize),
+    /// The floated `::first-letter` of the element, laid out in a box of
+    /// its own (see [`first_letter_floats`]).
+    FirstLetter(usize),
 }
 
 impl Content {
@@ -32,7 +35,7 @@ impl Content {
 
     fn node(self) -> usize {
         match self {
-            Self::Node(id) | Self::Before(id) | Self::After(id) => id,
+            Self::Node(id) | Self::Before(id) | Self::After(id) | Self::FirstLetter(id) => id,
         }
     }
 }
@@ -100,6 +103,17 @@ pub(crate) struct TableObjects {
     /// The layout keys of the atomic inline boxes of the `::before` and
     /// `::after` of each element that has them (see [`generated_atomics`]).
     generated_atomics: HashMap<usize, [Option<usize>; 2]>,
+    /// The layout key of the float of the floated `::first-letter` of each
+    /// element that has one (see [`first_letter_floats`]).
+    first_letter_floats: HashMap<usize, usize>,
+    /// The style of the letter each float of a floated `::first-letter`
+    /// holds, by its layout key, as its paragraph resolved it (see
+    /// [`Document::place_floated_letter`]).
+    floated_letter_values: HashMap<usize, raikiri_style::ComputedValues>,
+    /// The layout keys of the boxes of out-of-flow `::before` and `::after`
+    /// boxes that were inline-level before they were blockified (see
+    /// [`generated_items`]).
+    inline_out_of_flow: HashSet<usize>,
     cell_by_content: HashMap<Content, usize>,
     content_by_owner: HashMap<usize, Vec<Content>>,
     overlay_contents_by_owner: HashMap<usize, Vec<usize>>,
@@ -113,6 +127,13 @@ pub(crate) struct TableObjects {
     /// (`.1`) a fragmentation break splits, found when pagination moved
     /// the rows (see [`super::row_moves::mark_split_lines`]).
     pub(crate) split_lines: HashMap<usize, (bool, bool)>,
+    /// The first and the last row of each table with separated borders
+    /// that pagination asked about, kept for one pagination pass.
+    pub(crate) row_ends: std::cell::RefCell<HashMap<usize, Option<(usize, usize)>>>,
+    /// How much of the border spacing below the last row of each table a
+    /// page end cut off, which the table keeps out when its boxes grow over
+    /// moved rows (see [`super::headers::finish_table_boxes`]).
+    pub(crate) cut_bottom_spacing: HashMap<usize, f32>,
 }
 
 impl TableObjects {
@@ -242,14 +263,19 @@ fn children(
 }
 
 /// Give each in-flow `::before` and `::after` of a flex or grid container a
-/// layout-only box of its own among the container's items.
+/// layout-only box of its own among the container's items, each floated one
+/// of a block container one among its children, and each absolutely
+/// positioned or fixed one of either one among its children.
 ///
 /// The generated box of a flex or grid container is a child of the
 /// container like any other (CSS 2.1 §12.1), and so one of its items, which
 /// is blockified (CSS Flexbox 1 §4, CSS Grid 1 §6, CSS Display 3 §2.7). The
 /// layout-only box is the item: it takes the pseudo-element's item
 /// properties, and its paragraph holds the pseudo-element as a block-level
-/// box with the rest of its style (see `push_generated`).
+/// box with the rest of its style (see `push_generated`). The box of an
+/// out-of-flow pseudo-element likewise takes the properties that place it
+/// against its containing block (CSS 2.1 §10.3.7, §10.6.4), and is laid
+/// out like an absolutely positioned child of the element.
 fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableObjects) {
     let mut hidden = None;
     for owner in 0..doc.nodes.len() {
@@ -274,24 +300,29 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
             .into_iter()
             .enumerate()
         {
+            let out_of_flow =
+                crate::generated_content::is_generated_out_of_flow(cascade, owner, pseudo);
             if !(if flex_or_grid {
-                crate::generated_content::is_generated_item(cascade, owner, pseudo)
+                crate::generated_content::is_generated_item(cascade, owner, pseudo) || out_of_flow
             } else {
-                crate::generated_content::is_generated_float(cascade, owner, pseudo)
+                (crate::generated_content::is_generated_float(cascade, owner, pseudo)
+                    || out_of_flow)
                     && !*in_columns.get_or_insert_with(|| inside_columns(doc, cascade, owner))
             }) {
                 continue;
             }
             // The item is no element of its owner's type, such as a button.
-            let mut item = anonymous_prototype(doc, owner);
+            let mut item = anonymous_prototype(doc, cascade, owner);
             item.data = Node::new_element("div".into(), None).data;
             item.set_display(DisplayValue::Block);
             item.children = Vec::new();
             let cv = &cascade.pseudo[&(raikiri_style::StyleNodeId::new(owner as u64), pseudo)];
             // The contents of a `display: contents` pseudo-element form an
             // anonymous item with the initial `order`, and `order` places no
-            // float.
-            if flex_or_grid && cv.display != DisplayValue::Contents {
+            // float. An out-of-flow child of a flex or grid container is no
+            // item, and paints as if its `order` were zero (CSS Flexbox 1
+            // §4.1, CSS Grid 1 §9).
+            if flex_or_grid && cv.display != DisplayValue::Contents && !out_of_flow {
                 item.order = cv.order;
             }
             let index = objects.cells.len();
@@ -306,8 +337,18 @@ fn generated_items(doc: &Document, cascade: &CascadeResult, objects: &mut TableO
                 item: Some(pseudo),
                 details_content: false,
             });
+            let key = doc.nodes.anonymous_cell_key(index);
+            if out_of_flow {
+                // The box is out of flow wherever it sits; its static
+                // position depends on the display it had before it was
+                // blockified (CSS 2.1 §10.3.7).
+                item.set_box_properties(DisplayValue::Block, cv.position.clone());
+                if cv.display.is_inline_level() {
+                    objects.inline_out_of_flow.insert(key);
+                }
+            }
             objects.cell_nodes.push(item);
-            keys[slot] = Some(doc.nodes.anonymous_cell_key(index));
+            keys[slot] = Some(key);
         }
         if keys != [None, None] {
             objects.generated_items.insert(owner, keys);
@@ -423,7 +464,7 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
             {
                 continue;
             }
-            let mut item = anonymous_prototype(doc, owner);
+            let mut item = anonymous_prototype(doc, cascade, owner);
             item.data = Node::new_element("div".into(), None).data;
             item.set_display(DisplayValue::InlineBlock);
             item.children = Vec::new();
@@ -444,6 +485,76 @@ fn generated_atomics(doc: &Document, cascade: &CascadeResult, objects: &mut Tabl
     }
 }
 
+/// Give each block container whose `::first-letter` floats a layout-only
+/// box for that letter, laid out as a float of the paragraph that holds the
+/// letter (CSS Pseudo 4 §2.2.3: a floated `::first-letter` is a float that
+/// the rest of the first line and the lines after it flow around).
+///
+/// The box takes the letter's float placement, margins and border-box
+/// sizes, as the box of a floated `::before` does (see
+/// [`generated_items`]), and its paragraph holds the letter's text with the
+/// rest of its style (see `FirstLetter::push_floated` in the inline
+/// layout). A paragraph whose letter can not be taken out of its lines,
+/// such as one whose letter spans several texts of one element, leaves the
+/// box empty and out of every paragraph, and lays the letter out inline.
+fn first_letter_floats(doc: &Document, cascade: &CascadeResult, objects: &mut TableObjects) {
+    if !cascade.has_first_letter_styles() {
+        return;
+    }
+    let mut hidden = None;
+    for owner in 0..doc.nodes.len() {
+        let node = &doc.nodes[owner];
+        if !node.is_in_document()
+            || node.kind() != NodeKind::Element
+            // A box that may lay out lines of its own, such as an inline
+            // element blockified as a flex or grid item or by absolute
+            // positioning. The box of an inline element that is no
+            // paragraph root stays unused and empty.
+            || !(matches!(
+                node.display(),
+                DisplayValue::Block
+                    | DisplayValue::FlowRoot
+                    | DisplayValue::ListItem
+                    | DisplayValue::InlineBlock
+                    | DisplayValue::TableCell
+                    | DisplayValue::TableCaption
+            ) || crate::layout::ifc::assign::can_be_ifc_root(doc, owner))
+            || node.is_inline_svg_root()
+            || node.is_unrendered_html_element()
+            || crate::paint_rules::is_replaced_element(doc, owner)
+            || !cascade
+                .pseudo
+                .get(&(
+                    raikiri_style::StyleNodeId::new(owner as u64),
+                    PseudoElem::FirstLetter,
+                ))
+                .is_some_and(|cv| crate::layout::ifc::first_letter::floats(cv))
+            || hidden.get_or_insert_with(|| crate::layout::ifc::assign::inside_hidden_subtrees(doc))
+                [owner]
+            || inside_columns(doc, cascade, owner)
+        {
+            continue;
+        }
+        let mut item = anonymous_prototype(doc, cascade, owner);
+        item.data = Node::new_element("div".into(), None).data;
+        item.set_display(DisplayValue::Block);
+        item.children = Vec::new();
+        let index = objects.cells.len();
+        let content = Content::FirstLetter(owner);
+        objects.cell_by_content.insert(content, index);
+        objects.cells.push(AnonymousCell {
+            owner,
+            content: vec![content],
+            item: Some(PseudoElem::FirstLetter),
+            details_content: false,
+        });
+        objects.cell_nodes.push(item);
+        objects
+            .first_letter_floats
+            .insert(owner, doc.nodes.anonymous_cell_key(index));
+    }
+}
+
 /// Whether a box of layout `display` may have floated `::before` and
 /// `::after` boxes: a block container, among its block-level children or in
 /// its paragraph, or an inline element, in the paragraph it sits in.
@@ -460,10 +571,10 @@ fn holds_generated_floats(display: DisplayValue) -> bool {
     )
 }
 
-/// Whether `owner` gives its floated `::before` and `::after` boxes of
-/// their own (see [`generated_items`]), as far as its style goes. It reads
-/// the computed `display`, as images are prepared before layout gives the
-/// boxes their used display.
+/// Whether `owner` gives its floated and out-of-flow `::before` and
+/// `::after` boxes of their own (see [`generated_items`]), as far as its
+/// style goes. It reads the computed `display`, as images are prepared
+/// before layout gives the boxes their used display.
 pub(crate) fn lays_out_generated_floats(
     doc: &Document,
     cascade: &CascadeResult,
@@ -483,7 +594,8 @@ pub(crate) fn lays_out_generated_floats(
 
 /// Whether `owner` is a multi-column container or inside one. Columns place
 /// the block-level boxes of their content by the source tree, which has no
-/// box for a floated `::before` or `::after`, so these keep out of it.
+/// box for a floated or out-of-flow `::before` or `::after`, so these keep
+/// out of it.
 fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
     std::iter::once(owner)
         .chain(doc.ancestors(owner))
@@ -493,7 +605,7 @@ fn inside_columns(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool
 
 /// The layout node that the anonymous cells in the source box `owner` are
 /// copied from.
-fn anonymous_prototype(doc: &Document, owner: usize) -> Node {
+fn anonymous_prototype(doc: &Document, cascade: &CascadeResult, owner: usize) -> Node {
     let source = doc.ifc_layout_node(owner).unwrap();
     // Anonymous boxes have no source attributes, children or retained layout
     // payloads. Text/style projection reads the original owner instead.
@@ -511,9 +623,10 @@ fn anonymous_prototype(doc: &Document, owner: usize) -> Node {
         .remove(NodeFlags::IS_IFC_ROOT | NodeFlags::IN_IFC_SUBTREE);
     node.computed_border = Some(raikiri_style::ComputedValues::initial().border);
     node.set_display(DisplayValue::TableCell);
-    node.border_collapse = source.border_collapse;
-    node.border_spacing = source.border_spacing;
-    node.caption_side = source.caption_side;
+    let inherited = &cascade.computed[owner];
+    node.border_collapse = inherited.border_collapse;
+    node.border_spacing = inherited.border_spacing;
+    node.caption_side = inherited.caption_side;
     node.authored_writing_mode = source.authored_writing_mode;
     node.used_writing_mode = source.used_writing_mode;
     node.under_vertical_writing = source.under_vertical_writing;
@@ -530,7 +643,7 @@ fn anonymous_cell(
     let prototype = objects
         .prototypes_by_owner
         .entry(owner)
-        .or_insert_with(|| anonymous_prototype(doc, owner));
+        .or_insert_with(|| anonymous_prototype(doc, cascade, owner));
     #[cfg(test)]
     tests::record_owner_clone(prototype);
     let mut node = prototype.clone();
@@ -543,7 +656,7 @@ fn anonymous_cell(
         .collect();
     let visible_generated = content.iter().any(|entry| {
         let pseudo = match entry {
-            Content::Node(_) => return false,
+            Content::Node(_) | Content::FirstLetter(_) => return false,
             Content::Before(_) => PseudoElem::Before,
             Content::After(_) => PseudoElem::After,
         };
@@ -999,16 +1112,21 @@ fn anonymous_table_node(
     } else {
         DisplayValue::Table
     });
-    node.border_collapse = source.border_collapse;
-    node.border_spacing = source.border_spacing;
-    node.caption_side = source.caption_side;
+    let inherited = &cascade.computed[parent];
+    node.border_collapse = inherited.border_collapse;
+    node.border_spacing = inherited.border_spacing;
+    node.caption_side = inherited.caption_side;
     node.authored_writing_mode = None;
     node.used_writing_mode = source.used_writing_mode;
     node.under_vertical_writing = source.under_vertical_writing;
     node
 }
 
-pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(), LayoutError> {
+pub(crate) fn prepare(
+    doc: &mut Document,
+    cascade: &CascadeResult,
+    has_table_boxes: bool,
+) -> Result<(), LayoutError> {
     // Source parts may no longer contain anonymous cells on this pass. Their
     // previous parent-relative boxes must not shift ordinary table cells.
     for &id in &doc.table_objects.materialized_parts {
@@ -1020,7 +1138,15 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     // An unsuccessful rebuild must not expose cells from the previous pass.
     doc.table_objects = TableObjects::default();
     doc.set_anonymous_cells(Vec::new());
-    let tables = anonymous_table_runs(doc, cascade);
+    // Even without table boxes the previous tables must be removed, and
+    // the generated items, details contents and paragraph owners rebuilt.
+    let tables = if has_table_boxes {
+        anonymous_table_runs(doc, cascade)
+    } else {
+        #[cfg(test)]
+        assert!(anonymous_table_runs(doc, cascade).is_empty());
+        Vec::new()
+    };
     let table_nodes = tables
         .iter()
         .map(|table| anonymous_table_node(doc, cascade, table.parent, &table.parts))
@@ -1048,7 +1174,14 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
                 DisplayValue::Table | DisplayValue::InlineTable
             )
     });
-    for id in source_tables.chain(table_keys).collect::<Vec<_>>() {
+    let owners = if has_table_boxes {
+        source_tables.chain(table_keys).collect::<Vec<_>>()
+    } else {
+        #[cfg(test)]
+        assert_eq!(source_tables.count(), 0);
+        Vec::new()
+    };
+    for id in owners {
         match rows(doc, cascade, &mut objects, id, true, &mut 0) {
             Ok(table_rows) => {
                 objects.rows.insert(id, table_rows);
@@ -1062,6 +1195,7 @@ pub(crate) fn prepare(doc: &mut Document, cascade: &CascadeResult) -> Result<(),
     }
     generated_items(doc, cascade, &mut objects);
     generated_atomics(doc, cascade, &mut objects);
+    first_letter_floats(doc, cascade, &mut objects);
     details_contents(doc, cascade, &mut objects);
     objects.tables = tables;
     doc.set_anonymous_cells(std::mem::take(&mut objects.cell_nodes));
@@ -1134,6 +1268,7 @@ impl Document {
                     Content::Node(id) => (id, None),
                     Content::Before(id) => (id, Some(PseudoElem::Before)),
                     Content::After(id) => (id, Some(PseudoElem::After)),
+                    Content::FirstLetter(id) => (id, Some(PseudoElem::FirstLetter)),
                 }),
         )
     }
@@ -1163,6 +1298,52 @@ impl Document {
             PseudoElem::After => after,
             _ => None,
         }
+    }
+
+    /// Place the float `key` of a floated `::first-letter`, if it is one,
+    /// with `letter`, the letter's style as its paragraph resolved it: its
+    /// margins and sizes take the font size of the letter's actual parent,
+    /// which the style of the element's `::first-letter` does not know.
+    pub(crate) fn place_floated_letter(
+        &mut self,
+        cascade: &CascadeResult,
+        key: usize,
+        letter: &raikiri_style::ComputedValues,
+    ) {
+        if let Some(BoxKey::AnonymousCell(index)) = self.nodes.box_key(key)
+            && let [Content::FirstLetter(owner)] = self.table_objects.cells[index].content[..]
+        {
+            let facts = crate::layout::box_style_data::recipes::TableFacts::from_owner(
+                self, cascade, key, owner,
+            );
+            let recipe = crate::layout::box_style_data::recipes::generated_item(
+                facts,
+                PseudoElem::FirstLetter,
+                letter,
+                &cascade.computed[owner],
+            );
+            self.box_style_data
+                .publish_recipe(BoxKey::AnonymousCell(index), recipe);
+            self.table_objects
+                .floated_letter_values
+                .insert(key, letter.clone());
+        }
+    }
+
+    /// The style of the letter that the float of a floated `::first-letter`,
+    /// the layout key `key`, holds, once its paragraph has placed it (see
+    /// [`Self::place_floated_letter`]).
+    pub(crate) fn floated_letter_values(
+        &self,
+        key: usize,
+    ) -> Option<&raikiri_style::ComputedValues> {
+        self.table_objects.floated_letter_values.get(&key)
+    }
+
+    /// The layout key of the float of the floated `::first-letter` of
+    /// `owner`, if it has one (see [`first_letter_floats`]).
+    pub(crate) fn first_letter_float(&self, owner: usize) -> Option<usize> {
+        self.table_objects.first_letter_floats.get(&owner).copied()
     }
 
     /// The id of the `::before` or `::after` (see `generated_node_id`) whose
@@ -1276,7 +1457,8 @@ impl Document {
     }
 
     /// The floats of the floated `::before` and `::after` boxes of the
-    /// inline elements in the paragraph of `root`, with their layout keys.
+    /// inline elements in the paragraph of `root`, and that of a floated
+    /// `::first-letter` it holds, with their layout keys.
     /// Each box is positioned against the border box of the element whose
     /// paragraph `root` is: `root` itself, or the owner of an anonymous cell.
     #[doc(hidden)]
@@ -1289,22 +1471,51 @@ impl Document {
             .filter(|&key| {
                 self.generated_box_origin(key)
                     .is_some_and(|(owner, pseudo)| {
-                        self.nodes[owner].in_ifc_subtree()
-                            && self.generated_float(owner, pseudo) == Some(key)
+                        (self.nodes[owner].in_ifc_subtree()
+                            && self.generated_float(owner, pseudo) == Some(key))
+                            || (pseudo == PseudoElem::FirstLetter
+                                && self.first_letter_float(owner) == Some(key))
                     })
             })
             .map(|key| (key, &self.nodes[key]))
     }
 
     /// The element and the `::before` or `::after` whose layout-only box is
-    /// the layout key `key`, if `key` is one (see [`generated_items`] and
+    /// the layout key `key`, if `key` is one (see `generated_items` and
     /// `generated_atomics`).
-    pub(crate) fn generated_box_origin(&self, key: usize) -> Option<(usize, PseudoElem)> {
+    #[doc(hidden)]
+    pub fn generated_box_origin(&self, key: usize) -> Option<(usize, PseudoElem)> {
         let Some(BoxKey::AnonymousCell(index)) = self.nodes.box_key(key) else {
             return None;
         };
         let cell = &self.table_objects.cells[index];
         Some((cell.owner, cell.item?))
+    }
+
+    /// Whether the out-of-flow box with layout key `key` takes the static
+    /// position of an inline-level box: it is one, or it is the box of an
+    /// out-of-flow `::before` or `::after` that was inline-level before it
+    /// was blockified (CSS 2.1 §10.3.7).
+    pub(crate) fn has_inline_static_position(&self, key: usize) -> bool {
+        self.nodes
+            .get(key)
+            .is_some_and(|node| node.display().is_inline_level())
+            || self.table_objects.inline_out_of_flow.contains(&key)
+    }
+
+    /// The computed values the box with layout key `key` is laid out with:
+    /// those of its source node, or of the `::before` or `::after` whose
+    /// layout-only box it is (see [`Self::generated_item_values`]).
+    pub(crate) fn layout_key_computed<'a>(
+        &'a self,
+        cascade: &'a CascadeResult,
+        key: usize,
+    ) -> &'a raikiri_style::ComputedValues {
+        cascade
+            .computed
+            .get(key)
+            .or_else(|| self.generated_item_values(key, cascade))
+            .unwrap_or_else(|| &cascade.computed[key])
     }
 
     /// The computed values of the `::before` or `::after` whose flex or grid

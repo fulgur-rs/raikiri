@@ -33,7 +33,7 @@ pub(crate) fn may_leave_content_out(dom: &Document, cascade: &CascadeResult) -> 
 
 // Compact continuations resolve running elements against the original
 // document. Other references to arbitrary nodes still require a full copy.
-pub(super) fn may_extract_content(dom: &Document, cascade: &CascadeResult) -> bool {
+pub(crate) fn may_extract_content(dom: &Document, cascade: &CascadeResult) -> bool {
     if canvas_box_use(dom, cascade) != CanvasBoxUse::None {
         return false;
     }
@@ -73,7 +73,7 @@ pub(crate) fn skipped_before(
     let mut child = target;
     for parent in dom.ancestors(target) {
         let inline_content = layout
-            .get_node(child)
+            .get_node(layout.local_node_index(child)?)
             .is_some_and(|node| node.in_ifc_subtree());
         if !inline_content {
             if dom.get_node(parent)?.kind() == NodeKind::Element
@@ -104,6 +104,14 @@ pub(crate) fn skipped_before(
             {
                 return None;
             }
+            // Generated text after the cut uses the original offset
+            // of the text that precedes it inside this container.
+            if cascade
+                .pseudo
+                .contains_key(&(StyleNodeId::new(parent as u64), PseudoElem::After))
+            {
+                return None;
+            }
             let siblings = &dom.get_node(parent)?.children;
             for &sibling in siblings.iter().take_while(|&&sibling| sibling != child) {
                 if is_shown_element(dom, cascade, sibling) {
@@ -119,14 +127,16 @@ pub(crate) fn skipped_before(
 /// Whether an element with these computed values lays its children out as a
 /// block container in the normal flow.
 fn is_flow_block_container(computed: &ComputedValues) -> bool {
-    matches!(
-        (computed.display, computed.float, &computed.position),
-        (
-            DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem,
-            FloatValue::None,
-            PositionValue::Static | PositionValue::Relative,
+    // Alignment padding is shared by all lines under this ancestor.
+    computed.text_group_align == raikiri_style::property::TextGroupAlign::None
+        && matches!(
+            (computed.display, computed.float, &computed.position),
+            (
+                DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem,
+                FloatValue::None,
+                PositionValue::Static | PositionValue::Relative,
+            )
         )
-    )
 }
 
 /// Whether an element with these computed values takes the height of its
@@ -228,6 +238,9 @@ pub(crate) fn skipped_after(
                     || computed.overflow.y != OverflowValue::Visible
                     || computed.break_inside != BreakInside::Auto
                     || paints_images_over_its_box(computed)
+                    // Truncation can move generated content and shorten
+                    // a fragment that still intersects the resumed page.
+                    || generated_boxes(cascade, parent).next().is_some()
                 {
                     return None;
                 }

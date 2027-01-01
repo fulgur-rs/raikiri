@@ -267,3 +267,45 @@ fn margin_box_content_images_are_prefetched_against_the_base_url() {
         ]
     );
 }
+
+#[test]
+fn mask_images_are_resolved_against_the_base_and_prefetched() {
+    struct Recording(std::cell::RefCell<Vec<String>>);
+    impl raikiri_traits::ReplacedResolver for Recording {
+        fn resolve(
+            &self,
+            req: ResolverRequest<'_>,
+        ) -> Result<raikiri_traits::ResolvedIntrinsic, raikiri_traits::ResolverError> {
+            self.0.borrow_mut().push(req.url().to_string());
+            Err(raikiri_traits::ResolverError::Decode("not an image".into()))
+        }
+    }
+    let mut doc = raikiri_dom::Document::new();
+    doc.append_element(
+        Some(0),
+        "div",
+        Some("mask-image: url(m.png), url(#m), linear-gradient(black, black)"),
+    );
+    doc.append_element(Some(0), "p", None::<&str>);
+    doc.mark_in_document_flags();
+    let rules = raikiri_style::build_rule_tree(&doc);
+    let mut cascade = raikiri_style::cascade(&doc, &rules).unwrap();
+    let resolver = Recording(Default::default());
+    let base = Url::parse("http://web-platform.test/css/test.html").unwrap();
+    prepare_cascade_images(&doc, &mut cascade, &base, &resolver);
+    // A document-local mask must keep its fragment and cause no fetch.
+    assert!(cascade.computed.iter().any(|computed| {
+        computed
+            .mask_images()
+            .any(|image| image.url().is_some_and(|url| url == "#m"))
+    }));
+    assert_eq!(
+        resolver.0.into_inner(),
+        ["http://web-platform.test/css/m.png"]
+    );
+    assert!(cascade.computed.iter().any(|computed| {
+        computed.mask_images().any(|image| {
+            image.url().map(|url| url.as_str()) == Some("http://web-platform.test/css/m.png")
+        })
+    }));
+}

@@ -172,13 +172,16 @@ fn rejects_non_http_schemes_before_any_network_activity() {
 }
 
 /// Builds a `Config` the same way `UreqHttpProvider::new()` does:
-/// explicitly disabling proxy pickup. Every `Agent` built in this test
+/// explicitly disabling proxy pickup, with the same TLS crypto provider. Every `Agent` built in this test
 /// module goes through this helper rather than `Config::default()`, so
 /// none of these tests can be silently short-circuited (skipping the
 /// configured resolver entirely) by a `HTTP_PROXY`/`HTTPS_PROXY`/etc.
 /// environment variable that happens to be set wherever the suite runs.
 fn no_proxy_config() -> ureq::config::Config {
-    ureq::config::Config::builder().proxy(None).build()
+    ureq::config::Config::builder()
+        .proxy(None)
+        .tls_config(super::tls_config())
+        .build()
 }
 
 /// Builds a provider around the same connector chain `UreqHttpProvider::new()`
@@ -323,6 +326,7 @@ fn an_already_elapsed_connect_deadline_fails_fast_without_attempting_any_address
     // falling through to actually dialing a (possibly slow) address.
     let config = ureq::config::Config::builder()
         .proxy(None)
+        .tls_config(super::tls_config())
         .timeout_connect(Some(std::time::Duration::from_nanos(1)))
         .build();
     let connector = ()
@@ -1105,5 +1109,25 @@ fn redirect_with_unresolvable_location_is_a_protocol_error() {
     assert!(
         matches!(&err, NetworkError::Other(message) if message.contains("invalid redirect Location")),
         "expected an invalid-Location protocol error, got {err:?}"
+    );
+}
+
+#[test]
+fn the_caller_can_lower_the_provider_body_ceiling() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        serve_one_response_capturing_request(stream)
+    });
+    let mut request = Request::new(
+        Url::parse(&format!("http://{address}/")).unwrap(),
+        ResourceKind::Image,
+    );
+    request.max_response_bytes = Some(1);
+    let error = SystemHttpProvider::default().fetch(request).unwrap_err();
+    server.join().unwrap();
+    assert!(
+        matches!(error, NetworkError::PolicyViolation(v) if matches!(v.violation_type, ViolationType::FetchTooLarge {limit:1,..}))
     );
 }

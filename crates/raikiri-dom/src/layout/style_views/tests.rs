@@ -251,9 +251,8 @@ fn assert_neutral_getters(view: raikiri_layout_style::LayoutStyleView<'_>, expec
 
 // These recipe tests explicitly refresh the published all-key view set.
 fn prepare_for_inspection(tree: &mut LayoutSession<'_>) {
-    let keys = tree.document.nodes.layout_keys().collect();
     tree.style_views
-        .prepare_keys(tree.document, keys, &tree.scoped_overrides);
+        .prepare(tree.document, &tree.scoped_overrides);
 }
 
 #[test]
@@ -684,9 +683,8 @@ fn flex_grid_queries_preserve_legacy_claims_and_prepared_facts() {
 
 pub(crate) fn prepare_all_layout_views(tree: &mut LayoutSession<'_>) {
     tree.publish_layout_cache_mutations();
-    let keys = tree.nodes.layout_keys().collect();
     tree.style_views
-        .prepare_keys(tree.document, keys, &tree.scoped_overrides);
+        .prepare(tree.document, &tree.scoped_overrides);
 }
 
 mod block_view_tests;
@@ -728,4 +726,15 @@ fn every_inline_box_is_classified_whatever_it_holds() {
     for node in [body, block, float, atomic, absolute] {
         assert!(!boxes[node], "node {node} is not an inline box");
     }
+}
+
+#[test]
+fn source_computed_answers_only_for_boxes_of_source_elements() {
+    let (mut doc, cascade, child, _) = fixture_with_styles("display:block", "display:grid");
+    let mut tree = LayoutSession::with_cascade(&mut doc, &cascade);
+    apply_computed_to_style_in_session(&mut tree, &cascade).unwrap();
+    prepare_for_inspection(&mut tree);
+    // The document root's box has a neutral recipe rather than a source.
+    assert!(tree.source_computed(0).is_none());
+    assert!(tree.source_computed(child).is_some());
 }

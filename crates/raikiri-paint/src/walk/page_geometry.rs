@@ -306,8 +306,8 @@ fn page_lines(
     content_height: f32,
     paint_shift: f32,
 ) -> PageLines {
-    band.map_or_else(
-        || PageLines::AlongY {
+    band.map_or(
+        PageLines::AlongY {
             start: if content_origin_y > 0.0 {
                 content_origin_y
             } else {

@@ -150,6 +150,43 @@ impl LayoutStyleView<'_> {
         }
         size
     }
+    /// The height from [`Self::size`] without reading an unused width
+    /// in the common case. Keep axis projection and flex adjustments in
+    /// the paired getters whenever they can affect the requested component.
+    #[inline]
+    pub fn height(&self) -> Dimension {
+        if self.geometry_transposed() || self.context.held_cross_size.is_some() {
+            return self.size().height;
+        }
+        self.library_height(LengthProperty::Height).dimension()
+    }
+
+    /// The height from [`Self::min_size`].
+    #[inline]
+    pub fn min_height(&self) -> LengthPercentageAuto {
+        if self.geometry_transposed()
+            || self.context.held_cross_size.is_some()
+            || self.context.carried_min_height.is_some()
+            || self.context.zero_min_main_axis.is_some()
+            || self.flags().contains(StyleFlags::TABLE_CELL)
+        {
+            return self.min_size().height;
+        }
+        self.library_height(LengthProperty::MinHeight).auto(false)
+    }
+
+    /// The height from [`Self::max_size`].
+    #[inline]
+    pub fn max_height(&self) -> LengthPercentageAuto {
+        if self.geometry_transposed()
+            || self.context.held_cross_size.is_some()
+            || self.context.unbounded_max[1]
+        {
+            return self.max_size().height;
+        }
+        self.library_height(LengthProperty::MaxHeight).auto(false)
+    }
+
     /// The minimum size.
     #[inline]
     pub fn min_size(&self) -> Size<LengthPercentageAuto> {
@@ -363,9 +400,35 @@ impl LayoutStyleView<'_> {
             && max.width.is_auto()
             && max.height.is_auto())
     }
+    /// The top edge from [`Self::margin`].
+    #[inline]
+    pub fn margin_top(&self) -> LengthPercentageAuto {
+        self.vertical_margin(|edges| edges.top)
+    }
+
+    /// The bottom edge from [`Self::margin`].
+    #[inline]
+    pub fn margin_bottom(&self) -> LengthPercentageAuto {
+        self.vertical_margin(|edges| edges.bottom)
+    }
+
+    #[inline]
+    fn vertical_margin(
+        &self,
+        select: impl FnOnce(Edges<LengthProperty>) -> LengthProperty,
+    ) -> LengthPercentageAuto {
+        use LengthProperty::*;
+        let property = select(self.edges(MarginTop, MarginRight, MarginBottom, MarginLeft));
+        let value = self.length(property).auto(true);
+        if value.is_auto() && self.table_owns_stretch_height() {
+            LengthPercentageAuto::length(0.0)
+        } else {
+            value
+        }
+    }
+
     /// The margin edges; `auto` is preserved except on a table-owned stretch
     /// height in the measurement-only view, where vertical auto margins are zero.
-    #[inline]
     pub fn margin(&self) -> Edges<LengthPercentageAuto> {
         use LengthProperty::*;
         let mut margin = self.edges(
@@ -385,7 +448,6 @@ impl LayoutStyleView<'_> {
         margin
     }
     /// The inset edges.
-    #[inline]
     pub fn inset(&self) -> Edges<LengthPercentageAuto> {
         use LengthProperty::*;
         self.edges(
@@ -396,7 +458,6 @@ impl LayoutStyleView<'_> {
         )
     }
     /// The padding edges.
-    #[inline]
     pub fn padding(&self) -> Edges<LengthPercentage> {
         use LengthProperty::*;
         if self.flags().contains(StyleFlags::COLLAPSING_TABLE) {
@@ -428,7 +489,6 @@ impl LayoutStyleView<'_> {
         self.percentage_edges(properties)
     }
     /// The border edges.
-    #[inline]
     pub fn border(&self) -> Edges<LengthPercentage> {
         use LengthProperty::*;
         self.percentage_edges([BorderTop, BorderRight, BorderBottom, BorderLeft])

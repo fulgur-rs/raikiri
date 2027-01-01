@@ -9,10 +9,10 @@ use crate::property::{
     BorderStyle, BoxShadowItem, ColumnWidthValue, ColumnsShorthand, CssPosition, CssPositionOffset,
     FlexBasisValue, FlexShorthand, FontShorthand, FontShorthandSize, GapShorthand, GridShorthand,
     GridTemplateTracks, GridTrackSize, Length, LengthOrAuto, LengthOrNormal, LengthPercentageCalc,
-    LengthPercentageOrCalc, Outline, OutlineColor, OutlineStyle, OverflowXY, PaddingValue,
-    PropertyValue, Sides, TextDecorationInset, TextDecorationShorthand, TextDecorationThickness,
-    TextIndentLength, TextIndentValue, TextShadowItem, TextShadowLength, TextUnderlineOffset,
-    TransformFunction, resolve_overflow,
+    LengthPercentageOrCalc, OffsetAnchor, OffsetPosition, Outline, OutlineColor, OutlineStyle,
+    OverflowXY, PaddingValue, PropertyValue, Sides, TextDecorationInset, TextDecorationShorthand,
+    TextDecorationThickness, TextIndentLength, TextIndentValue, TextShadowItem, TextShadowLength,
+    TextUnderlineOffset, TransformFunction, resolve_overflow,
 };
 use crate::resolve::{
     ComputedBackgroundSize, ComputedLength, ComputedLengthPercentage,
@@ -588,6 +588,17 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::AspectRatio(_)
         | PropertyValue::ColumnRuleStyle(_)
         | PropertyValue::ColumnRuleColor(_)
+        | PropertyValue::RowRuleStyle(_)
+        | PropertyValue::RowRuleColor(_)
+        | PropertyValue::ColumnRuleBreak(_)
+        | PropertyValue::RowRuleBreak(_)
+        | PropertyValue::ColumnRuleVisibilityItems(_)
+        | PropertyValue::RowRuleVisibilityItems(_)
+        | PropertyValue::RuleOverlap(_)
+        | PropertyValue::GapRuleShorthand(_)
+        | PropertyValue::GapRuleList(
+            crate::property::GapRuleList::Style { .. } | crate::property::GapRuleList::Color { .. },
+        )
         | PropertyValue::ColumnCount(_)
         | PropertyValue::ColumnWidth(ColumnWidthValue::Auto)
         | PropertyValue::ColumnHeight(ColumnWidthValue::Auto)
@@ -624,9 +635,26 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::BackgroundClip(_)
         | PropertyValue::BackgroundBlendMode(_)
         | PropertyValue::BackgroundOrigin(_)
+        | PropertyValue::MaskRepeat(_)
+        | PropertyValue::MaskOrigin(_)
+        | PropertyValue::MaskClip(_)
+        | PropertyValue::MaskComposite(_)
+        | PropertyValue::MaskMode(_)
 
         | PropertyValue::ObjectFit(_)
+        | PropertyValue::ImageRendering(_)
         | PropertyValue::Isolation(_)
+        | PropertyValue::TransformBox(_)
+        | PropertyValue::ShapeOutside(_)
+        | PropertyValue::ShapeImageThreshold(_)
+        | PropertyValue::CornerShape(_)
+        | PropertyValue::CornerTopLeftShape(_)
+        | PropertyValue::CornerTopRightShape(_)
+        | PropertyValue::CornerBottomRightShape(_)
+        | PropertyValue::CornerBottomLeftShape(_)
+        | PropertyValue::TextBoxTrim(_)
+        | PropertyValue::TextBoxEdge(_)
+        | PropertyValue::TextBox(_)
         | PropertyValue::BoxDecorationBreak(_)
         | PropertyValue::MixBlendMode(_)
         | PropertyValue::Contain(_)
@@ -637,10 +665,15 @@ pub(super) fn absolutize_in_page_context(
         | PropertyValue::WillChange(_)
 
         | PropertyValue::ClipPath(_)
+        | PropertyValue::BorderShape(_)
+        | PropertyValue::InitialLetter(_)
         // `filter`'s computed value is as specified: embedded lengths stay untouched.
         | PropertyValue::Filter(_)
+        | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
+        | PropertyValue::LineClamp(_)
+        | PropertyValue::WebkitBoxOrient(_)
         | PropertyValue::BorderCollapse(_)
         | PropertyValue::CaptionSide(_)
         | PropertyValue::EmptyCells(_)) => v,
@@ -671,6 +704,37 @@ pub(super) fn absolutize_in_page_context(
                 .width
                 .px(),
             ))
+        }
+        PropertyValue::RowRuleWidth(width) => PropertyValue::RowRuleWidth(Length::Px(
+            resolve_length(width, font_size, own_line_height, ctx).px(),
+        )),
+        PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
+            row,
+            list,
+            computed,
+        }) => {
+            PropertyValue::GapRuleList(crate::property::GapRuleList::Width {
+                row,
+                computed,
+                list: list
+                    .iter()
+                    .map(|item| crate::property::GapRuleListItem {
+                        repeat: item.repeat,
+                        values: item
+                            .values
+                            .iter()
+                            .map(|&width| {
+                                Length::Px(
+                                    resolve_length(width, font_size, own_line_height, ctx).px(),
+                                )
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+        }
+        PropertyValue::GapRuleInset(slot, inset) => {
+            PropertyValue::GapRuleInset(slot, basis.lpn(inset))
         }
         PropertyValue::ColumnWidth(ColumnWidthValue::Length(length)) => {
             PropertyValue::ColumnWidth(ColumnWidthValue::Length(Length::Px(
@@ -709,8 +773,18 @@ pub(super) fn absolutize_in_page_context(
                 })
                 .collect(),
         ),
-        PropertyValue::MaskImage(img) => PropertyValue::MaskImage(
-            crate::resolve::resolve_background_image(img, font_size, own_line_height, ctx),
+        PropertyValue::MaskImage(images) => PropertyValue::MaskImage(
+            images
+                .iter()
+                .map(|img| {
+                    crate::resolve::resolve_background_image(
+                        img.clone(),
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    )
+                })
+                .collect(),
         ),
         // ── border-image ─────────────────────────────────────────────────
         PropertyValue::BorderImageSource(img) => PropertyValue::BorderImageSource(
@@ -941,6 +1015,12 @@ pub(super) fn absolutize_in_page_context(
                 resolve_length(v, font_size, own_line_height, ctx).px(),
             ))
         }
+        // A percentage of `shape-margin` stays one: it resolves against the
+        // containing block in layout (CSS Shapes 1 §6.3).
+        PropertyValue::ShapeMargin(v) => PropertyValue::ShapeMargin(match v {
+            Length::Percent(_) => v,
+            v => Length::Px(resolve_length(v, font_size, own_line_height, ctx).px()),
+        }),
         PropertyValue::OverflowClipMargin(v) => PropertyValue::OverflowClipMargin(crate::property::OverflowClipMargin {
             visual_box: v.visual_box,
             offset: Length::Px(resolve_length(v.offset, font_size, own_line_height, ctx).px()),
@@ -973,6 +1053,12 @@ pub(super) fn absolutize_in_page_context(
         PropertyValue::BackgroundPosition(v) => {
             PropertyValue::BackgroundPosition(v.iter().map(|p| basis.css_position(*p)).collect())
         }
+        PropertyValue::MaskSize(v) => PropertyValue::MaskSize(
+            v.iter().map(|size| basis.background_size(size.clone())).collect(),
+        ),
+        PropertyValue::MaskPosition(v) => {
+            PropertyValue::MaskPosition(v.iter().map(|p| basis.css_position(*p)).collect())
+        }
         PropertyValue::BackgroundPositionX(v) => PropertyValue::BackgroundPositionX(
             v.iter().map(|p| basis.css_position_offset(*p)).collect(),
         ),
@@ -991,6 +1077,19 @@ pub(super) fn absolutize_in_page_context(
                 layer.size = basis.background_size(layer.size.clone());
             }
             PropertyValue::Background(shorthand)
+        }
+        PropertyValue::Mask(mut shorthand) => {
+            for layer in shorthand.layers.iter_mut() {
+                layer.image = crate::resolve::resolve_background_image(
+                    std::mem::replace(&mut layer.image, crate::property::BackgroundImage::None),
+                    font_size,
+                    own_line_height,
+                    ctx,
+                );
+                layer.position = basis.css_position(layer.position);
+                layer.size = basis.background_size(layer.size.clone());
+            }
+            PropertyValue::Mask(shorthand)
         }
         // ── text-decoration-thickness / text-decoration-inset ────────────
         PropertyValue::TextDecorationThickness(t) => {
@@ -1196,5 +1295,18 @@ pub(super) fn absolutize_in_page_context(
                 ))
             }
         }
+        // Only `translate` carries lengths; `rotate` and `scale` pass through.
+        PropertyValue::Translate(f) => PropertyValue::Translate(f.map(|f| basis.transform_function(f))),
+        v @ (PropertyValue::Rotate(_) | PropertyValue::Scale(_)) => v,
+        // `offset-path` keeps its lengths for the painter, like `clip-path`.
+        v @ (PropertyValue::OffsetPath(_) | PropertyValue::OffsetRotate(_)) => v,
+        PropertyValue::OffsetDistance(v) => PropertyValue::OffsetDistance(basis.signed_lpc(v)),
+        PropertyValue::OffsetPosition(OffsetPosition::Position(v)) => {
+            PropertyValue::OffsetPosition(OffsetPosition::Position(basis.css_position(v)))
+        }
+        PropertyValue::OffsetAnchor(OffsetAnchor::Position(v)) => {
+            PropertyValue::OffsetAnchor(OffsetAnchor::Position(basis.css_position(v)))
+        }
+        v @ (PropertyValue::OffsetPosition(_) | PropertyValue::OffsetAnchor(_)) => v,
     }
 }

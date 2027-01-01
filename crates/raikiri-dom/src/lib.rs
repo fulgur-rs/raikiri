@@ -62,6 +62,8 @@ mod normal_line_height;
 mod page_projection;
 mod restyle;
 mod running;
+#[doc(hidden)]
+pub mod shape_geometry;
 // cov:ignore: public re-exports have no runtime behavior to measure.
 pub use running::{
     MAX_GENERATED_TEXT_BYTES, ResolvedPageGeometry, RunningElementPage, RunningIndex,
@@ -69,12 +71,15 @@ pub use running::{
     resolve_page_geometry, used_running_element_width,
 };
 mod target;
+mod target_values;
+pub use target_values::{TargetValues, fragment_of, target_counter_references};
 
 mod column_rules;
 pub mod document;
 pub mod dom_impl;
 #[doc(hidden)]
 pub mod fonts;
+mod gap_decorations;
 pub mod layout;
 #[doc(hidden)]
 pub mod paint_rules;
@@ -129,6 +134,7 @@ pub use layout::{StandaloneAlign, StandaloneImage, StandaloneStyle, StandaloneTe
 #[doc(hidden)]
 pub use layout::{establishes_fixed_containing_block, has_applied_transform, is_transformable};
 pub use margin_boxes::MarginBoxContentImage;
+pub use margin_boxes::page_counter;
 pub use margin_boxes::{
     DeferredGlyph, DeferredSlot, DeferredValue, MarginBox, MarginBoxBackgroundImage,
     MarginBoxBorder, MarginBoxNamedValues, MarginBoxPageContext, MarginBoxRunning, MarginBoxText,
@@ -136,6 +142,8 @@ pub use margin_boxes::{
 };
 pub use margin_boxes::{margin_box_content_image_urls, page_margin_box_content_image_urls};
 pub use node::{CanvasBitmap, CanvasBitmapError, ElementData, Node, NodeData, NodeFlags, TextData};
+// cov:ignore: this type re-export has no executable coverage mapping.
+pub use page_projection::continuation::PageTokenPosition;
 pub use page_projection::continuation::{CrossingBox, PageStart, PageStartToken};
 pub use page_projection::fragment::{Fragment, FragmentKind, OverflowClip, RepeatKind};
 pub use page_projection::generated_boxes::{GeneratedBox, LineBox};
@@ -198,3 +206,7 @@ mod base_url_diagnostics;
 pub use base_url_diagnostics::{
     BaseUrlWork, begin_base_url_diagnostics, finish_base_url_diagnostics,
 };
+
+#[cfg(feature = "rendering-diagnostics")]
+#[doc(hidden)]
+pub mod rendering_diagnostics;

@@ -266,7 +266,7 @@ pub fn continue_at_page_widths(
     )
 }
 
-/// Lay the document out from page `page`, which begins at `start`, and
+/// Lay the document out from the page and start in `resume`, and
 /// relay out every later page run of another content width, as
 /// [`continue_at_page_widths`] does.
 ///
@@ -274,53 +274,86 @@ pub fn continue_at_page_widths(
 /// `page` are left as they are, without content. On success they describe
 /// every page and the continuations hold the content of the pages from
 /// `page` on. Extra geometries after the resumed page seed the first
-/// schedule only and are replaced by the actual pages. `earlier` holds the
+/// schedule only and are replaced by the actual pages. `resume` holds the
 /// boxes crossing `start` in the earlier layout, which the relayout continues.
 /// Returns `None` when the relayout does not reproduce the page start.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn resume_at(
     inputs: &ContinuationInputs<'_>,
     document: &Document,
     cascade: &CascadeResult,
     slices: &mut Vec<PageSlice>,
     geometries: &mut Vec<ResolvedPageGeometry>,
-    page: usize,
-    start: PageStart,
-    earlier: &[CrossingBox],
+    resume: &super::ResumePoint,
+    cascade_for: &compact::WindowCascade<'_>,
 ) -> Result<Option<Vec<Continuation>>, LayoutError> {
-    let Some((continuation, pages)) = relayout_from(
-        inputs,
-        PageAxis::of(document, cascade),
-        slices,
-        geometries,
-        RelayoutStart {
-            page,
-            start,
-            earlier: Some(earlier),
-            content_before: None,
-            left_out: &[],
-        },
-    )?
-    else {
+    let page = resume.first_page as usize;
+    let axis = PageAxis::of(document, cascade);
+    let prepare = || {
+        Relayout::new(
+            inputs,
+            axis,
+            slices,
+            geometries,
+            RelayoutStart {
+                page,
+                start: resume.start,
+                earlier: Some(&resume.earlier_fragments),
+                content_before: None,
+                left_out: &[],
+            },
+        )
+    };
+    let layout = prepare();
+    // Equal page widths do not guarantee identical line breaks. The scheduled
+    // pass verifies the token and its offset. On a miss, measure a fresh copy
+    // so the speculative pass cannot affect the retry.
+    let copy = if let Some(y) = resume.line.and_then(|line| layout.resume_line_y(line)) {
+        // A stale position can spill content onto an extra page before
+        // token validation. Only the measured layout can confirm that limit.
+        match layout.resume_at_token(y) {
+            Ok(None) | Err(LayoutError::PageLimitExceeded { .. }) => prepare().run()?,
+            result => result?,
+        }
+    } else {
+        layout.run()?
+    };
+    let Some(copy) = copy else {
         return Ok(None);
     };
     slices.truncate(page);
-    slices.extend(pages);
+    slices.extend(copy.pages);
     geometries.truncate(page);
-    geometries.extend((inputs.page_geometries)(&slices[page..]));
-    // `document` is not laid out here, so it names no source position for
-    // a window of pages.
-    let left_out = LeftOut::new(inputs, document, cascade, 0);
-    continue_from(
+    geometries.extend(copy.geometries);
+    // The first resumed run still has source IDs. Use its visible suffix
+    // to size later windows, leaving already delivered groups out.
+    match compact::attempt(
         inputs,
-        &left_out,
-        document,
-        cascade,
+        &copy.continuation.document,
+        page,
+        &copy.continuation.cascade,
         slices,
         geometries,
-        vec![continuation],
-        page,
-    )
+        cascade_for,
+    ) {
+        Ok(mut windows) => {
+            windows.insert(0, copy.continuation);
+            Ok(windows)
+        }
+        Err(error) => error.recover(|| {
+            // The original document has no projection for choosing a window end.
+            let left_out = LeftOut::new(inputs, document, cascade, 0);
+            continue_from(
+                inputs,
+                &left_out,
+                document,
+                cascade,
+                slices,
+                geometries,
+                vec![copy.continuation],
+                page,
+            )
+        }),
+    }
     .map(Some)
 }
 
@@ -549,15 +582,10 @@ impl BesideFloats {
             left_out: &before,
         };
         let copy = relayout_from(inputs, PageAxis::Y, slices, geometries, start)?;
-        Ok(copy.map(|(mut continuation, pages)| {
+        Ok(copy.map(|mut copy| {
             self.laid_out += 1;
-            continuation.beside_floats = true;
-            RelaidOut {
-                geometries: (inputs.page_geometries)(&pages),
-                continuation,
-                pages,
-                windowed: false,
-            }
+            copy.continuation.beside_floats = true;
+            copy
         }))
     }
 
@@ -662,6 +690,8 @@ fn redo_window(
             content_before: &redo.content_before,
             segment: &segment,
         };
+        #[cfg(feature = "rendering-diagnostics")]
+        crate::rendering_diagnostics::record(|work| work.retries.window_expansion += 1);
         let relaid_out =
             relayout_with_windows(inputs, left_out, axis, slices, geometries, &resume, &[])?;
         redone = relaid_out.map(|relaid_out| {
@@ -749,7 +779,13 @@ fn relayout_with_windows(
         before
     };
     // `continues` tells whether the content before the start is left out.
+    #[cfg(feature = "rendering-diagnostics")]
+    let tried = std::cell::Cell::new(false);
     let relayout = |left: &[usize], continues: bool| {
+        #[cfg(feature = "rendering-diagnostics")]
+        if tried.replace(true) {
+            crate::rendering_diagnostics::record(|work| work.retries.window_expansion += 1);
+        }
         relayout_from(
             inputs,
             axis,
@@ -768,25 +804,16 @@ fn relayout_with_windows(
             },
         )
     };
-    let relaid_out = |(continuation, pages): (Continuation, Vec<PageSlice>), windowed| {
-        let geometries = (inputs.page_geometries)(&pages);
-        RelaidOut {
-            continuation,
-            pages,
-            geometries,
-            windowed,
-        }
-    };
     for &pages_ahead in windows {
         let Some((cut, after)) = left_out.after(token, pages_ahead) else {
             break;
         };
         let left: Vec<usize> = before.iter().chain(&after).copied().collect();
-        let Some(copy) = relayout(&left, !before.is_empty())? else {
+        let Some(mut copy) = relayout(&left, !before.is_empty())? else {
             break;
         };
-        let copy = relaid_out(copy, true);
         if reaches_the_next_run(axis, &copy, cut) {
+            copy.windowed = true;
             #[cfg(test)]
             count_left_out(!before.is_empty(), true);
             return Ok(Some(copy));
@@ -797,9 +824,9 @@ fn relayout_with_windows(
     {
         #[cfg(test)]
         count_left_out(!before.is_empty(), false);
-        return Ok(Some(relaid_out(copy, false)));
+        return Ok(Some(copy));
     }
-    Ok(relayout(&[], false)?.map(|copy| relaid_out(copy, false)))
+    relayout(&[], false)
 }
 
 /// Count a kept copy that leaves `before` out, and a window when `windowed`.
@@ -1133,15 +1160,47 @@ impl Schedule {
     }
 }
 
-/// Whether `next`, the schedule that the laid out pages give, has the heights
-/// of `used`, the one they were laid out with. Pages of another width are
-/// relaid out by the next continuation, so only heights have to match.
-fn schedule_is_stable(next: &[f32], used: &[f32]) -> bool {
-    next.len() <= used.len()
-        && next
-            .iter()
-            .zip(used)
-            .all(|(next, used)| (next - used).abs() <= WIDTH_TOLERANCE)
+/// Check that every resolved page height in `next` matches the schedule
+/// `used` for this pass. The next continuation handles width changes.
+///
+/// Check implicit pages against the last step or the pair selected by
+/// [`PageLayoutControl::with_page_sides`]. Each page consumes one cached
+/// step, even when the pattern repeats in pairs. Beyond that range the
+/// caller must retry with explicit heights to confirm the page origins.
+fn schedule_is_stable(next: &[f32], used: &[f32], repeat_sides: bool) -> bool {
+    let common = next.len().min(used.len());
+    // Even a subpixel step difference can move a break across a boundary.
+    if next[..common] != used[..common] {
+        return false;
+    }
+    if next.len() <= used.len() {
+        return true;
+    }
+
+    // The paginator accumulates repeated steps with the same rounding as
+    // an explicit schedule. Beyond its cache we need an explicit retry.
+    let Some(step) = used.last() else {
+        return false;
+    };
+    let pattern = if repeat_sides && used.len() >= 3 {
+        &used[used.len() - 2..]
+    } else {
+        std::slice::from_ref(step)
+    };
+    let tail = &next[common..];
+    if tail.len() > PageLayoutControl::MAX_CUMULATIVE_STEPS
+        || tail.iter().zip(pattern.iter().cycle()).any(|(a, b)| a != b)
+    {
+        return false;
+    }
+    // Require a finite, strictly increasing sequence before accepting an
+    // implicit tail. At very large origins a positive step can round away.
+    let mut origin = 0.0;
+    next.iter().all(|&size| {
+        let previous = origin;
+        origin += size;
+        origin.is_finite() && origin > previous
+    })
 }
 
 /// A copy of the document that is laid out again at the content width of a
@@ -1173,13 +1232,33 @@ fn relayout_from<'a>(
     slices: &'a [PageSlice],
     geometries: &'a [ResolvedPageGeometry],
     resume: RelayoutStart<'a>,
-) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
+) -> Result<Option<RelaidOut>, LayoutError> {
     Relayout::new(inputs, axis, slices, geometries, resume).run()
 }
 
+pub(crate) fn is_text_or_span(dom: &Document, cascade: &CascadeResult, id: usize) -> bool {
+    use raikiri_style::property::{DisplayValue, PositionValue, WritingMode};
+
+    dom.get_node(id).is_some_and(|node| {
+        if node.text_content().is_some() {
+            return true;
+        }
+        let style = &cascade.computed[id];
+        node.tag_name() == Some("span")
+            && style.display == DisplayValue::Inline
+            && style.position == PositionValue::Static
+            && style.float == FloatValue::None
+            && style.writing_mode == WritingMode::HorizontalTb
+            && !cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(id as u64))
+            && matches!(node.children.as_slice(), [text] if dom.get_node(*text).is_some_and(|n| n.text_content().is_some()))
+    })
+}
+
 impl Relayout<'_> {
-    fn run(mut self) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
-        if let Some(y) = self.plain_block_y() {
+    fn run(mut self) -> Result<Option<RelaidOut>, LayoutError> {
+        if let PageStartToken::Node(id) = self.resume.start.token
+            && let Some(y) = self.plain_block_y(id)
+        {
             return self.resume_at_token(y);
         }
         // The token was found on the earlier layout's page, and the copy lays out
@@ -1248,11 +1327,29 @@ impl<'a> Relayout<'a> {
             .all(|v| matches!(v, PageValue::Auto))
     }
 
-    // After skipping earlier blocks, a plain text block directly in the
-    // body starts at its collapsed top margin. Restrict this shortcut to
-    // cases where that margin dominates the body's and no intervening box
-    // can change it. The scheduled layout still verifies the page start.
-    fn plain_block_y(&self) -> Option<f32> {
+    fn resume_line_y(&self, line: super::ResumeLine) -> Option<f32> {
+        // A forced continuation break after a preserved newline can insert
+        // an extra line. Measure such paragraphs directly.
+        if self
+            .cascade
+            .computed
+            .get(line.root)?
+            .effective_white_space_collapse
+            != raikiri_style::property::WhiteSpaceCollapse::Collapse
+            || self.geometry.content_box.width != line.page_width
+            || !line.top.is_finite()
+            || line.top <= 0.0
+        {
+            return None;
+        }
+        Some(self.plain_block_y(line.root)? + line.top)
+    }
+
+    // A first text block can start at a known top margin. Streaming
+    // keeps earlier siblings hidden. Compact windows remove them and
+    // may also restore a chain of ancestors. In either case the scheduled
+    // layout still verifies the token and its offset.
+    fn plain_block_y(&self, id: usize) -> Option<f32> {
         use raikiri_style::property::{
             Contain, DisplayValue, OverflowValue, PositionValue, WhiteSpaceCollapse, WritingMode,
         };
@@ -1260,52 +1357,40 @@ impl<'a> Relayout<'a> {
             ComputedLengthPercentageOrAuto::Px, ComputedLengthPercentageOrCalc, ComputedPadding,
         };
 
-        let PageStartToken::Node(id) = self.resume.start.token else {
-            return None;
-        };
-        if self.inputs.skipped.is_empty()
+        let compact = self.document.is_continuation_window();
+        if (!compact && self.inputs.skipped.is_empty())
             || self.resume.earlier.is_none()
             || self.resume.start.offset != 0.0
-            || !self.cascade.pseudo.is_empty()
+            // A compact window can omit the original owners.
+            || (compact && !self.cascade.pseudo.is_empty())
             || !self.automatic_page_names()
         {
             return None;
         }
         let dom = &self.document;
-        let body = dom.parent_of(id)?;
         let root = dom.document_element_index()?;
         let styles = &self.cascade.computed;
-        let parent = dom.get_node(body)?;
-        let omitted = |&child: &usize| {
-            dom.get_node(child).is_some_and(|node| {
-                if node.tag_name().is_some() {
-                    return styles[child].display == DisplayValue::None;
-                }
-                styles[body].effective_white_space_collapse == WhiteSpaceCollapse::Collapse
-                    && node.text_content().is_some_and(|text| {
-                        text.bytes()
-                            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-                    })
-            })
-        };
-        if dom.parent_of(body) != Some(root)
-            || parent.tag_name() != Some("body")
-            || !parent
-                .children
+        // Leading text establishes the first line. Later text and simple
+        // inline spans can change wrapping without introducing a block
+        // before it.
+        let (&first, rest) = dom.get_node(id)?.children.split_first()?;
+        if dom
+            .get_node(first)?
+            .text_content()
+            .is_none_or(|s| s.trim().is_empty())
+            || !rest
                 .iter()
-                .take_while(|&&child| child != id)
-                .all(omitted)
+                .all(|&child| is_text_or_span(dom, &self.cascade, child))
         {
             return None;
         }
-        if !matches!(dom.get_node(id)?.children.as_slice(), [text]
-            if dom.get_node(*text)?.text_content().is_some_and(|s| !s.trim().is_empty()))
-        {
-            return None;
-        }
-        for node in [root, body, id] {
+        // Earlier siblings are checked for omission below. Only the first
+        // visible block and its ancestors can generate content before its text.
+        let needs_measurement = |node: usize| {
             let style = &styles[node];
-            if style.display != DisplayValue::Block
+            self.cascade
+                .has_pseudo_style_on(raikiri_style::StyleNodeId::new(node as u64))
+                || style.display != DisplayValue::Block
                 || style.position != PositionValue::Static
                 || style.float != FloatValue::None
                 || style.writing_mode != WritingMode::HorizontalTb
@@ -1318,9 +1403,65 @@ impl<'a> Relayout<'a> {
                     style.padding.top,
                     ComputedPadding::Linear(ComputedLengthPercentageOrCalc::Px(0.0))
                 )
+        };
+        if compact {
+            // Only the first retained child of each zero-inset block
+            // can start at the page origin. A retained predecessor can
+            // still contribute a collapsed margin or a forced break.
+            let mut node = id;
+            loop {
+                if needs_measurement(node) || !matches!(styles[node].margin.top, Px(0.0)) {
+                    return None;
+                }
+                if node == root {
+                    return Some(0.0);
+                }
+                let parent = dom.parent_of(node)?;
+                if dom.get_node(parent)?.children.first() != Some(&node) {
+                    return None;
+                }
+                node = parent;
+            }
+        }
+        // A stream can keep zero-inset wrappers around the first visible
+        // paragraph. Check each level, including preceding hidden siblings.
+        let mut child = id;
+        let body = loop {
+            let parent = dom.parent_of(child)?;
+            let node = dom.get_node(parent)?;
+            let omitted = |&child: &usize| {
+                dom.get_node(child).is_some_and(|node| {
+                    if node.tag_name().is_some() {
+                        return styles[child].display == DisplayValue::None;
+                    }
+                    styles[parent].effective_white_space_collapse == WhiteSpaceCollapse::Collapse
+                        && node.text_content().is_some_and(|text| {
+                            text.bytes()
+                                .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                        })
+                })
+            };
+            if needs_measurement(child)
+                || !node
+                    .children
+                    .iter()
+                    .take_while(|&&sibling| sibling != child)
+                    .all(omitted)
             {
                 return None;
             }
+            if dom.parent_of(parent) == Some(root) && node.tag_name() == Some("body") {
+                break parent;
+            }
+            if !matches!(styles[child].margin.top, Px(0.0))
+                || !matches!(styles[parent].margin.top, Px(0.0))
+            {
+                return None;
+            }
+            child = parent;
+        };
+        if needs_measurement(root) || needs_measurement(body) {
+            return None;
         }
         match (
             &styles[root].margin.top,
@@ -1348,7 +1489,7 @@ impl<'a> Relayout<'a> {
         // same cascade. Named pages require a temporary change in place,
         // which paragraph retention cannot detect.
         let page_values = if self.automatic_page_names() {
-            if !self.inputs.skipped.is_empty() {
+            if !self.inputs.skipped.is_empty() || self.document.is_continuation_window() {
                 self.document.set_ifc_retain_paragraphs(true);
             }
             None
@@ -1367,7 +1508,11 @@ impl<'a> Relayout<'a> {
         let control = PageLayoutControl::for_geometry_discovery(self.inputs.max_pages)
             .with_abort_check(self.inputs.abort_check);
         let mut token_y = None;
-        for _ in 0..MAX_MEASURE_PASSES {
+        for _pass in 0..MAX_MEASURE_PASSES {
+            #[cfg(feature = "rendering-diagnostics")]
+            if _pass > 0 {
+                crate::rendering_diagnostics::record(|work| work.retries.measure_limit += 1);
+            }
             let measured = self.lay_out_measuring_pages(measure_height, &control)?;
             // Content taller than one measuring page runs onto the next, so the
             // token's offset counts from the first measuring page.
@@ -1445,10 +1590,7 @@ impl<'a> Relayout<'a> {
     /// first measuring page, until the pages it lays out give the schedule
     /// that it was laid out with. `None` when the copy does not reproduce the
     /// page start.
-    fn resume_at_token(
-        mut self,
-        token_y: f32,
-    ) -> Result<Option<(Continuation, Vec<PageSlice>)>, LayoutError> {
+    fn resume_at_token(mut self, token_y: f32) -> Result<Option<RelaidOut>, LayoutError> {
         let page = self.resume.page;
         let schedule = Schedule::new(token_y, self.resume.start.offset);
         let skipped = schedule.skipped();
@@ -1456,15 +1598,60 @@ impl<'a> Relayout<'a> {
             self.document.continue_fragments(earlier.iter().copied());
         }
         let mut steps = schedule.steps(self.axis, &self.geometries[page..]);
-        let control = PageLayoutControl::new(self.inputs.max_pages.map(|limit| {
+        // Advancing a compact window usually reveals one more page.
+        // Predict its height from the previous page on the same side,
+        // including when only one page remains after the resume point.
+        // The stability check still verifies every resolved step.
+        if self.document.is_continuation_window()
+            && let [.., same_side, _] = self.geometries
+        {
+            steps.push(self.axis.block_size(*same_side));
+        }
+        let max_pages = self.inputs.max_pages.map(|limit| {
             limit
                 .saturating_sub(page as u32)
                 .saturating_add(skipped as u32)
-        }))
-        .with_abort_check(self.inputs.abort_check);
-        for _ in 0..MAX_SCHEDULE_PASSES {
+        });
+        // Repeating a short last page can exhaust the budget before the
+        // next side's actual height is known. Keep only the allowed prefix
+        // until its steps agree, then confirm any overflow strictly.
+        let mut confirm_limit = false;
+        #[cfg(feature = "rendering-diagnostics")]
+        let mut changed = false;
+        let mut pass = 0;
+        while pass < MAX_SCHEDULE_PASSES || confirm_limit {
+            #[cfg(feature = "rendering-diagnostics")]
+            if pass > 0 {
+                crate::rendering_diagnostics::record(|work| {
+                    if confirm_limit {
+                        work.retries.strict_page_limit += 1;
+                    } else if changed {
+                        work.retries.height_changed += 1;
+                    } else {
+                        work.retries.schedule_short += 1;
+                    }
+                });
+            }
             #[cfg(test)]
             SCHEDULE_PASSES.with(|passes| passes.set(passes.get() + 1));
+            // A width relayout has an earlier projection to compare with.
+            // Keep the full prefix, including any named pages, and try
+            // its final pair for newly discovered pages. A streaming
+            // checkpoint has no such projection. Changing its retries
+            // can move a delivery boundary and change fragment extents.
+            let repeat_sides = self.resume.content_before.is_some()
+                && matches!(steps.as_slice(), [_, .., a, b] if a != b);
+            let control = if confirm_limit || max_pages.is_none_or(|max| max as usize <= skipped) {
+                PageLayoutControl::new(max_pages)
+            } else {
+                PageLayoutControl::for_geometry_discovery(max_pages)
+            }
+            .with_abort_check(self.inputs.abort_check);
+            let control = if repeat_sides {
+                control.with_page_sides()
+            } else {
+                control.with_cumulative_tail()
+            };
             let laid_out = self.lay_out_steps(&steps, skipped, &control)?;
             if schedule.misses_the_lead(&laid_out) {
                 return Ok(None); // cov:ignore: defensive; the lead page ends at a line or box edge, so the copy breaks there
@@ -1472,7 +1659,33 @@ impl<'a> Relayout<'a> {
             let pages = self.resumed_pages(&laid_out[skipped..]);
             let resumed = self.resumed_geometries(&pages);
             let next_steps = schedule.steps(self.axis, &resumed);
-            if !schedule_is_stable(&next_steps, &steps) {
+            #[cfg(feature = "rendering-diagnostics")]
+            {
+                changed = !schedule_is_stable(
+                    &next_steps[..next_steps.len().min(steps.len())],
+                    &steps,
+                    repeat_sides,
+                );
+                crate::rendering_diagnostics::record(|work| {
+                    work.schedules
+                        .push(crate::rendering_diagnostics::SchedulePass {
+                            first_page: page,
+                            pass,
+                            predicted: steps.len() - skipped,
+                            actual: pages.len(),
+                            height_changed: changed,
+                            input_bytes: None,
+                            shadow: None,
+                        })
+                });
+            }
+            let stable = schedule_is_stable(&next_steps, &steps, repeat_sides);
+            let truncated = control.page_limit_reached();
+            if !stable || truncated {
+                pass += 1;
+                // Even the last discovery pass owes a strict check of a
+                // truncated prefix. A strict pass cannot truncate again.
+                confirm_limit = truncated && (stable || pass == MAX_SCHEDULE_PASSES);
                 steps = next_steps;
                 continue;
             }
@@ -1486,9 +1699,9 @@ impl<'a> Relayout<'a> {
                 self.geometry.page_box,
                 &pages,
                 &projection,
-                &control,
+                &PageLayoutControl::new(max_pages).with_abort_check(self.inputs.abort_check),
             )?; // cov:ignore: only a cancellation landing in this pass fails it; the first projection already met the same work limits
-            return Ok(self.into_continuation(pages));
+            return Ok(self.into_continuation(pages, resumed));
         }
         // cov:ignore: no fixture keeps a page schedule changing through every pass
         Ok(None)
@@ -1566,17 +1779,21 @@ impl<'a> Relayout<'a> {
 
     /// The copy as a continuation with its `pages`, unless the resumed page
     /// does not begin as the earlier layout's did.
-    fn into_continuation(self, pages: Vec<PageSlice>) -> Option<(Continuation, Vec<PageSlice>)> {
-        (self.starts_at_the_token() && self.has_the_content_before_it()).then(|| {
-            (
-                Continuation {
-                    first_page: self.resume.page as u32,
-                    document: self.document,
-                    cascade: self.cascade,
-                    beside_floats: false,
-                },
-                pages,
-            )
+    fn into_continuation(
+        self,
+        pages: Vec<PageSlice>,
+        geometries: Vec<ResolvedPageGeometry>,
+    ) -> Option<RelaidOut> {
+        (self.starts_at_the_token() && self.has_the_content_before_it()).then(|| RelaidOut {
+            continuation: Continuation {
+                first_page: self.resume.page as u32,
+                document: self.document,
+                cascade: self.cascade,
+                beside_floats: false,
+            },
+            pages,
+            geometries,
+            windowed: false,
         })
     }
 
@@ -1612,3 +1829,6 @@ impl<'a> Relayout<'a> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

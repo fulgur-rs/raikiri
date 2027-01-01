@@ -420,6 +420,26 @@ fn alternating_windows_retain_bounded_source_nodes_and_link_owners() {
 }
 
 #[test]
+fn continuation_root_box_identifies_the_original_document_element() {
+    let html = format!(
+        "<!doctype html><!--before-html--><html id='source'>{ALTERNATING}\
+         <style>p{{margin:0;break-before:page}}</style>{}",
+        "<p>text</p>".repeat(8)
+    );
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 8);
+    let dom = layout.page(0).unwrap().dom();
+    let root = find(&dom, dom.root(), "html").unwrap();
+    let copy = layout.out.continuations.first().unwrap();
+    assert!(copy.document.is_continuation_window());
+    for page in layout.pages() {
+        let node = page.root_box().unwrap().node;
+        assert_eq!(node, root, "page {}", page.index());
+        assert_eq!(page.dom().attr(node, "id"), Some("source"));
+    }
+}
+
+#[test]
 fn compact_headers_use_the_original_counter_and_heading() {
     let chapters: String = (0..16)
         .map(|i| format!("<h2>T{i}</h2><p>text</p>"))
@@ -554,6 +574,117 @@ fn matches_existing_continuations(html: &str) {
     let reference = pages(html);
     EXTRACT_WINDOWS.set(true);
     assert_eq!(pages(html), reference);
+}
+
+#[test]
+fn compact_keeps_a_last_page_without_a_start_in_the_final_window() {
+    let blocks = "<article style='break-before:page'>one</article>".repeat(8);
+    for (tail, count) in [
+        ("<article style='break-before:page'>", 9),
+        (
+            "<article style='break-before:page;height:130px;background:gold' id='tail'>Z",
+            10,
+        ),
+    ] {
+        let html = format!("{ALTERNATING}{blocks}{tail}");
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert_eq!(layout.page_count(), count);
+        assert_eq!(layout.out.continuations.len(), count as usize - 2);
+        let last = layout.out.continuations.last().unwrap();
+        assert!(last.document.is_continuation_window());
+        assert_eq!(last.first_page, count - 2);
+        assert!(last.document.page_start(&last.cascade, count - 1).is_none());
+        if count == 10 {
+            let page = layout.page(9).unwrap();
+            assert_eq!(page.geometry().content_box.width, 150.0);
+            let tail = page
+                .fragments()
+                .find(|f| page.dom().attr(f.node(), "id") == Some("tail"))
+                .unwrap();
+            assert_eq!(tail.rect().height, 30.0);
+            assert_eq!(tail.is_last_fragment(), Some(true));
+        }
+    }
+}
+
+#[test]
+fn compact_retries_a_missing_start_before_later_pages_or_after_a_split() {
+    let block = "<article style='break-before:page'>one</article>";
+    let split = format!(
+        "<article style='break-before:page'>{}</article>",
+        "x<br>".repeat(13)
+    );
+    for (blocks, tail) in [
+        (
+            block.repeat(8),
+            "<article style='break-before:page;height:130px'>Z</article><article style='break-before:page'>end",
+        ),
+        (
+            format!("<main>{}", block.repeat(8)),
+            "<article style='break-before:page'>",
+        ),
+        (split.repeat(8), "<article style='break-before:page'>"),
+    ] {
+        let html = format!("{ALTERNATING}{blocks}{tail}");
+        matches_existing_continuations(&html);
+        let layout = laid_out(&html);
+        assert!(!layout.out.continuations.is_empty());
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| !c.document.is_continuation_window())
+        );
+    }
+}
+
+fn check_missing_start_projection(style: &str) {
+    use crate::render::continuation::EXTRACT_WINDOWS;
+
+    let mut html = format!(
+        "<!doctype html><style>@media print{{\
+         @page{{size:260px 175px;margin:20px 0 15px}}@page:left{{size:181px 172px}}\
+         body,h2,p{{font:12px/16px serif;margin:0}}article+article{{break-before:page}}\
+         {style}}}</style><body>"
+    );
+    for i in 0..12 {
+        html.push_str("<article>");
+        if i % 3 == 0 {
+            html.push_str("<h2>Title</h2>");
+        }
+        html.push_str("<p>Item<br>part</p></article>");
+    }
+    html.push_str("<article>");
+
+    EXTRACT_WINDOWS.set(false);
+    let reference = laid_out(&html);
+    EXTRACT_WINDOWS.set(true);
+    let actual = laid_out(&html);
+    assert_eq!(reference.page_count(), 13);
+    assert_eq!(actual.page_count(), reference.page_count());
+    // Include the root boxes and fragment counts omitted by the pages helper.
+    for (a, b) in actual.pages().zip(reference.pages()) {
+        assert_eq!(
+            format!("{:?}", a.paint_order()),
+            format!("{:?}", b.paint_order()),
+            "page {} under {style}",
+            a.index()
+        );
+    }
+}
+
+#[test]
+fn a_missing_start_keeps_the_full_projection_with_running_elements() {
+    check_missing_start_projection(
+        "h2{position:running(h)}@page{@top-left{content:element(h,last)}}",
+    );
+}
+
+#[test]
+fn a_missing_start_keeps_the_full_projection_on_vertical_axes() {
+    check_missing_start_projection("body{writing-mode:vertical-lr}");
 }
 
 #[test]
@@ -857,4 +988,586 @@ fn mixed_avoid_edges_ignore_hidden_siblings_at_the_window_limit() {
             assert!(page.document.is_continuation_window());
         }
     }
+}
+
+#[test]
+fn block_wrappers_preserve_ancestors_and_body_content() {
+    for style in [
+        "",
+        "margin:0 9px;padding:0 5px",
+        "margin:2%;padding:3%",
+        "margin-top:7px",
+        "padding-top:6px",
+        "margin-bottom:7px",
+        "padding-bottom:6px",
+        "margin:7px 9px; padding:6px 5px",
+    ] {
+        let blocks: String = (0..24).map(|i| format!("<p>Item {i}</p>")).collect();
+        let html = format!(
+            "{ALTERNATING}<style>x-wrap{{display:block;{style}}}p{{margin:0;break-before:page}}</style><body><main><x-wrap><article>{blocks}</article></x-wrap></main>"
+        );
+        let layout = laid_out(&html);
+        assert_eq!(layout.page_count(), 24, "{style}");
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| c.document.is_continuation_window()),
+            "{style}"
+        );
+        matches_existing_continuations(&html);
+        same_pages(&html);
+    }
+}
+
+#[test]
+fn block_wrappers_preserve_natural_breaks_and_collapsing_margins() {
+    for style in [
+        "",
+        "margin:0 9px;padding:0 5px",
+        "margin:7px 9px;padding:6px 5px",
+        "margin:2%;padding:3%",
+    ] {
+        let blocks: String = (0..45)
+            .map(|i| format!("<p>Item {i} {}</p>", "word ".repeat(3 + i % 9)))
+            .collect();
+        let html = format!(
+            "{ALTERNATING}<style>x-wrap{{display:block;{style}}}p{{margin:3px 0;line-height:12px}}</style><body><main><x-wrap><article>{blocks}</article></x-wrap></main>"
+        );
+        let layout = laid_out(&html);
+        assert!(!layout.out.continuations.is_empty());
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| c.document.is_continuation_window()),
+            "{style}"
+        );
+        matches_existing_continuations(&html);
+    }
+}
+
+#[test]
+fn block_wrappers_preserve_forced_breaks_with_percentage_spacing() {
+    // Chromium 152 prints one item per A4 page. A changing percentage
+    // basis must not swallow a forced break or repeat the top padding.
+    let blocks: String = (0..100).map(|i| format!("<p>Item {i}</p>")).collect();
+    let html = format!(
+        "<!doctype html><style>@page{{size:A4;margin:2cm}}@page :left{{margin-left:3cm}}@page :right{{margin-left:1cm}}body,p{{margin:0;padding:0}}x-wrap{{display:block}}.outer{{margin:2%;padding:3%}}p{{font:12px/24px sans-serif;break-before:page}}</style><body><main class='outer'><x-wrap><x-wrap>{blocks}"
+    );
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 100);
+    let mut baseline = None;
+    for (i, page) in layout.pages().enumerate() {
+        let runs = page.text_runs();
+        let text: String = runs.iter().map(|r| r.text).collect();
+        assert_eq!(text, format!("Item {i}"));
+        if i > 0 {
+            let y = runs[0].origin.1;
+            assert!((y - *baseline.get_or_insert(y)).abs() < 0.001);
+            assert!(page.document.is_continuation_window());
+            assert!(page.document.node_count() <= 16);
+        }
+    }
+}
+
+#[test]
+fn block_wrappers_keep_deep_custom_elements_and_source_ids() {
+    let depth = 32;
+    let wrappers = " <x-box> ".repeat(depth);
+    let blocks: String = (0..12)
+        .map(|i| format!("<p id='row{i}'>line{i}</p>"))
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>x-box{{display:block}}p{{margin:0;break-before:page}}</style><body><div style='display:none'>skip</div>{wrappers}{blocks}"
+    );
+    let layout = laid_out(&html);
+    matches_existing_continuations(&html);
+    assert_eq!(layout.page_count(), 12);
+    for i in 1..12 {
+        let page = layout.page(i).unwrap();
+        assert!(page.document.is_continuation_window());
+        assert!(page.document.node_count() <= depth + 11);
+        let dom = page.dom();
+        let mut id = page
+            .fragments()
+            .find(|f| dom.local_name(f.node()) == Some("p"))
+            .unwrap()
+            .node();
+        assert_eq!(dom.attr(id, "id").unwrap(), format!("row{i}"));
+        for _ in 0..depth {
+            id = dom.parent(id).unwrap();
+            assert_eq!(dom.local_name(id), Some("x-box"));
+        }
+    }
+}
+
+#[test]
+fn block_wrappers_decline_boxes_that_depend_on_their_full_extent() {
+    let blocks = "<p>item</p>".repeat(6);
+    for style in [
+        "background:red",
+        "border:1px solid",
+        "overflow:hidden",
+        "break-inside:avoid",
+        "margin-top:-5px",
+        "display:flow-root",
+        "min-height:120px",
+    ] {
+        let html = format!(
+            "{ALTERNATING}<style>p{{margin:0;break-before:page}}</style><body><main style='{style}'>{blocks}</main>"
+        );
+        let layout = laid_out(&html);
+        assert!(layout.page_count() > 1, "{style}");
+        assert!(
+            layout
+                .out
+                .continuations
+                .iter()
+                .all(|c| !c.document.is_continuation_window()),
+            "{style}"
+        );
+    }
+}
+
+#[test]
+fn token_windows_keep_branch_ancestors_across_sections() {
+    for style in ["", "margin:7px 9px;padding:6px 5px", "margin:2%;padding:3%"] {
+        let sections: String = (0..4)
+            .map(|s| {
+                let rows: String = (0..10).map(|i| format!("<p>Item {s}-{i}</p>")).collect();
+                format!("<section><article>{rows}</article></section>")
+            })
+            .collect();
+        let html = format!(
+            "{ALTERNATING}<style>main,section{{{style}}}p,footer{{margin:0;break-before:page}}</style><body><header>intro</header><main>{sections}</main><footer>end</footer>"
+        );
+        let layout = laid_out(&html);
+        assert_eq!(layout.page_count(), 42, "{style}");
+        for (i, page) in layout.pages().enumerate().skip(1) {
+            let text: String = page.text_runs().iter().map(|r| r.text).collect();
+            let expected = if i == 41 {
+                "end".to_owned()
+            } else {
+                format!("Item {}-{}", (i - 1) / 10, (i - 1) % 10)
+            };
+            assert_eq!(text, expected, "{style} {i}");
+            if style.contains('%') {
+                // Nested percentage offsets can invalidate the resume
+                // position at the new width. Check the fallback too.
+                assert!(!page.document.is_continuation_window());
+                continue;
+            }
+            assert!(page.document.is_continuation_window());
+            // The opening fragment of an offset main or section needs
+            // its entire branch to report the original content height.
+            let limit = match (style.is_empty(), i) {
+                (false, 1) => 94,
+                (false, i) if i % 10 == 1 => 32,
+                _ => 22,
+            };
+            assert!(
+                page.document.node_count() <= limit,
+                "{style} {i} {}",
+                page.document.node_count()
+            );
+        }
+        // The intermediate omission path truncates offset content
+        // rectangles. Use the whole document as the oracle for those.
+        if style.is_empty() {
+            matches_existing_continuations(&html);
+        }
+        same_pages(&html);
+    }
+}
+
+#[test]
+fn token_windows_preserve_natural_breaks_between_sibling_branches() {
+    let sections: String = (0..6)
+        .map(|s| {
+            let rows: String = (0..12)
+                .map(|i| format!("<p>Item {s}-{i} {}</p>", "word ".repeat(i % 7)))
+                .collect();
+            format!("<section><h2>Title {s}</h2><article>{rows}</article></section>")
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>p,h2{{margin:3px 0;font:10px/12px serif}}</style><body><header>intro</header><main>{sections}</main><footer>end</footer>"
+    );
+    let layout = laid_out(&html);
+    assert!(layout.page_count() > 8);
+    assert!(
+        layout
+            .pages()
+            .skip(1)
+            .all(|p| p.document.is_continuation_window() && p.document.node_count() < 100)
+    );
+    same_pages(&html);
+}
+
+#[test]
+fn branching_blocks_preserve_generated_headings_and_page_strings() {
+    let sections: String = (0..3)
+        .map(|s| {
+            let headings: String = (0..8).map(|i| format!("<h2>T{}</h2>", s * 8 + i)).collect();
+            format!("<section>{headings}</section>")
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>@page{{margin-top:10px;@top-center{{content:string(title)}}}}body{{counter-reset:ch}}h2{{margin:0;font:10px/10px serif;break-before:page;counter-increment:ch;string-set:title content(text)}}h2::before{{content:counter(ch) '. '}}h2::after{{content:'!'}}</style><body><header>intro</header><main>{sections}</main><footer>end</footer>"
+    );
+    same_pages(&html);
+    let layout = laid_out(&html);
+    let page = layout.page(17).unwrap();
+    assert!(page.document.is_continuation_window());
+    assert!(page.document.node_count() < 20);
+    assert_eq!(page.margin_boxes()[0].content, "T16");
+    assert_eq!(
+        page.text_runs().iter().map(|r| r.text).collect::<String>(),
+        "17. T16!"
+    );
+}
+
+#[test]
+fn generated_wrapper_content_keeps_the_branch_whole() {
+    let rows = "<p>text</p>".repeat(10);
+    for pseudo in ["before", "after"] {
+        let html = format!(
+            "{ALTERNATING}<style>main::{pseudo}{{content:'label';display:block}}p{{margin:0;break-before:page}}</style><body><main>{rows}</main>"
+        );
+        let layout = laid_out(&html);
+        assert!(layout.page_count() >= 10);
+        assert!(layout.pages().all(|p| !p.document.is_continuation_window()));
+        same_pages(&html);
+    }
+}
+
+#[test]
+fn aligned_branches_measure_all_descendant_lines_together() {
+    let rows = format!(
+        "<p>the longest line in the group</p>{}",
+        "<p>short</p>".repeat(12)
+    );
+    for (selector, align) in [
+        ("main", "end"),
+        ("main", "center"),
+        ("body", "end"),
+        ("html", "center"),
+    ] {
+        let html = format!(
+            "{ALTERNATING}<style>{selector}{{text-group-align:{align}}}p{{margin:0;break-before:page}}</style><body><header>intro</header><main>{rows}</main><footer>end</footer>"
+        );
+        same_pages(&html);
+        let layout = laid_out(&html);
+        let page = layout.page(9).unwrap();
+        if selector == "main" {
+            assert!(page.document.is_continuation_window());
+            assert_eq!(
+                page.fragments()
+                    .filter(|f| page.dom().local_name(f.node()) == Some("p"))
+                    .count(),
+                1
+            );
+            assert!(page.document.node_count() >= 29);
+        } else {
+            assert!(!page.document.is_continuation_window());
+        }
+    }
+}
+
+fn compact_schedule_document(css: &str) -> String {
+    let rows: String = (0..24).map(|i| format!("<p>Item {i}</p>")).collect();
+    format!(
+        "{ALTERNATING}<style>p,footer{{margin:0;break-before:page}}{css}</style><body><header>intro</header><main><article>{rows}</article></main><footer>end</footer>"
+    )
+}
+
+#[test]
+fn uniform_paragraphs_need_only_one_page_and_two_more_blocks() {
+    use crate::render::continuation::SCHEDULE_PASSES;
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;line-height:10px}}</style><body><main>{}</main>",
+        "<p>Item</p>".repeat(200)
+    );
+    SCHEDULE_PASSES.set(0);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 20);
+    assert_eq!(SCHEDULE_PASSES.get(), 19);
+    for copy in &layout.out.continuations {
+        assert!(copy.document.is_continuation_window());
+        // Ten paragraphs per page, two nodes per paragraph, plus the shell and main.
+        assert!(copy.document.node_count() <= 4 + 2 * 12);
+        // Only this page's ten paragraphs still need their shaped lines.
+        let retained = (0..copy.document.node_count())
+            .filter_map(|id| copy.document.get_node(id)?.ifc_lines())
+            .count();
+        assert_eq!(retained, 10);
+    }
+    same_pages(&html);
+}
+
+#[test]
+fn natural_breaks_learn_different_window_sizes_for_wrapping_inline_blocks() {
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;font:0px/10px serif}}span{{display:inline-block;width:85px;height:10px;vertical-align:top}}</style><body><main>{}</main>",
+        "<p><span></span> <span></span></p>".repeat(120)
+    );
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 16);
+    // Each narrow page wraps the pair onto two lines. Once both sides
+    // have been seen, only the wide pages need two full sets of ten.
+    for copy in layout.out.continuations.iter().skip(2) {
+        assert!(copy.document.is_continuation_window());
+        let paragraphs = if copy.first_page % 2 == 1 { 11 } else { 21 };
+        assert!(copy.document.node_count() <= 4 + 4 * paragraphs);
+    }
+    same_pages(&html);
+}
+
+#[test]
+fn compact_schedule_covers_the_next_window_in_one_pass() {
+    use crate::render::continuation::{MEASURE_PASSES, SCHEDULE_PASSES};
+    let html = compact_schedule_document("");
+    SCHEDULE_PASSES.set(0);
+    MEASURE_PASSES.set(0);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 26);
+    assert!(
+        layout
+            .pages()
+            .skip(1)
+            .all(|p| p.document.is_continuation_window())
+    );
+    // The first resume names main. The rest name first-child text blocks.
+    assert_eq!((SCHEDULE_PASSES.get(), MEASURE_PASSES.get()), (25, 1));
+    same_pages(&html);
+}
+
+#[test]
+fn compact_schedule_predicts_alternating_heights_and_preserves_breaks() {
+    use crate::render::continuation::SCHEDULE_PASSES;
+    let css = "@page :left{margin-bottom:25px}";
+    let html = compact_schedule_document(css);
+    SCHEDULE_PASSES.set(0);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 26);
+    assert!(
+        layout
+            .pages()
+            .skip(1)
+            .all(|p| p.document.is_continuation_window())
+    );
+    assert_eq!(SCHEDULE_PASSES.get(), 25);
+    same_pages(&html);
+
+    // Named pages use the fallback path and can interrupt the pattern.
+    same_pages(&compact_schedule_document(
+        "@page short{margin-bottom:25px} p:nth-child(3n){page:short}",
+    ));
+
+    let rows: String = (0..65)
+        .map(|i| format!("<p>Item {i} {}</p>", "word ".repeat(i % 9)))
+        .collect();
+    let natural = format!(
+        "{ALTERNATING}<style>{css}p{{margin:0;line-height:12px}}</style><body><main>{rows}</main>"
+    );
+    let layout = laid_out(&natural);
+    assert!(layout.page_count() > 6);
+    assert!(
+        layout
+            .pages()
+            .skip(1)
+            .all(|p| p.document.is_continuation_window())
+    );
+    same_pages(&natural);
+}
+
+#[test]
+fn compact_schedule_does_not_charge_the_lookahead_to_the_page_limit() {
+    let html = compact_schedule_document("");
+    let doc = dom(&html);
+    let limited = |limit| {
+        layout(
+            &doc,
+            PageDefaults::default(),
+            LayoutConfig::builder()
+                .limits(
+                    raikiri_traits::RenderLimits::builder()
+                        .max_document_pages(Some(limit))
+                        .build(),
+                )
+                .build(),
+            LayoutOptions::new(),
+        )
+    };
+    let result = completed(limited(26).unwrap());
+    assert_eq!(result.page_count(), 26);
+    assert!(result.page(25).unwrap().document.is_continuation_window());
+    assert!(matches!(
+        limited(25),
+        Err(RenderError::LimitExceeded {
+            kind: raikiri_traits::LimitKind::Pages,
+            limit: 25,
+            actual: 26
+        })
+    ));
+}
+
+#[test]
+fn compact_schedule_measures_insets_and_retained_predecessors() {
+    use crate::render::continuation::MEASURE_PASSES;
+    for css in ["main{padding-top:5px}", "p{padding-top:4px}"] {
+        let html = compact_schedule_document(css);
+        MEASURE_PASSES.set(0);
+        let layout = laid_out(&html);
+        assert!(
+            layout
+                .pages()
+                .skip(1)
+                .all(|p| p.document.is_continuation_window()),
+            "{css}"
+        );
+        assert!(
+            MEASURE_PASSES.get() >= 24,
+            "{css}: {}",
+            MEASURE_PASSES.get()
+        );
+        assert_eq!(
+            layout.page(2).unwrap().document.ifc_last_build(),
+            Some(raikiri_dom::IfcBuildMode::Retained)
+        );
+        same_pages(&html);
+    }
+}
+
+#[test]
+fn compact_schedule_keeps_the_child_margin_inside_the_branch() {
+    let html = compact_schedule_document("p{margin-top:3px}");
+    LEAVE_CONTENT_OUT.set(false);
+    let full = laid_out(&html);
+    LEAVE_CONTENT_OUT.set(true);
+    let compact = laid_out(&html);
+    assert_eq!(compact.page_count(), full.page_count());
+    for (a, b) in compact.pages().zip(full.pages()).skip(1) {
+        assert!(a.document.is_continuation_window());
+        assert_eq!(a.fragments().count(), b.fragments().count());
+        for (f, g) in a.fragments().zip(b.fragments()) {
+            assert_eq!(f.node(), g.node());
+            // As in pages(), the unpainted layout roots size to the
+            // retained content. Check the geometry of every content box.
+            if matches!(a.dom().local_name(f.node()), Some("html" | "body")) {
+                continue;
+            }
+            let (r, s) = (f.rect(), g.rect());
+            // Translating the retained predecessor changes the rounding
+            // of the child edges. The parent must still start at zero.
+            assert!(
+                (r.y - s.y).abs() < 0.001 && (r.height - s.height).abs() < 0.001,
+                "page {} {:?}: {r:?} {s:?}",
+                a.index(),
+                f.node()
+            );
+            assert_eq!((r.x, r.width), (s.x, s.width));
+        }
+        assert_eq!(a.text_runs().len(), b.text_runs().len());
+        for (x, y) in a.text_runs().iter().zip(b.text_runs()) {
+            assert_eq!(x.text, y.text);
+            assert_eq!(x.origin.0, y.origin.0);
+            assert!((x.origin.1 - y.origin.1).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
+fn repeated_paragraphs_rewrap_in_alternating_windows() {
+    let rows: String = (0..60)
+        .map(|i| match i % 10 {
+            0 => format!("<p>Heading {i}</p>"),
+            1 => "<p lang='fr'>One moderately long paragraph</p>".into(),
+            2 => "<p style='font-style:italic'>One moderately long paragraph</p>".into(),
+            _ => "<p>One moderately long paragraph</p>".into(),
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;font:12px/20px serif}}</style><main>{rows}</main>"
+    );
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert!(layout.out.continuations.len() > 2);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .all(|copy| copy.document.is_continuation_window())
+    );
+}
+
+#[test]
+fn compact_resume_skips_measurement_for_simple_inline_spans() {
+    use crate::render::continuation::MEASURE_PASSES;
+    let html =
+        compact_schedule_document("span{color:red}").replace("Item ", "Item <span>red</span> ");
+    MEASURE_PASSES.set(0);
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 26);
+    assert_eq!(MEASURE_PASSES.get(), 1);
+    for i in 0..24 {
+        let page = layout.page(i + 1).unwrap();
+        assert!(page.document.is_continuation_window());
+        let text: String = page.text_runs().iter().map(|run| run.text).collect();
+        assert_eq!(text, format!("Item red {i}"));
+        let width = if i % 2 == 0 { 150.0 } else { 200.0 };
+        assert_eq!(page.geometry().content_box.width, width);
+        assert!(
+            page.fragments()
+                .any(|f| f.rect().width == width && f.rect().height == 10.0)
+        );
+    }
+    same_pages(&html);
+}
+
+#[test]
+fn decorated_inline_overhang_stays_on_the_page_of_its_text() {
+    let html = compact_schedule_document("span{background:yellow;border:1px solid blue}")
+        .replace("Item ", "Item <span>red</span> ");
+    let layout = laid_out(&html);
+    assert_eq!(layout.page_count(), 26);
+    for index in 0..26 {
+        let page = layout.page(index).unwrap();
+        let mut spans = page
+            .fragments()
+            .filter(|f| page.dom().local_name(f.node()) == Some("span"));
+        if (1..=24).contains(&index) {
+            let span = spans.next().expect("the item has a decorated span");
+            assert_eq!(span.is_first_fragment(), Some(true));
+            assert_eq!(span.is_last_fragment(), Some(true));
+        }
+        assert!(spans.next().is_none(), "stray decoration on page {index}");
+    }
+}
+
+#[test]
+fn shorter_windows_keep_the_break_before_a_decorated_paragraph() {
+    let rows: String = (0..48)
+        .map(|i| {
+            let text = words([2, 3, 18, 1, 22, 5][i % 6]);
+            format!("<p>Item {i} <span>{text}</span></p>")
+        })
+        .collect();
+    let html = format!(
+        "{ALTERNATING}<style>p{{margin:0;orphans:2;widows:2}}span{{color:red}}</style><main>{rows}</main>"
+    );
+    same_pages(&html);
+    let layout = laid_out(&html);
+    assert!(layout.out.continuations.len() > 2);
+    assert!(
+        layout
+            .out
+            .continuations
+            .iter()
+            .all(|c| c.document.is_continuation_window())
+    );
 }

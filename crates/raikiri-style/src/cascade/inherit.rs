@@ -11,8 +11,9 @@ use crate::logical::FlowMapping;
 use crate::property::{
     Border, BorderColor, BorderRadius, BorderStyle, ContentComponent, ContentList, CornerRadius,
     CssWideKeyword, DisplayValue, FontWeightValue, Length, LengthOrAuto, LengthPercentageOrCalc,
-    PositionValue, PropertyValue, RelativeFontSize, Sides, TextWrapMode, WhiteSpaceCollapse,
-    WritingMode, resolve_text_align_internal_center, resolve_text_align_match_parent,
+    PositionValue, PropertyKey, PropertyValue, RelativeFontSize, Sides, TextWrapMode,
+    WhiteSpaceCollapse, WritingMode, resolve_text_align_internal_center,
+    resolve_text_align_match_parent,
 };
 use crate::resolve::{
     ComputedLength, ComputedLengthPercentageOrAuto, ComputedLengthPercentageOrCalc, ResolveContext,
@@ -73,10 +74,25 @@ const NODE_OUTPUT_BYTES: usize = std::mem::size_of::<ComputedValues>()
     + std::mem::size_of::<crate::property::PageValue>()
     + 2 * std::mem::size_of::<bool>();
 
+// DOM-dependent inputs to sharing that are absent from the CSS candidates.
+// Save them when resolving a source so every later sibling can compare
+// against it without visiting the source or its parent again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ShareContext {
+    kind: StyleNodeKind,
+    is_svg: bool,
+    unboxes_to_none: bool,
+    hidden_by_details: bool,
+    default_summary: Option<DefaultSummary>,
+    is_legend_element: bool,
+}
+
 /// A node this walk resolved, with the input it was resolved from. The input
 /// is boxed so that a share cache, of which a deep document has one per
 /// level, stays small and inputs move as pointers.
 struct ShareSource {
+    output_bytes: u64,
+    context: ShareContext,
     id: StyleNodeId,
     input: Box<ElementInput>,
     bytes: usize,
@@ -172,6 +188,8 @@ impl InputStore {
         share_parent: StyleNodeId,
         id: StyleNodeId,
         input: Box<ElementInput>,
+        context: ShareContext,
+        output_bytes: u64,
     ) {
         debug_assert_eq!(self.caches[depth].parent, Some(share_parent));
         let bytes = Self::cost(&input);
@@ -187,7 +205,13 @@ impl InputStore {
         let cache = &mut self.caches[depth];
         let slot = cache.next;
         cache.next = (slot + 1) % SIBLING_SHARE_SLOTS;
-        if let Some(evicted) = cache.sources[slot].replace(ShareSource { id, input, bytes }) {
+        if let Some(evicted) = cache.sources[slot].replace(ShareSource {
+            output_bytes,
+            id,
+            input,
+            bytes,
+            context,
+        }) {
             self.give_back(evicted.input);
         }
     }
@@ -533,7 +557,22 @@ fn first_summary<D: StyleDom>(
     })
 }
 
-/// The text of the summary a `<details>` element shows when it has no
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DefaultSummary {
+    Open,
+    Closed,
+}
+
+impl DefaultSummary {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Open => "\u{25be} Details",
+            Self::Closed => "\u{25b8} Details",
+        }
+    }
+}
+
+/// The summary a `<details>` element shows when it has no
 /// `summary` child, or `None` for any other element.
 ///
 /// HTML Living Standard §4.11.1 "The details element": the summary of a
@@ -546,20 +585,20 @@ fn first_summary<D: StyleDom>(
 /// shadow tree Chromium uses: an author `::before` that generates content
 /// takes the place of the legend instead of preceding it, and the other
 /// declarations of an author `::before` but `display` style the legend.
-fn default_summary_text<D: StyleDom>(
+fn default_summary_for<D: StyleDom>(
     dom: &D,
     id: StyleNodeId,
     first_summaries: &mut HashMap<StyleNodeId, Option<StyleNodeId>>,
-) -> Option<&'static str> {
+) -> Option<DefaultSummary> {
     let node = dom.node(id)?;
     let element = node.as_element()?;
     if !is_html_element(&element, "details") || first_summary(dom, id, first_summaries).is_some() {
         return None;
     }
     Some(if element.attr("open").is_some() {
-        "\u{25be} Details"
+        DefaultSummary::Open
     } else {
-        "\u{25b8} Details"
+        DefaultSummary::Closed
     })
 }
 
@@ -577,8 +616,8 @@ pub(crate) fn walk_from<D: StyleDom>(
         return Err(error);
     }
     let viewport = options.viewport.unwrap_or((
-        media_context.viewport_width() as f32,
-        media_context.viewport_height() as f32,
+        media_context.viewport_width_px(),
+        media_context.viewport_height_px(),
     ));
     let match_caches = MatchCaches::with_work_limit(options.limits.max_selector_work);
     let mut collector = Collector::new(
@@ -634,7 +673,13 @@ pub(crate) fn walk_from<D: StyleDom>(
     // Likewise for the candidates the pre-pass over an element's own
     // declarations looks at once `all` is spread over the properties.
     let mut declared_spread: Vec<Candidate> = Vec::new();
+    #[cfg(feature = "rendering-diagnostics")]
+    let mut visited = 0;
     while let Some(entry) = stack.pop() {
+        #[cfg(feature = "rendering-diagnostics")]
+        {
+            visited += 1;
+        }
         let WalkEntry {
             id,
             parent,
@@ -659,7 +704,8 @@ pub(crate) fn walk_from<D: StyleDom>(
         let Some(node) = dom.node(id).filter(|n| n.is_in_document()) else {
             continue;
         };
-        let is_element = node.kind() == StyleNodeKind::Element;
+        let kind = node.kind();
+        let is_element = kind == StyleNodeKind::Element;
         let is_svg = node
             .as_element()
             .is_some_and(|element| element.namespace_uri() == Some("http://www.w3.org/2000/svg"));
@@ -682,7 +728,7 @@ pub(crate) fn walk_from<D: StyleDom>(
             parent.or_else(|| dom.parent_id(id)),
             &mut first_summaries,
         );
-        let default_summary = default_summary_text(dom, id, &mut first_summaries);
+        let default_summary = default_summary_for(dom, id, &mut first_summaries);
         let is_legend_element = node
             .as_element()
             .is_some_and(|element| is_html_legend(&element));
@@ -738,6 +784,14 @@ pub(crate) fn walk_from<D: StyleDom>(
         }
 
         let shared = collector.shared();
+        let context = ShareContext {
+            kind,
+            is_svg,
+            unboxes_to_none,
+            hidden_by_details,
+            default_summary,
+            is_legend_element,
+        };
         let share_source = match (share_parent, root_ctx) {
             (Some(parent), Some(_)) if options.sibling_sharing => store
                 .cache_for(depth, parent)
@@ -745,41 +799,20 @@ pub(crate) fn walk_from<D: StyleDom>(
                 .iter()
                 .flatten()
                 .find(|source| {
-                    dom.node(source.id).is_some_and(|source_node| {
-                        source_node.kind() == node.kind()
-                            && source_node.as_element().is_some_and(|element| {
-                                element.namespace_uri() == Some("http://www.w3.org/2000/svg")
-                            }) == is_svg
-                            // A shared `display: none` computed from
-                            // `contents` must not reach an element that
-                            // unboxes, nor the reverse.
-                            && source_node.as_element().is_some_and(|element| {
-                                contents_computes_to_none(&element, parent_is_svg)
-                            }) == unboxes_to_none
-                    }) && input.same_input(&source.input, shared)
-                        // A child a closed `details` hides computes to
-                        // `display: none` whatever its candidates say.
-                        && hidden_by_closed_details(
-                            dom,
-                            source.id,
-                            dom.parent_id(source.id),
-                            &mut first_summaries,
-                        ) == hidden_by_details
-                        // The legend of a `details` without a summary is a
-                        // `::before` its candidates do not give.
-                        && default_summary_text(dom, source.id, &mut first_summaries) == default_summary
-                        // A `legend` blockifies the display its candidates give.
-                        && dom.node(source.id).is_some_and(|node| {
-                            node.as_element().is_some_and(|element| is_html_legend(&element))
-                        }) == is_legend_element
+                    // Only elements collect candidates. Matching kinds guarantee
+                    // two empty inputs for text and other non-element nodes.
+                    source.context == context
+                        && (!is_element || input.same_input(&source.input, shared))
                 })
-                .map(|source| source.id),
+                .map(|source| (source.id, source.output_bytes)),
             _ => None,
         };
 
-        let (computed, custom_properties, child_ctx, children_share_parent) = if let Some(source) =
+        let output_bytes;
+        let (computed, custom_properties, child_ctx, children_share_parent) = if let Some(hit) =
             share_source
         {
+            let (source, bytes) = hit;
             out.shared_nodes += 1;
             let src = source.0 as usize;
             out.page_values[idx] = out.page_values[src].clone();
@@ -819,9 +852,11 @@ pub(crate) fn walk_from<D: StyleDom>(
             }
             // The node holds `source`'s values, not a copy of them.
             let computed = PseudoValueArc::clone(out.computed.shared(src));
-            // Counted as resolving the node would count it, so that the
-            // count does not depend on sharing.
-            budget.output(own_heap_bytes(&computed, parent_computed))?;
+            // Both parents share the same computed values, so the same
+            // allocations are inherited. Charge each node without walking
+            // the shared values again.
+            output_bytes = bytes;
+            budget.output(output_bytes)?;
             let custom_properties = computed.custom_properties.clone();
             // `source` was resolved by this walk (only freshly resolved
             // nodes are remembered), and this node now has exactly its
@@ -919,7 +954,8 @@ pub(crate) fn walk_from<D: StyleDom>(
             computed.local_custom_properties = local_custom_properties;
             // The heap is counted once it exists: one node's values can pass
             // the limit by what that node holds, a bounded amount.
-            budget.output(own_heap_bytes(&computed, parent_computed))?;
+            output_bytes = own_heap_bytes(&computed, parent_computed);
+            budget.output(output_bytes)?;
 
             // The rem/rlh context passed to children. Only after phases 2 + 2.5
             // for the root element are `root_font_size` / `root_line_height` known,
@@ -981,7 +1017,9 @@ pub(crate) fn walk_from<D: StyleDom>(
             if is_element {
                 for pseudo in CASCADED_PSEUDO_ELEMENTS {
                     let (candidates, custom_candidates) = input.pseudo(pseudo, shared);
-                    let legend = default_summary.filter(|_| pseudo == PseudoElem::Before);
+                    let legend = default_summary
+                        .filter(|_| pseudo == PseudoElem::Before)
+                        .map(DefaultSummary::text);
                     if candidates.is_none() && custom_candidates.is_none() && legend.is_none() {
                         continue;
                     }
@@ -1100,7 +1138,7 @@ pub(crate) fn walk_from<D: StyleDom>(
         }
         match (share_parent, root_ctx) {
             (Some(parent), Some(_)) if options.sibling_sharing && share_source.is_none() => {
-                store.remember(depth, parent, id, input);
+                store.remember(depth, parent, id, input, context, output_bytes);
             }
             _ => store.give_back(input),
         }
@@ -1235,6 +1273,14 @@ pub(crate) fn walk_from<D: StyleDom>(
     }
     collector.count_into(&mut out.counts);
     budget.count_into(&mut out.counts);
+    #[cfg(feature = "rendering-diagnostics")]
+    crate::rendering_diagnostics::record(|work| {
+        work.walks += 1;
+        work.nodes += visited;
+        work.selector_tests += out.counts.selector_tests;
+        work.selector_work += out.counts.selector_work;
+        work.declarations += out.counts.declarations_visited;
+    });
     Ok(out)
 }
 
@@ -2070,7 +2116,18 @@ fn svg_property_is_exported(key: crate::property::PropertyKey) -> bool {
     key.is_svg_presentation()
         || matches!(
             key,
-            Color | FontFamily | FontSize | FontWeight | FontStyle | Visibility | Display | Opacity
+            Color
+                | FontFamily
+                | FontSize
+                | FontWeight
+                | FontStyle
+                | Visibility
+                | Display
+                | Opacity
+                | Transform
+                | TransformOrigin
+                | TransformBox
+                | ClipPath
         )
 }
 
@@ -3069,6 +3126,59 @@ fn retained_shorthand_keyword(
     }
 }
 
+/// The gap rule value list that `inherit` takes for the longhand `key` from
+/// `inherited`, when its value there is a list, or the row rule width, which
+/// stays a computed value that is not snapped again.
+fn inherited_gap_rule_list(key: PropertyKey, inherited: &ComputedValues) -> Option<PropertyValue> {
+    use crate::property::{GapRuleList, GapRuleListItem, GapRuleRepeat};
+    let lists = inherited.gap_rules.lists.as_deref();
+    let (row, kind) = match key {
+        PropertyKey::ColumnRuleWidth => (false, 0),
+        PropertyKey::ColumnRuleStyle => (false, 1),
+        PropertyKey::ColumnRuleColor => (false, 2),
+        PropertyKey::RowRuleWidth => (true, 0),
+        PropertyKey::RowRuleStyle => (true, 1),
+        PropertyKey::RowRuleColor => (true, 2),
+        _ => return None,
+    };
+    let axis = usize::from(row);
+    // The single column rule width keeps its provenance with the border
+    // widths instead.
+    let single_width = || {
+        row.then(|| {
+            std::sync::Arc::from(vec![GapRuleListItem {
+                repeat: GapRuleRepeat::Once,
+                values: vec![Length::Px(inherited.gap_rules.widths[1].px())],
+            }])
+        })
+    };
+    Some(PropertyValue::GapRuleList(match kind {
+        0 => GapRuleList::Width {
+            row,
+            list: match lists.and_then(|lists| lists.widths[axis].as_deref()) {
+                Some(list) => list
+                    .iter()
+                    .map(|item| GapRuleListItem {
+                        repeat: item.repeat,
+                        values: item.values.iter().map(|&px| Length::Px(px)).collect(),
+                    })
+                    .collect(),
+                None => single_width()?,
+            },
+            computed: true,
+        },
+        1 => GapRuleList::Style {
+            row,
+            list: lists?.styles[axis].clone()?,
+        },
+        _ => GapRuleList::Color {
+            row,
+            list: lists?.colors[axis].clone()?,
+            sources: None,
+        },
+    }))
+}
+
 /// Resolve defaulting markers shared by the element and page inheritance paths.
 pub(crate) fn resolve_defaulting_value(
     value: PropertyValue,
@@ -3079,6 +3189,11 @@ pub(crate) fn resolve_defaulting_value(
     {
         if let Some(resolved) = retained_shorthand_keyword(marker, keyword, inherited) {
             return resolved;
+        }
+        if keyword == CssWideKeyword::Inherit
+            && let Some(list) = inherited_gap_rule_list(marker.key, inherited)
+        {
+            return list;
         }
         if let Some(resolved) =
             super::keyword_defaults::defaulting_value(marker.key, keyword, inherited)
@@ -3201,7 +3316,7 @@ pub(crate) fn resolve_defaulting_value(
             }
             crate::property::PropertyKey::ColumnRuleWidth => {
                 return PropertyValue::ColumnRuleWidth(if keyword == CssWideKeyword::Inherit {
-                    Length::Px(inherited.column_rule.width().px())
+                    Length::Px(inherited.gap_rules.widths[0].px())
                 } else {
                     INITIAL_BORDER.width
                 });
@@ -3967,6 +4082,7 @@ pub(crate) fn resolve_against_inherited(
         // parent's, and it is structurally unreachable here regardless
         // (`expand_shorthand_into` expands it before this function runs).
         | PropertyValue::Background(_)
+        | PropertyValue::Mask(_)
         // border-image-* (CSS Backgrounds 3 §6) — non-inherited; lengths
         // are absolutized in phase 3, like `background-size`.
         | PropertyValue::BorderImageSource(_)
@@ -3987,6 +4103,7 @@ pub(crate) fn resolve_against_inherited(
         // keyword-only, same "nothing for phase 2 to resolve" shape as
         // `BackgroundRepeat` above.
         | PropertyValue::ObjectFit(_)
+        | PropertyValue::ImageRendering(_)
         // object-position (CSS Images Module Level 3 §5.2) — non-inherited,
         // reuses `CssPosition` (`background-position`'s type); its
         // `<length-percentage>` absolutization is phase 3's job, same as
@@ -4017,7 +4134,16 @@ pub(crate) fn resolve_against_inherited(
         // crate absolutizes their embedded lengths at all — see
         // `MaskImage`/`ClipPath` doc's scope notes).
         | PropertyValue::MaskImage(_)
+        | PropertyValue::MaskPosition(_)
+        | PropertyValue::MaskSize(_)
+        | PropertyValue::MaskRepeat(_)
+        | PropertyValue::MaskOrigin(_)
+        | PropertyValue::MaskClip(_)
+        | PropertyValue::MaskComposite(_)
+        | PropertyValue::MaskMode(_)
         | PropertyValue::ClipPath(_)
+        | PropertyValue::BorderShape(_)
+        | PropertyValue::InitialLetter(_)
         // transform (CSS Transforms Level 1 §4) / filter (CSS Filter
         // Effects Level 1 §5) — non-inherited, embedded length-percentage/
         // `Angle`/`f32` payloads that don't depend on the inheritance
@@ -4026,10 +4152,46 @@ pub(crate) fn resolve_against_inherited(
         // against the element's own font when its computed value is built,
         // not here (see the `TransformFunction` doc).
         | PropertyValue::Transform(_)
+        | PropertyValue::Translate(_)
+        | PropertyValue::Rotate(_)
+        | PropertyValue::Scale(_)
         | PropertyValue::TransformOrigin(..)
+        | PropertyValue::TransformBox(_)
+        | PropertyValue::ShapeOutside(_)
+        | PropertyValue::ShapeMargin(_)
+        | PropertyValue::ShapeImageThreshold(_)
+        | PropertyValue::CornerShape(_)
+        | PropertyValue::CornerTopLeftShape(_)
+        | PropertyValue::CornerTopRightShape(_)
+        | PropertyValue::CornerBottomRightShape(_)
+        | PropertyValue::CornerBottomLeftShape(_)
+        | PropertyValue::TextBoxTrim(_)
+        | PropertyValue::TextBoxEdge(_)
+        | PropertyValue::TextBox(_)
+        | PropertyValue::OffsetPath(_)
+        | PropertyValue::OffsetDistance(_)
+        | PropertyValue::OffsetPosition(_)
+        | PropertyValue::OffsetAnchor(_)
+        | PropertyValue::OffsetRotate(_)
         | PropertyValue::Filter(_)
+        | PropertyValue::BackdropFilter(_)
         | PropertyValue::TableLayout(_)
         | PropertyValue::TextOverflow(_)
+        | PropertyValue::LineClamp(_)
+        | PropertyValue::WebkitBoxOrient(_)
+        // Gap decorations: keywords, and lengths resolved against the
+        // declaring node's own font-size in phase 3.
+        | PropertyValue::RowRuleWidth(_)
+        | PropertyValue::RowRuleStyle(_)
+        | PropertyValue::RowRuleColor(_)
+        | PropertyValue::ColumnRuleBreak(_)
+        | PropertyValue::RowRuleBreak(_)
+        | PropertyValue::GapRuleInset(..)
+        | PropertyValue::ColumnRuleVisibilityItems(_)
+        | PropertyValue::RowRuleVisibilityItems(_)
+        | PropertyValue::RuleOverlap(_)
+        | PropertyValue::GapRuleShorthand(_)
+        | PropertyValue::GapRuleList(_)
         | PropertyValue::BorderCollapse(_)
         // `border-spacing` (CSS Tables 3 §6.1): absolutizing `<length>{1,2}`
         // needs the declaring node's own font-size, so it belongs in phase 3
@@ -4634,6 +4796,9 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::Background(shorthand) => {
             expand_background(&shorthand, |v| apply_value(v, target))
         }
+        PropertyValue::Mask(shorthand) => {
+            crate::rule::expand_mask(&shorthand, |v| apply_value(v, target))
+        }
         PropertyValue::BorderImage(shorthand) => {
             crate::rule::expand_border_image(&shorthand, |v| apply_value(v, target))
         }
@@ -4657,6 +4822,7 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         }
         PropertyValue::Font(shorthand) => expand_font(&shorthand, |v| apply_value(v, target)),
         PropertyValue::ObjectFit(v) => target.object_fit = v,
+        PropertyValue::ImageRendering(v) => target.image_rendering = v,
         PropertyValue::ObjectPosition(v) => target.object_position = v,
         PropertyValue::Opacity(v) => target.opacity = v,
         PropertyValue::Isolation(v) => target.isolation = v,
@@ -4665,16 +4831,78 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::Contain(v) => target.contain = v,
         PropertyValue::ContainerType(v) => target.container_type = v,
         PropertyValue::WillChange(v) => target.will_change = v,
-        PropertyValue::MaskImage(v) => target.mask_image = v,
+        PropertyValue::MaskImage(v) => target.mask_image = Some(v),
+        PropertyValue::MaskPosition(v) => target.mask_position = Some(v),
+        PropertyValue::MaskSize(v) => target.mask_size = Some(v),
+        PropertyValue::MaskRepeat(v) => target.mask_repeat = Some(v),
+        PropertyValue::MaskOrigin(v) => target.mask_origin = Some(v),
+        PropertyValue::MaskClip(v) => target.mask_clip = Some(v),
+        PropertyValue::MaskComposite(v) => target.mask_composite = Some(v),
+        PropertyValue::MaskMode(v) => target.mask_mode = Some(v),
         PropertyValue::ClipPath(v) => target.clip_path = v,
+        PropertyValue::BorderShape(v) => target.border_shape = v,
+        PropertyValue::InitialLetter(v) => target.initial_letter = v,
         PropertyValue::Transform(v) => target.transform = v,
+        PropertyValue::Translate(v) => target.translate = v,
+        PropertyValue::Rotate(v) => target.rotate = v,
+        PropertyValue::Scale(v) => target.scale = v,
         PropertyValue::TransformOrigin(position, z) => {
             target.transform_origin = position;
             target.transform_origin_z = z;
         }
+        PropertyValue::TransformBox(v) => target.transform_box = v,
+        PropertyValue::ShapeOutside(v) => target.shape_outside = v,
+        PropertyValue::ShapeMargin(v) => target.shape_margin = v,
+        PropertyValue::ShapeImageThreshold(v) => target.shape_image_threshold = v,
+        PropertyValue::CornerShape(v) => target.corner_shape = v,
+        PropertyValue::CornerTopLeftShape(v) => target.corner_shape[0] = v,
+        PropertyValue::CornerTopRightShape(v) => target.corner_shape[1] = v,
+        PropertyValue::CornerBottomRightShape(v) => target.corner_shape[2] = v,
+        PropertyValue::CornerBottomLeftShape(v) => target.corner_shape[3] = v,
+        PropertyValue::TextBoxTrim(v) => target.text_box_trim = v,
+        PropertyValue::TextBoxEdge(v) => target.text_box_edge = v,
+        PropertyValue::TextBox(shorthand) => {
+            target.text_box_trim = shorthand.trim;
+            target.text_box_edge = shorthand.edge;
+        }
+        PropertyValue::OffsetPath(v) => target.offset_path = v,
+        PropertyValue::OffsetDistance(v) => target.offset_distance = v,
+        PropertyValue::OffsetPosition(v) => target.offset_position = v,
+        PropertyValue::OffsetAnchor(v) => target.offset_anchor = v,
+        PropertyValue::OffsetRotate(v) => target.offset_rotate = v,
         PropertyValue::Filter(v) => target.filter = v,
+        PropertyValue::BackdropFilter(v) => target.backdrop_filter = v,
         PropertyValue::TableLayout(v) => target.table_layout = v,
         PropertyValue::TextOverflow(v) => target.text_overflow = v,
+        PropertyValue::LineClamp(v) => target.line_clamp = v,
+        PropertyValue::WebkitBoxOrient(v) => target.webkit_box_orient = v,
+        PropertyValue::RowRuleWidth(v) => {
+            target.gap_rules.row_rule.width = v;
+            target.gap_rules.width_is_computed[1] = false;
+            target.gap_rules.set_list(None, PropertyKey::RowRuleWidth);
+        }
+        PropertyValue::RowRuleStyle(v) => {
+            target.gap_rules.row_rule.style = v;
+            target.gap_rules.set_list(None, PropertyKey::RowRuleStyle);
+        }
+        PropertyValue::RowRuleColor(v) => {
+            target.gap_rules.row_rule.color = v;
+            target.gap_rules.set_list(None, PropertyKey::RowRuleColor);
+        }
+        PropertyValue::GapRuleList(list) => apply_gap_rule_list(list, target),
+        PropertyValue::ColumnRuleBreak(v) => target.gap_rules.column_break = v,
+        PropertyValue::RowRuleBreak(v) => target.gap_rules.row_break = v,
+        PropertyValue::GapRuleInset(slot, v) => target.gap_rules.insets[slot.index()] = v,
+        PropertyValue::ColumnRuleVisibilityItems(v) => target.gap_rules.column_visibility = v,
+        PropertyValue::RowRuleVisibilityItems(v) => target.gap_rules.row_visibility = v,
+        PropertyValue::RuleOverlap(v) => target.gap_rules.overlap = v,
+        // Shorthands are expanded before they are applied; this keeps a
+        // direct application consistent with the expansion.
+        PropertyValue::GapRuleShorthand(shorthand) => {
+            for longhand in shorthand.longhands.iter() {
+                apply_value(longhand.clone(), target);
+            }
+        }
         PropertyValue::BorderCollapse(v) => target.border_collapse = v,
         PropertyValue::BorderSpacing(v) => target.border_spacing = v,
         PropertyValue::CaptionSide(v) => target.caption_side = v,
@@ -4714,16 +4942,34 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         PropertyValue::ColumnRuleWidth(value) => {
             target.column_rule.width = value;
             target.border_width_is_computed[4] = false;
+            target
+                .gap_rules
+                .set_list(None, PropertyKey::ColumnRuleWidth);
         }
-        PropertyValue::ColumnRuleStyle(value) => target.column_rule.style = value,
+        PropertyValue::ColumnRuleStyle(value) => {
+            target.column_rule.style = value;
+            target
+                .gap_rules
+                .set_list(None, PropertyKey::ColumnRuleStyle);
+        }
         PropertyValue::ColumnRuleColor(value) => {
             target.column_rule.color = value;
             target.set_contextual_color(crate::property::PropertyKey::ColumnRuleColor, None);
+            target
+                .gap_rules
+                .set_list(None, PropertyKey::ColumnRuleColor);
         }
         PropertyValue::ColumnRule(value) => {
             target.column_rule = value;
             target.border_width_is_computed[4] = false;
             target.set_contextual_color(crate::property::PropertyKey::ColumnRuleColor, None);
+            for key in [
+                PropertyKey::ColumnRuleWidth,
+                PropertyKey::ColumnRuleStyle,
+                PropertyKey::ColumnRuleColor,
+            ] {
+                target.gap_rules.set_list(None, key);
+            }
         }
         // cov:ignore: direct unexpanded shorthand callers are defensive-only.
         PropertyValue::Columns(value) => {
@@ -4734,6 +4980,65 @@ pub(crate) fn apply_value(value: PropertyValue, target: &mut SpecifiedValues) {
         // Resolved before ordinary winners reach this function.
         PropertyValue::All(_) | PropertyValue::CustomProperty(_) | PropertyValue::Deferred(_) => {}
     }
+}
+
+/// Applies a gap rule longhand declared as a list: the list itself, and its
+/// first value as the single value that `column-rule` and the row rule hold,
+/// which says whether the rules paint at all.
+fn apply_gap_rule_list(list: crate::property::GapRuleList, target: &mut SpecifiedValues) {
+    use crate::property::{GapRuleList, GapRuleListItem, GapRuleRepeat};
+    fn first<T: Copy>(list: &[GapRuleListItem<T>]) -> Option<T> {
+        list.iter().find_map(|item| item.values.first().copied())
+    }
+    let key = list.key();
+    match &list {
+        GapRuleList::Width {
+            row,
+            list,
+            computed,
+        } => {
+            let axis = usize::from(*row);
+            target.gap_rules.width_is_computed[axis] = *computed;
+            if let Some(width) = first(list) {
+                if *row {
+                    target.gap_rules.row_rule.width = width;
+                } else {
+                    target.column_rule.width = width;
+                    target.border_width_is_computed[4] = *computed;
+                }
+            }
+            // One inherited width is the single value, not a list.
+            if let [item] = &list[..]
+                && item.repeat == GapRuleRepeat::Once
+                && item.values.len() == 1
+            {
+                target.gap_rules.set_list(None, key);
+                return;
+            }
+        }
+        GapRuleList::Style { row, list } => {
+            if let Some(style) = first(list) {
+                if *row {
+                    target.gap_rules.row_rule.style = style;
+                } else {
+                    target.column_rule.style = style;
+                }
+            }
+        }
+        GapRuleList::Color { row, list, .. } => {
+            // A color function that refers to `currentcolor` replaces this
+            // once the element's `color` is known.
+            if let Some(color) = first(list) {
+                if *row {
+                    target.gap_rules.row_rule.color = color;
+                } else {
+                    target.column_rule.color = color;
+                    target.set_contextual_color(PropertyKey::ColumnRuleColor, None);
+                }
+            }
+        }
+    }
+    target.gap_rules.set_list(Some(list), key);
 }
 
 // cov:ignore: pure test-code relocation (no logic changed). patch-coverage's git-diff-based line classifier treats every moved

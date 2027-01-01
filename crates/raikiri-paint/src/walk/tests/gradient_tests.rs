@@ -106,6 +106,21 @@ fn repeating_linear_gradient_repeats_its_stops() {
 }
 
 #[test]
+fn double_position_stops_paint_solid_bands_from_the_background_shorthand() {
+    // `#eee 0 8px` is one stop with two positions; the whole `background`
+    // declaration used to be dropped for it.
+    let rgba = raster_layer(
+        "background: repeating-linear-gradient(to right, red 0 10px, blue 10px 20px)",
+        40,
+        10,
+    );
+    assert_eq!(pixel(&rgba, 40, 5, 5), RED);
+    assert_eq!(pixel(&rgba, 40, 15, 5), BLUE);
+    assert_eq!(pixel(&rgba, 40, 25, 5), RED);
+    assert_eq!(pixel(&rgba, 40, 35, 5), BLUE);
+}
+
+#[test]
 fn gradient_tiles_follow_background_size() {
     let rgba = raster_layer(
         "background-image: linear-gradient(to right, red 50%, blue 50%); background-size: 20px 20px",

@@ -5981,6 +5981,7 @@ fn border_radius_box_shadow_and_outline_compute_through_cascade() {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(32.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(64.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         }
     );
     assert_eq!(
@@ -7069,14 +7070,14 @@ fn mix_blend_mode_is_non_inherited() {
 fn mask_image_wired_through_cascade_from_inline_style() {
     use crate::property::MaskImage;
     let cv = cascade_doc("", "div", Some("mask-image: url(mask.svg)"));
-    assert_eq!(cv.mask_image, MaskImage::Url("mask.svg".into()));
+    assert_eq!(cv.mask_layers[0].image, MaskImage::Url("mask.svg".into()));
 }
 
 #[test]
 fn mask_image_defaults_to_none_without_declaration() {
     use crate::property::MaskImage;
     let cv = cascade_doc("", "div", None);
-    assert_eq!(cv.mask_image, MaskImage::None);
+    assert_eq!(cv.mask_layers[0].image, MaskImage::None);
 }
 
 #[test]
@@ -7087,8 +7088,56 @@ fn mask_image_is_non_inherited() {
     let span = doc.push_element(p, "span", None);
     let tree = build_rule_tree(&doc);
     let r = cascade(&doc, &tree).expect("cascade Ok");
-    assert_eq!(r.computed[p].mask_image, MaskImage::Url("mask.svg".into()));
-    assert_eq!(r.computed[span].mask_image, MaskImage::None);
+    assert_eq!(
+        r.computed[p].mask_layers[0].image,
+        MaskImage::Url("mask.svg".into())
+    );
+    assert_eq!(r.computed[span].mask_layers[0].image, MaskImage::None);
+}
+
+#[test]
+fn an_inherited_mask_list_keeps_the_items_past_the_parents_images() {
+    use crate::property::MaskBox;
+    let mut doc = TestDoc::new();
+    let p = doc.push_element(
+        0,
+        "p",
+        Some(
+            "mask-image: url(a.png); mask-position: 10px 0, 20px 0; \
+             mask-clip: content-box, padding-box; mask-repeat: repeat, no-repeat; \
+             mask-origin: content-box, padding-box; mask-composite: add, subtract; \
+             mask-mode: alpha, luminance",
+        ),
+    );
+    let span = doc.push_element(
+        p,
+        "span",
+        Some(
+            "mask-image: url(a.png), url(b.png); mask-position: inherit; mask-clip: inherit; \
+             mask-repeat: inherit; mask-origin: inherit; mask-composite: inherit; \
+             mask-mode: inherit",
+        ),
+    );
+    let tree = build_rule_tree(&doc);
+    let r = cascade(&doc, &tree).expect("cascade Ok");
+    assert_eq!(r.computed[p].mask_layers.len(), 1);
+    let layers = &r.computed[span].mask_layers;
+    assert_eq!(
+        layers[1].position,
+        crate::ComputedCssPosition {
+            horizontal: crate::ComputedCssPositionOffset::Start(ComputedLengthPercentage::Px(20.0)),
+            vertical: crate::ComputedCssPositionOffset::Start(ComputedLengthPercentage::Px(0.0)),
+        }
+    );
+    assert_eq!(
+        layers.iter().map(|layer| layer.clip).collect::<Vec<_>>(),
+        [MaskBox::ContentBox, MaskBox::PaddingBox]
+    );
+    let second = &layers[1];
+    assert_eq!(second.origin, MaskBox::PaddingBox);
+    assert_eq!(second.composite, crate::property::MaskComposite::Subtract);
+    assert_eq!(second.mode, crate::property::MaskMode::Luminance);
+    assert_ne!(second.repeat, layers[0].repeat);
 }
 
 #[test]
@@ -9218,6 +9267,7 @@ fn apply_winners_direct_border_radius_inherit() {
         top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0).into(),
         bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Percent(30.0).into(),
         bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(4.0).into(),
+        shape: [crate::property::CornerShape::Round; 4],
     };
     let custom_properties = CustomPropertyEnvironment::from_map(HashMap::new());
     apply_winners(
@@ -12098,6 +12148,30 @@ fn sibling_sharing_matches_the_unshared_walk() {
 }
 
 #[test]
+fn sibling_sharing_preserves_dom_dependent_styles_with_identical_candidates() {
+    let mut doc = TestDoc::new();
+    let body = doc.push_element(0, "body", None);
+    for _ in 0..2 {
+        let group = doc.push_element(body, "div", None);
+        for tag in ["span", "img", "span", "img"] {
+            doc.push_element(group, tag, Some("display: contents"));
+        }
+        doc.push_element_with_namespace(group, "svg", SVG_NAMESPACE, &[]);
+        doc.push_element(group, "legend", None);
+        doc.push_element(group, "span", None);
+
+        let disclosures = doc.push_element(body, "section", None);
+        doc.push_element(disclosures, "details", None);
+        doc.push_element_with_attrs(disclosures, "details", None, &[("open", "")]);
+        let closed = doc.push_element(disclosures, "details", None);
+        doc.push_element(closed, "summary", None);
+        doc.push_element(closed, "summary", None);
+        doc.push_element(disclosures, "details", None);
+    }
+    assert!(assert_sharing_is_transparent(&doc, &build_rule_tree(&doc)) > 0);
+}
+
+#[test]
 fn sibling_sharing_reuses_pseudo_values() {
     let mut doc = TestDoc::new();
     let style = doc.push_element(0, "style", None);
@@ -14394,4 +14468,72 @@ fn inherited_comparison_paddings_keep_absolute_font_terms_and_defer_percentages(
     assert_eq!(value.resolve(100.0), 20.0);
     assert_eq!(value.resolve(1000.0), 50.0);
     assert_eq!(result.computed[reset].padding.left.resolve(1000.0), 0.0);
+}
+
+#[test]
+fn image_rendering_inherits_and_resets() {
+    use crate::property::ImageRendering;
+    let mut doc = TestDoc::new();
+    let p = doc.push_element(
+        0,
+        "div",
+        Some("--mode:pixelated;image-rendering:var(--mode)"),
+    );
+    let child = doc.push_element(p, "img", None);
+    let reset = doc.push_element(p, "img", Some("image-rendering:initial"));
+    let sharp = doc.push_element(
+        p,
+        "img",
+        Some("image-rendering:crisp-edges;image-rendering:bad"),
+    );
+    let result = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    assert_eq!(
+        result.computed[child].image_rendering,
+        ImageRendering::Pixelated
+    );
+    assert_eq!(result.computed[reset].image_rendering, ImageRendering::Auto);
+    assert_eq!(
+        result.computed[sharp].image_rendering,
+        ImageRendering::CrispEdges
+    );
+}
+
+#[test]
+fn applying_a_mask_shorthand_directly_sets_its_longhands() {
+    use crate::property::MaskComposite;
+    let mut input = cssparser::ParserInput::new("none, none subtract");
+    let mut parser = cssparser::Parser::new(&mut input);
+    let value = crate::property::parse_value("mask", &mut parser).expect("valid value");
+    let mut target = SpecifiedValues::initial();
+    apply_value(value, &mut target);
+    assert_eq!(
+        target.mask_composite.as_deref(),
+        Some(&[MaskComposite::Add, MaskComposite::Subtract][..])
+    );
+}
+
+#[test]
+fn apply_value_direct_corner_shape_sets_every_corner() {
+    use crate::property::CornerShape;
+    let mut cv = SpecifiedValues::initial();
+    let shapes = [
+        CornerShape::Bevel,
+        CornerShape::Scoop,
+        CornerShape::Notch,
+        CornerShape::Superellipse(3.0),
+    ];
+    apply_value(PropertyValue::CornerShape(shapes), &mut cv);
+    assert_eq!(cv.corner_shape, shapes);
+}
+
+#[test]
+fn apply_value_text_box_shorthand_sets_both_longhands() {
+    let mut cv = SpecifiedValues::initial();
+    let shorthand = crate::property::TextBoxShorthand {
+        trim: crate::property::TextBoxTrim::TrimEnd,
+        edge: crate::property::TextBoxEdge::Auto,
+    };
+    apply_value(PropertyValue::TextBox(shorthand), &mut cv);
+    assert_eq!(cv.text_box_trim, crate::property::TextBoxTrim::TrimEnd);
+    assert_eq!(cv.text_box_edge, crate::property::TextBoxEdge::Auto);
 }

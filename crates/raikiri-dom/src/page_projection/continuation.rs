@@ -13,6 +13,7 @@ use crate::layout::is_floating_box_for_pagination;
 use raikiri_style::CascadeResult;
 use raikiri_style::property::{BreakBetween, BreakInside, DisplayValue, PageValue, PositionValue};
 use raikiri_traits::{NodeId, NodeKind};
+use std::cell::OnceCell;
 
 /// Prepare from the final layout, before publishing the page snapshot.
 pub(super) fn prepare_lines(
@@ -145,17 +146,281 @@ fn beside(rect: super::records::PageFragmentRect, float: super::records::PageFra
 /// The first DOM text of paragraph line `line` of the inline formatting
 /// root `root`, as a text node and a byte offset in it.
 pub(crate) fn line_start(document: &Document, root: usize, line: usize) -> Option<(usize, u32)> {
+    line_source(document, root, line).map(|(start, _)| start)
+}
+
+// Capture the original line position before pagination moved it across a break.
+fn line_source(document: &Document, root: usize, line: usize) -> Option<((usize, u32), f32)> {
     let lines = document
         .ifc_layout_node(root)?
         .ifc
         .as_ref()?
         .lines
         .as_ref()?;
-    let (node, range) = lines.lines.get(line)?.owners().next()?;
-    Some((node.0 as usize, range.start))
+    let line = lines.lines.get(line)?;
+    let (node, range) = line.owners().next()?;
+    Some(((node.0 as usize, range.start), line.block_offset()))
+}
+
+/// A page start in page coordinates and, for text, in its original paragraph.
+#[doc(hidden)]
+pub struct PageTokenPosition {
+    /// Distance from the page's content origin after pagination.
+    pub page_offset: f32,
+    /// Paragraph root and distance from its content top before pagination.
+    pub paragraph: Option<(usize, f32)>,
 }
 
 impl Document {
+    /// Carry shaping scratch space and font caches between windows of a
+    /// single layout. The shaped paragraphs stay with their original nodes.
+    #[doc(hidden)]
+    pub fn swap_continuation_context(&mut self, context: &mut shodo::LayoutContext) {
+        if let Some(state) = &mut self.ifc {
+            std::mem::swap(context, &mut state.layout_cx);
+        }
+    }
+
+    /// Seed the next layout with plain paragraphs from the preceding window
+    /// of the same immutable document, font collection and element cascade.
+    /// Call after preparing the resume token and before laying out the window.
+    #[doc(hidden)]
+    pub fn inherit_continuation_paragraphs(
+        &mut self,
+        cascade: &CascadeResult,
+        previous: &Self,
+        old: &CascadeResult,
+    ) {
+        use crate::layout::ifc::projection::language_of;
+        use crate::layout::ifc::root::{RetainedKey, WindowParagraphs};
+        let plain = |styles: &CascadeResult| {
+            styles.pseudo.is_empty()
+                && !styles.has_first_line_styles()
+                && !styles.has_first_letter_styles()
+        };
+        if !plain(cascade) || !plain(old) {
+            return;
+        }
+        let Some(key) = RetainedKey::for_window(self, cascade, previous) else {
+            return;
+        };
+        let mut shared = Vec::new();
+        for id in 0..self.node_count().min(previous.node_count()) {
+            let before = &previous.nodes[id];
+            let Some(root) = &before.ifc else { continue };
+            let [text] = before.children.as_slice() else {
+                continue;
+            };
+            let text = *text;
+            // Shodo stores the local text node and its byte offsets. Even
+            // identical words cannot be shared across different owner IDs.
+            if self.nodes[id].children != before.children
+                || previous.nodes[text].kind() != NodeKind::Text
+                || self.nodes[text].kind() != NodeKind::Text
+                || self.nodes[text].text_content() != previous.nodes[text].text_content()
+                || !std::ptr::eq(&cascade.computed[id], &old.computed[id])
+                || cascade.computed[id].display != DisplayValue::Block
+                || self
+                    .continuation_break
+                    .is_some_and(|(node, _)| node == text)
+                || previous
+                    .continuation_break
+                    .is_some_and(|(node, _)| node == text)
+                || !root.text_nowrap.contains_key(&(text as u64))
+                || language_of(self, id) != language_of(previous, id)
+                || root.paragraph.font_is_stale()
+            {
+                continue;
+            }
+            if shared.is_empty() {
+                shared.resize(self.node_count(), None);
+            }
+            shared[id] = Some(root.paragraph.clone());
+        }
+        if let Some(state) = &mut self.ifc {
+            state.window_paragraphs = (!shared.is_empty()).then_some(WindowParagraphs {
+                key,
+                paragraphs: shared,
+            });
+        }
+    }
+
+    /// Reuse complete paragraphs of text, spans and strong elements from the
+    /// first layout of this immutable document. Both layouts must use the
+    /// same fonts and limits.
+    /// Call after setting the resume token and before laying out the window.
+    #[doc(hidden)]
+    pub fn inherit_continuation_spans(
+        &mut self,
+        cascade: &CascadeResult,
+        first: &Self,
+        original: &CascadeResult,
+    ) {
+        use crate::layout::ifc::root::{RetainedKey, WindowParagraphs};
+
+        if !self.is_continuation_window()
+            || first.has_window_ids()
+            || [cascade, original].iter().any(|styles| {
+                !styles.pseudo.is_empty()
+                    || styles.has_first_line_styles()
+                    || styles.has_first_letter_styles()
+            })
+        {
+            return;
+        }
+        let Some(key) = RetainedKey::for_window(self, cascade, first) else {
+            return;
+        };
+        let mut shared = self
+            .ifc
+            .as_mut()
+            .and_then(|state| state.window_paragraphs.take())
+            .filter(|window| window.key == key)
+            .map(|window| window.paragraphs)
+            .unwrap_or_default();
+        for id in 0..self.node_count() {
+            // A paragraph taken directly from the preceding window already
+            // uses the right local node IDs.
+            if self.nodes[id].children.is_empty()
+                || shared.get(id).is_some_and(Option::is_some)
+                || cascade.computed[id].display != DisplayValue::Block
+            {
+                continue;
+            }
+            let Some(source) = self.source_node_index(id) else {
+                continue;
+            };
+            let Some(root) = first.get_node(source).and_then(|node| node.ifc.as_ref()) else {
+                continue;
+            };
+            if !self.matches_inline_block(id, cascade, first, source, original) {
+                continue;
+            }
+            let Some(paragraph) = root.paragraph.try_rebind_nodes(|node| {
+                let local = self.local_node_index(usize::try_from(node.0).ok()?)?;
+                Some(shodo::node::NodeId(local as u64))
+            }) else {
+                continue;
+            };
+            if shared.is_empty() {
+                shared.resize(self.node_count(), None);
+            }
+            shared[id] = Some(paragraph);
+        }
+        if let Some(state) = &mut self.ifc {
+            state.window_paragraphs = (!shared.is_empty()).then_some(WindowParagraphs {
+                key,
+                paragraphs: shared,
+            });
+        }
+    }
+
+    fn matches_inline_block(
+        &self,
+        id: usize,
+        cascade: &CascadeResult,
+        first: &Self,
+        source: usize,
+        original: &CascadeResult,
+    ) -> bool {
+        use crate::layout::ifc::projection::language_of;
+        use raikiri_style::property::FloatValue;
+
+        let children = &self.nodes[id].children;
+        let before = &first.nodes[source].children;
+        let same_style = |local: usize, old: usize| {
+            std::ptr::eq(&cascade.computed[local], &original.computed[old])
+                && language_of(self, local) == language_of(first, old)
+        };
+        let same_text = |local: usize, old: usize| {
+            self.source_node_index(local) == Some(old)
+                && self.nodes[local]
+                    .text_content()
+                    .is_some_and(|text| first.nodes[old].text_content() == Some(text))
+        };
+        // A resumed line may start partway through the first text node.
+        // Source IDs alone cannot establish equal shaping input there.
+        if self
+            .continuation_break
+            .is_some_and(|(node, _)| self.is_ancestor_or_self(id, node))
+            || first
+                .continuation_break
+                .is_some_and(|(node, _)| first.is_ancestor_or_self(source, node))
+            || children.len() != before.len()
+            || !same_style(id, source)
+        {
+            return false;
+        }
+        if let [text] = children.as_slice() {
+            return same_text(*text, before[0]);
+        }
+        let mut has_inline = false;
+        for (&local, &old) in children.iter().zip(before) {
+            if same_text(local, old) {
+                continue;
+            }
+            let node = &self.nodes[local];
+            let previous = &first.nodes[old];
+            let style = &cascade.computed[local];
+            if self.source_node_index(local) != Some(old)
+                || !matches!(node.tag_name(), Some("span" | "strong"))
+                || previous.tag_name() != node.tag_name()
+                || style.display != DisplayValue::Inline
+                || style.position != PositionValue::Static
+                || style.float != FloatValue::None
+                || !same_style(local, old)
+                || !matches!((node.children.as_slice(), previous.children.as_slice()),
+                    ([text], [old_text]) if same_text(*text, *old_text))
+            {
+                return false;
+            }
+            has_inline = true;
+        }
+        has_inline
+    }
+
+    /// The block boundary used to build a compact window, in local IDs.
+    /// This survives retirement without consulting discarded line indices.
+    #[doc(hidden)]
+    pub fn window_block_start(&self) -> Option<PageStart> {
+        let (node, offset) = self.continuation_margin?;
+        Some(PageStart {
+            token: PageStartToken::Node(node),
+            offset,
+        })
+    }
+
+    /// Retire a compact window once the following page has resumed.
+    /// Only the first page and its saved block boundary may be read
+    /// afterwards. Do not search for another break in the retired window.
+    #[doc(hidden)]
+    pub fn finish_continuation_window(&mut self, page: u32, cascade: &CascadeResult) {
+        self.page_projection.continuation_lines = None;
+        if !cascade.pseudo.is_empty() {
+            return;
+        }
+        // Local IDs follow preorder. Keep the prefix through the last
+        // placement, including text painting outside its box. A later
+        // plain paragraph has no inline descendants or generated content
+        // whose geometry could still be queried by the retained page.
+        let last = self
+            .page_fragments(page)
+            .map(|fragment| fragment.node().0 as usize)
+            .chain(self.page_text_roots(page))
+            .max()
+            .unwrap_or(0);
+        for id in last.saturating_add(1)..self.node_count() {
+            let node = &self.nodes[id];
+            if node.ifc.is_some()
+                && node.display() == DisplayValue::Block
+                && let [child] = node.children.as_slice()
+                && self.nodes[*child].kind() == NodeKind::Text
+            {
+                self.nodes[id].ifc = None;
+            }
+        }
+    }
+
     /// Where projected page `page_index` begins in source order.
     ///
     /// Reads the projection of the most recent
@@ -193,11 +458,14 @@ impl Document {
         in_floats: &[u32],
     ) -> Option<(u32, PageStart)> {
         let order = tree_positions(self);
+        // Negative margins can put many boxes above the page. Share the
+        // lazy body lookup across candidates, pages and the float fallback.
+        let body = OnceCell::new();
         page_indices.into_iter().find_map(|page_index| {
             let floats = in_floats.contains(&page_index);
             Some((
                 page_index,
-                self.page_start_in(cascade, page_index, &order, floats)?,
+                self.page_start_in(cascade, page_index, &order, floats, &body)?,
             ))
         })
     }
@@ -210,6 +478,7 @@ impl Document {
         page_index: u32,
         order: &[u32],
         in_floats: bool,
+        body: &OnceCell<Option<usize>>,
     ) -> Option<PageStart> {
         let page = self.page_projection.page(page_index)?;
         // Floats that began on an earlier page and go on on this one.
@@ -224,7 +493,7 @@ impl Document {
             page.items
                 .iter()
                 .filter(|item| !item.is_repeat && !item.is_table_header_repeat)
-                .filter_map(|item| Some((item, self.item_start(item)?)))
+                .filter_map(|item| Some((item, self.item_start(item, body)?)))
                 .filter(|(item, _)| {
                     let node = item.node_id.0 as usize;
                     if in_flow {
@@ -294,11 +563,28 @@ impl Document {
 
     /// The page start `item` names when it is the first content of its
     /// page: the first fragment of a block-level box, or a text line.
-    fn item_start(&self, item: &PageFragmentItem) -> Option<PageStart> {
+    fn item_start(
+        &self,
+        item: &PageFragmentItem,
+        body: &OnceCell<Option<usize>>,
+    ) -> Option<PageStart> {
         let node = item.node_id.0 as usize;
         match item.kind {
             PageFragmentKind::Box | PageFragmentKind::Replaced => {
                 let block_level = !self.nodes[node].in_ifc_subtree() && node != self.root;
+                // A narrower continuation can push a sliver of the body
+                // onto a later page. When drop_uncrossed_body removed the
+                // leading piece, that sliver is numbered zero even though
+                // its flow origin precedes the page. Keep it for painting,
+                // but never restart the document there. Use the same
+                // tolerance as drop_uncrossed_body.
+                if item.fragment_index == 0
+                    && item.flow_box_y < -0.01
+                    && self.earlier_fragments.is_some()
+                    && *body.get_or_init(|| crate::layout::find_body(self)) == Some(node)
+                {
+                    return None;
+                }
                 (item.fragment_index == 0 && block_level).then_some(PageStart {
                     token: PageStartToken::Node(node),
                     offset: item.flow_box_y,
@@ -372,6 +658,17 @@ impl Document {
     /// A `Line` token is found only when a paragraph line starts at exactly
     /// its text position, which [`Document::set_continuation_break`] ensures.
     pub fn page_token_offset(&self, page_index: u32, token: PageStartToken) -> Option<f32> {
+        self.page_token_position(page_index, token)
+            .map(|p| p.page_offset)
+    }
+
+    /// Resolve both offsets while matching the same source position.
+    #[doc(hidden)]
+    pub fn page_token_position(
+        &self,
+        page_index: u32,
+        token: PageStartToken,
+    ) -> Option<PageTokenPosition> {
         let page = self.page_projection.page(page_index)?;
         let node = token.node();
         page.items
@@ -380,7 +677,12 @@ impl Document {
                 item.node_id.0 as usize == node && !item.is_repeat && !item.is_table_header_repeat
             })
             .find_map(|item| match token {
-                PageStartToken::Node(_) => (item.fragment_index == 0).then_some(item.flow_box_y),
+                PageStartToken::Node(_) => {
+                    (item.fragment_index == 0).then_some(PageTokenPosition {
+                        page_offset: item.flow_box_y,
+                        paragraph: None,
+                    })
+                }
                 PageStartToken::Line { text, offset } => {
                     let range = item.line_range?;
                     let lines = self
@@ -393,10 +695,13 @@ impl Document {
                         .lines
                         .get(range.start as usize..range.end as usize)?
                         .iter()
-                        .find(|line| {
-                            line_start(self, lines.root, line.line) == Some((text, offset))
+                        .find_map(|line| {
+                            let (start, top) = line_source(self, lines.root, line.line)?;
+                            (start == (text, offset)).then_some(PageTokenPosition {
+                                page_offset: item.flow_box_y + (line.top - first.top),
+                                paragraph: Some((lines.root, top)),
+                            })
                         })
-                        .map(|line| item.flow_box_y + (line.top - first.top))
                 }
             })
     }
@@ -671,31 +976,36 @@ impl Document {
         for id in self.inclusive_ancestors(target) {
             ancestors[id] = true;
         }
-        // Only the values that change are written: the others stay shared
-        // with every other cascade result they came from.
-        for id in 0..cascade.computed.len() {
-            let computed = &cascade.computed[id];
+        let mut preceding = Vec::new();
+        let mut path = Vec::new();
+        for (id, computed) in cascade.computed.iter().enumerate() {
             if ancestors[id] {
                 if computed.break_inside != BreakInside::Auto
                     || computed.break_before != BreakBetween::Auto
                 {
-                    let computed = &mut cascade.computed[id];
-                    computed.break_inside = BreakInside::Auto;
-                    computed.break_before = BreakBetween::Auto;
+                    path.push(id);
                 }
             } else if order[id] < target_order {
                 if computed.break_before != BreakBetween::Auto
                     || computed.break_after != BreakBetween::Auto
                 {
-                    let computed = &mut cascade.computed[id];
-                    computed.break_before = BreakBetween::Auto;
-                    computed.break_after = BreakBetween::Auto;
+                    preceding.push(id);
                 }
                 if let Some(page) = cascade.page_values.get_mut(id) {
                     *page = PageValue::Auto;
                 }
             }
         }
+        // Repeated paragraphs can share one computed style across thousands
+        // of pages. Keep that sharing within each kind of edit.
+        cascade.computed.change_each(path, |computed| {
+            computed.break_inside = BreakInside::Auto;
+            computed.break_before = BreakBetween::Auto;
+        });
+        cascade.computed.change_each(preceding, |computed| {
+            computed.break_before = BreakBetween::Auto;
+            computed.break_after = BreakBetween::Auto;
+        });
     }
 }
 
@@ -724,9 +1034,25 @@ impl ClearanceBreaks {
     pub(crate) fn applied_to(&self, cascade: &CascadeResult) -> CascadeResult {
         let mut cascade = cascade.clone();
         cascade.page_values.clone_from(&self.page_values);
-        for (computed, &(before, after)) in cascade.computed.iter_mut().zip(&self.breaks) {
-            computed.break_before = before;
-            computed.break_after = after;
+        // Nodes may need different edges even if their current styles
+        // match. Group the edits by the original pair before sharing copies.
+        let mut groups: Vec<(_, Vec<usize>)> = Vec::new();
+        for (id, (&edges, computed)) in self.breaks.iter().zip(cascade.computed.iter()).enumerate()
+        {
+            if edges == (computed.break_before, computed.break_after) {
+                continue;
+            }
+            if let Some((_, nodes)) = groups.iter_mut().find(|(pair, _)| *pair == edges) {
+                nodes.push(id);
+            } else {
+                groups.push((edges, vec![id]));
+            }
+        }
+        for ((before, after), nodes) in groups {
+            cascade.computed.change_each(nodes, |computed| {
+                computed.break_before = before;
+                computed.break_after = after;
+            });
         }
         cascade
     }

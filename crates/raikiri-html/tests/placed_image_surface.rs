@@ -366,6 +366,51 @@ fn a_content_image_is_a_scene_in_its_object_box() {
 }
 
 #[test]
+fn placed_images_report_the_image_rendering_of_their_own_box() {
+    use raikiri_html::computed::ComputedImageRendering as Hint;
+    let source = Source::new(false);
+    let document = lay_out(
+        "<p><img src='tile.png'></p>",
+        "p{image-rendering:pixelated}p::before{content:url(tile.png);image-rendering:auto}\
+         p::after{content:url(tile.png);image-rendering:crisp-edges}",
+        &source,
+        |options| options,
+    );
+    let page = document.page(0).unwrap();
+    let runs = page.text_runs();
+    let events = page.paint_order_for_text_runs(&runs);
+    let mut hints = [None; 3];
+    for event in events.iter() {
+        match event {
+            PaintEvent::GeneratedImage(image) => {
+                let index = match image.kind {
+                    GeneratedKind::Before => 0,
+                    GeneratedKind::After => 2,
+                    _ => continue,
+                };
+                hints[index] = Some(
+                    page.placed_generated_image(*image, &source)
+                        .unwrap()
+                        .image_rendering,
+                );
+            }
+            PaintEvent::Replaced(fragment) => {
+                hints[1] = Some(
+                    page.placed_image(fragment, &source)
+                        .unwrap()
+                        .image_rendering,
+                );
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        hints,
+        [Hint::Auto, Hint::Pixelated, Hint::CrispEdges].map(Some)
+    );
+}
+
+#[test]
 fn a_content_image_follows_the_rendering_its_pseudo_element_names() {
     let source = Source::new(true);
     let document = lay_out(

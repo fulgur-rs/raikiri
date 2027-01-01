@@ -4,7 +4,7 @@ use crate::paint_rules::CollapsedCorners;
 use raikiri_layout_geometry::Edges;
 use raikiri_layout_style::{LengthProperty as P, OwnedPropertyOverride as O};
 use raikiri_style::ComputedLengthPercentageOrAuto as L;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 /// The bits of an origin that hold a box's order in the table; the bits
@@ -213,7 +213,7 @@ impl BorderState {
             })
             .map(|row| (row, None))
             .collect();
-        let mut part_origins = HashMap::new();
+        let mut part_origins = HashMap::default();
         for (index, &row) in grid.rows.iter().enumerate() {
             let origin = Self::origin_of(grid, u16::try_from(index).unwrap_or(u16::MAX), None);
             part_origins.entry(row).or_insert(origin | ROW_ORIGIN);
@@ -525,14 +525,23 @@ impl BorderState {
         self.physical_paint(Some(paint))
     }
 
-    /// The border `node`'s `side` paints, with the box it comes from, for a
-    /// cell of this state.
+    /// Read the winning border and its origin for a grid cell.
     pub(super) fn painted_side(
         &self,
-        node: usize,
+        index: usize,
+        placement: &CellPlacement,
         side: CellBorderSide,
     ) -> Option<(ComputedBorder, u32)> {
-        let cell = self.cell(node)?;
+        // Collapsing tracks can shift a cell's grid index. For repeated
+        // placements, use the same occurrence as the node lookup.
+        let cell = match self.cells.get(index) {
+            Some(cell)
+                if self.slots.len() == self.cells.len() && cell.node_id == placement.node_id =>
+            {
+                cell
+            }
+            _ => self.cell(placement.node_id)?,
+        };
         let paint = cell.paint.or(cell.authored)?;
         Some((*side_of(&paint, side), *side_of(&cell.origins, side)))
     }
@@ -613,7 +622,7 @@ impl BorderState {
         }
     }
 
-    pub(super) fn entries(&self, doc: &Document) -> Vec<(BoxKey, O)> {
+    pub(super) fn entries(&self, doc: &LayoutSession<'_>) -> Vec<(BoxKey, O)> {
         let mut entries = Vec::with_capacity(self.cells.len() * 4);
         for cell in &self.cells {
             // Keep retained widths when there is no computed border. Only
@@ -622,6 +631,14 @@ impl BorderState {
                 continue;
             }
             let widths = self.frame.physical_edges(self.used_widths(cell.node_id));
+            // Even identical overrides invalidate measured cell widths. Compare
+            // the current physical edges, including outer overrides. A transposed
+            // block can have a separate view that must receive the override.
+            if doc.context.transposed_blocks.is_empty()
+                && widths == doc.table_style(cell.node_id).border()
+            {
+                continue;
+            }
             let key = doc
                 .nodes
                 .box_key(cell.node_id)

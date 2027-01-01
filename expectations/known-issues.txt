@@ -55,12 +55,10 @@ accname/ | Non-goal (Consumer builds a11y tree from hints, §2 Non-Goals)
 wai-aria/ | Non-goal (Consumer builds a11y tree from hints, §2 Non-Goals)
 # --- background-clip:text: the cases the glyph mask of a block box does not cover yet ---
 css/css-backgrounds/background-clip/clip-text-on-body-scroll.html | The reference scrolls the window from script; printed as pages nothing scrolls
-css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html | An absolutely positioned ::before with a negative z-index is not painted, with or without background-clip:text (RAIKIRI-1938)
 # --- background-clip Level 4 / multi-layer not yet implemented (2026-09-13) ---
 css/css-backgrounds/background-clip/clip-border-area-border-on-top.html | background-clip multi-layer (border-area, border-box) with background-image list not implemented (single-layer scope carving)
 css/css-backgrounds/background-clip/clip-border-area-multiple-backgrounds.html | background-clip multi-layer (border-area, border-box, content-box) with background-image list not implemented
 css/css-backgrounds/background-clip/clip-border-area-text.html | background-clip border-area text union (CSS Backgrounds 4 §2.6) requires glyph + border-area compositing not implemented
-css/css-backgrounds/background-clip/clip-border-area-border-shape-background-position.html | border-shape inset(0) background-position interaction not implemented (CSS Borders 4)
 css/css-backgrounds/background-clip/clip-border-shape-table-part-background.html | table-part background with border-shape not implemented
 
 
@@ -135,7 +133,7 @@ css/css-backgrounds/box-shadow-radius-000.html | Outer shadows paint; this pair 
 css/css-backgrounds/box-shadow-radius-001-ref.html | Reference support file, not an executable reftest (measured ERROR: no match/mismatch link) (0vv.99, 2026-10-08)
 css/css-backgrounds/box-shadow-radius-001.html | Outer shadows paint; this pair still differs (4400 pixels, EXACT 800x600); remaining shadow/layout behavior needs triage (0vv.99, 2026-10-08)
 css/css-backgrounds/box-shadow-radius-generated-ref.html | Reference support file, not an executable reftest (measured ERROR: no match/mismatch link) (0vv.99, 2026-10-08)
-css/css-backgrounds/box-shadow-radius-generated.html | Dynamic harness requires the missing JavaScript URL API (measured ERROR) (0vv.99, 2026-10-08)
+css/css-backgrounds/box-shadow-radius-generated.html | The bare id gives the harness no query parameters, so both sides draw nothing (audit-vacuous-passes: VACUOUS-BLANK); the declared variants run as ids of their own (RAIKIRI-1985, 2026-12-22)
 css/css-backgrounds/box-shadow-table-border-collapse-001.html | Outer shadows paint; this pair still differs (46880 pixels, EXACT 800x600); remaining shadow/layout behavior needs triage (0vv.99, 2026-10-08)
 css/css-backgrounds/box-shadow-table-row-display-ref.html | Reference support file, not an executable reftest (measured ERROR: no match/mismatch link) (0vv.99, 2026-10-08)
 css/css-backgrounds/box-shadow-table-row-display.html | Outer shadows paint; this pair still differs (497664 pixels, EXACT 800x600); remaining shadow/layout behavior needs triage (0vv.99, 2026-10-08)
@@ -261,7 +259,7 @@ css/css-writing-modes/parsing/text-combine-upright-valid.html | text-combine-upr
 css/css-writing-modes/parsing/text-orientation-valid.html | text-orientation Level4 parsing not implemented (not in MVP, FAIL 3/3) (2026-09-14 goal G)
 css/css-writing-modes/parsing/unicode-bidi-valid.html | unicode-bidi Level4 parsing not implemented (not in MVP, FAIL 6/6) (2026-09-14 goal G)
 css/cssom-view/parsing/scroll-behavior-valid.html | scroll-behavior Level4 parsing not implemented (not in MVP, FAIL 2/2) (2026-09-14 goal G)
-css/filter-effects/parsing/backdrop-filter-parsing-valid.html | backdrop-filter Level4 parsing not implemented (not in MVP, FAIL 37/37) (2026-09-14 goal G)
+css/filter-effects/parsing/backdrop-filter-parsing-valid.html | backdrop-filter shares the filter parser, whose serializations of some values differ (FAIL 8/37, as filter-parsing-valid) (2026-12-28)
 css/filter-effects/parsing/color-interpolation-filters-parsing-valid.html | color-interpolation-filters Level4 parsing not implemented (not in MVP, FAIL 4/4) (2026-09-14 goal G)
 css/filter-effects/parsing/filter-parsing-valid.html | filter Level4 parsing not implemented (not in MVP, FAIL 32/87) (2026-09-14 goal G)
 css/filter-effects/parsing/flood-color-valid.html | flood-color Level4 parsing not implemented (not in MVP, FAIL 8/8) (2026-09-14 goal G)

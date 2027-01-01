@@ -1223,6 +1223,65 @@ pub(super) fn parse_text_wrap_shorthand(input: &mut Parser<'_, '_>) -> Option<Te
     })
 }
 
+/// Reads up to `max` identifiers, the whole value, lowercased; `None` for
+/// anything else or more identifiers.
+fn idents_up_to(input: &mut Parser<'_, '_>, max: usize) -> Option<Vec<String>> {
+    let mut idents = Vec::new();
+    while !input.is_exhausted() {
+        (idents.len() < max).then_some(())?;
+        idents.push(input.expect_ident().ok()?.to_ascii_lowercase());
+    }
+    (!idents.is_empty()).then_some(idents)
+}
+
+/// The `text-box-edge` value that `idents` spell (CSS Inline 3 §4.2).
+fn text_box_edge_of(idents: &[String]) -> Option<TextBoxEdge> {
+    match idents {
+        [only] if only == "auto" => Some(TextBoxEdge::Auto),
+        [only] => TextEdge::from_css_ident(only).map(TextBoxEdge::from_single),
+        [over, under] => TextBoxEdge::from_pair(
+            TextEdge::from_css_ident(over)?,
+            TextEdge::from_css_ident(under)?,
+        ),
+        _ => None,
+    }
+}
+
+/// Parses `text-box-edge: auto | <text-edge>` (CSS Inline 3 §4.2).
+pub(super) fn parse_text_box_edge(input: &mut Parser<'_, '_>) -> Option<TextBoxEdge> {
+    text_box_edge_of(&idents_up_to(input, 2)?)
+}
+
+/// Parses `text-box: normal | <'text-box-trim'> || <'text-box-edge'>` (CSS
+/// Inline 3 §4.3). The trim keyword comes before or after the edge metrics,
+/// never between them.
+pub(super) fn parse_text_box_shorthand(input: &mut Parser<'_, '_>) -> Option<TextBoxShorthand> {
+    let idents = idents_up_to(input, 3)?;
+    if matches!(idents.as_slice(), [only] if only == "normal") {
+        return Some(TextBoxShorthand {
+            trim: TextBoxTrim::None,
+            edge: TextBoxEdge::Auto,
+        });
+    }
+    let (trim, edge) = match idents.as_slice() {
+        [first, rest @ ..] if TextBoxTrim::from_css_ident(first).is_some() => {
+            (TextBoxTrim::from_css_ident(first), rest)
+        }
+        [rest @ .., last] if TextBoxTrim::from_css_ident(last).is_some() => {
+            (TextBoxTrim::from_css_ident(last), rest)
+        }
+        all => (None, all),
+    };
+    let edge = match edge {
+        [] => TextBoxEdge::Auto,
+        edge => text_box_edge_of(edge)?,
+    };
+    Some(TextBoxShorthand {
+        trim: trim.unwrap_or(TextBoxTrim::TrimBoth),
+        edge,
+    })
+}
+
 pub(super) fn parse_text_wrap_style(input: &mut Parser<'_, '_>) -> Option<TextWrapStyle> {
     TextWrapStyle::from_css_ident(input.expect_ident().ok()?)
 }
@@ -2717,4 +2776,44 @@ pub(super) fn parse_font_shorthand(input: &mut Parser<'_, '_>) -> Option<FontSho
         line_height,
         family: Arc::new(family),
     })
+}
+
+/// `initial-letter: normal | <number [1,∞]> [<integer [1,∞]> | drop | raise]?`
+/// (CSS Inline 3 §7.2), where `drop` or `raise` may also come first.
+pub(super) fn parse_initial_letter(input: &mut Parser<'_, '_>) -> Option<InitialLetter> {
+    if input
+        .try_parse(|i| i.expect_ident_matching("normal"))
+        .is_ok()
+    {
+        return Some(InitialLetter::Normal);
+    }
+    let keyword = |input: &mut Parser<'_, '_>| {
+        if input.try_parse(|i| i.expect_ident_matching("drop")).is_ok() {
+            Some(InitialLetterSink::Drop)
+        } else if input
+            .try_parse(|i| i.expect_ident_matching("raise"))
+            .is_ok()
+        {
+            Some(InitialLetterSink::Raise)
+        } else {
+            None
+        }
+    };
+    let leading = keyword(input);
+    let size = expect_number_stable(input)
+        .ok()
+        .filter(|size| size.is_finite() && *size >= 1.0)?;
+    let sink = match leading {
+        Some(sink) => sink,
+        None => match keyword(input) {
+            Some(sink) => sink,
+            None => match input.try_parse(|i| i.expect_integer()) {
+                Ok(lines) => {
+                    InitialLetterSink::Lines(u32::try_from(lines).ok().filter(|n| *n >= 1)?)
+                }
+                Err(_) => InitialLetterSink::Omitted,
+            },
+        },
+    };
+    Some(InitialLetter::Letter { size, sink })
 }

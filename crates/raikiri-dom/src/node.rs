@@ -177,6 +177,19 @@ pub struct ElementData {
     /// Elements). The Element trait contract exposes an empty `style=""` as
     /// `None`, but storage here retains the raw value without normalization.
     pub(crate) inline_style: Option<SmolStr>,
+    /// Attributes with their namespace / prefix (source order retained).
+    /// The `style` attribute is stored separately in
+    /// [`ElementData::inline_style`] and is not included here.
+    pub(crate) attributes: Vec<Attr>,
+    extra: Option<Box<ElementExtras>>,
+}
+
+/// State used by namespaced elements, sampled animations, templates and
+/// replaced content. Ordinary HTML elements read the empty state without
+/// allocating it, including in copies made for streaming page layout.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct ElementExtras {
     /// Sampled animation declarations, separate from the authored style attribute.
     pub(crate) animation_style: Option<SmolStr>,
     /// Element namespace URI (`Some` only for non-HTML; the HTML default uses
@@ -185,10 +198,6 @@ pub struct ElementData {
     pub(crate) namespace: Option<SmolStr>,
     /// Element prefix preserved from the parsed qualified name.
     pub(crate) prefix: Option<SmolStr>,
-    /// Attributes with their namespace / prefix (source order retained).
-    /// The `style` attribute is stored separately in
-    /// [`ElementData::inline_style`] and is not included here.
-    pub(crate) attributes: Vec<Attr>,
     /// Arena index of a `<template>` element's contents fragment root
     /// (represented by the `NodeData::DocumentFragment` variant).
     ///
@@ -227,6 +236,25 @@ pub struct ElementData {
     /// its resource limits prevent materialization. Stored here rather than
     /// as an attribute so `getAttribute` never observes it.
     pub(crate) canvas_bitmap: Option<CanvasBitmapStorage>,
+}
+
+impl std::ops::Deref for ElementData {
+    type Target = ElementExtras;
+
+    fn deref(&self) -> &ElementExtras {
+        static EMPTY: std::sync::LazyLock<ElementExtras> =
+            std::sync::LazyLock::new(ElementExtras::default);
+        match &self.extra {
+            Some(extra) => extra,
+            None => &EMPTY,
+        }
+    }
+}
+
+impl std::ops::DerefMut for ElementData {
+    fn deref_mut(&mut self) -> &mut ElementExtras {
+        self.extra.get_or_insert_with(Box::default)
+    }
 }
 
 impl ElementData {
@@ -715,15 +743,20 @@ pub struct BoxState {
     /// The gaps between the columns of a multicol container in a vertical
     /// writing mode, which run along the physical x axis: for each, the left
     /// edge, the middle along the y axis and the length, relative to the
-    /// border box. Column rules are drawn in them.
-    pub(crate) vertical_column_gaps: Vec<(f32, f32, f32)>,
+    /// border box, and which gap of its row it is. Column rules are drawn in
+    /// them.
+    pub(crate) vertical_column_gaps: Vec<(f32, f32, f32, crate::gap_decorations::GapIndex)>,
     /// The gaps between the columns of the rows of a horizontal container
-    /// that `column-height` or `column-wrap` gives rows: for each pair of
-    /// columns that both hold content, the physical x of the middle of the
-    /// gap, the top of the row and its block size, from the border box of
-    /// the container's box that holds the row, with the fragmentainer of that
-    /// box; `None` when the columns of the container do not form rows.
-    pub(crate) row_column_gaps: Option<Vec<(f32, f32, f32, usize)>>,
+    /// that `column-height` or `column-wrap` gives rows, every gap of every
+    /// row; `None` when the columns of the container do not form rows.
+    pub(crate) row_column_gaps: Option<Vec<RowColumnGap>>,
+    /// The gaps between the rows of columns of such a container that lie in
+    /// the same box: the physical y of the middle of the gap, from the border
+    /// box of that box, with its fragmentainer. Row rules are drawn in them.
+    pub(crate) column_row_gaps: Vec<(f32, usize)>,
+    /// Where the tracks, lines and items of a grid or flex container that
+    /// paints gap decorations lie, from its last layout.
+    pub(crate) gap_layout: Option<Box<crate::gap_decorations::GapLayout>>,
     /// Authored writing mode retained for layout features that need the logical axes.
     pub(crate) authored_writing_mode: Option<WritingMode>,
     /// Writing mode inherited through the current DOM at the last style bridge.
@@ -864,6 +897,8 @@ impl BoxState {
             multicol_rows: Vec::new(),
             vertical_column_gaps: Vec::new(),
             row_column_gaps: None,
+            column_row_gaps: Vec::new(),
+            gap_layout: None,
             authored_writing_mode: None,
             used_writing_mode: WritingMode::HorizontalTb,
             under_vertical_writing: false,
@@ -938,6 +973,15 @@ impl std::ops::DerefMut for Node {
 }
 
 impl Node {
+    // The caller checks the actual display after the root has been blockified.
+    pub(crate) fn is_non_atomic_inline_element(&self) -> bool {
+        use crate::layout::ifc::projection::{ATOMIC_TAGS, REPLACED_BOX_TAGS};
+        let tag = self.tag_name().unwrap_or("");
+        !self.is_inline_svg_root()
+            && !ATOMIC_TAGS.contains(&tag)
+            && !REPLACED_BOX_TAGS.contains(&tag)
+    }
+
     /// The box state of this node if layout has written one: for a reset,
     /// which has nothing to do on a node still at the initial values.
     pub(crate) fn written_state(&mut self) -> Option<&mut BoxState> {
@@ -1066,14 +1110,8 @@ impl Node {
         Self::with_data(NodeData::Element(Box::new(ElementData {
             tag_name: tag,
             inline_style,
-            animation_style: None,
-            namespace: None,
-            prefix: None,
             attributes: Vec::new(),
-            template_contents: None,
-            image_intrinsic_size: None,
-            text_control_line: None,
-            canvas_bitmap: None,
+            extra: None,
         })))
     }
 
@@ -1929,3 +1967,21 @@ pub(crate) mod arena;
 
 #[cfg(test)]
 mod tests;
+
+/// A gap between two columns of a row of columns of a multicol container.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RowColumnGap {
+    /// The physical x of the middle of the gap, from the border box of the
+    /// container's box that holds the row.
+    pub(crate) middle: f32,
+    /// The top of the row in that box.
+    pub(crate) top: f32,
+    /// The block size of the row.
+    pub(crate) length: f32,
+    /// The fragmentainer of that box.
+    pub(crate) fragmentainer: usize,
+    /// Whether the columns before and after the gap hold content.
+    pub(crate) occupied: (bool, bool),
+    /// The physical x extents of the columns before and after the gap.
+    pub(crate) columns: [(f32, f32); 2],
+}

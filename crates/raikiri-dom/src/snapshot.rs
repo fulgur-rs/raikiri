@@ -364,10 +364,16 @@ impl Document {
                     } => {
                         let mut node = Node::new_element(tag.into(), inline_style.map(Into::into));
                         let e = node.data.as_element_mut().expect("element constructor");
-                        e.namespace = namespace.map(Into::into);
-                        e.prefix = prefix.map(Into::into);
-                        e.animation_style = animation_style.map(Into::into);
-                        e.template_contents = template;
+                        if namespace.is_some()
+                            || prefix.is_some()
+                            || animation_style.is_some()
+                            || template.is_some()
+                        {
+                            e.namespace = namespace.map(Into::into);
+                            e.prefix = prefix.map(Into::into);
+                            e.animation_style = animation_style.map(Into::into);
+                            e.template_contents = template;
+                        }
                         e.attributes = attributes
                             .into_iter()
                             .map(|a| Attr {

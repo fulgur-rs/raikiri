@@ -373,3 +373,39 @@ fn text_group_align_serializes_its_computed_keyword() {
     computed.text_group_align = crate::property::TextGroupAlign::Right;
     assert_eq!(property.serialize(&computed), Some("right".to_owned()));
 }
+
+#[test]
+fn transform_box_serializes_the_computed_keyword() {
+    assert_eq!(
+        ComputedProperty::from_name("transform-box"),
+        Some(ComputedProperty::TransformBox)
+    );
+    let mut computed = ComputedValues::initial();
+    assert_eq!(
+        ComputedProperty::TransformBox.serialize(&computed),
+        Some("view-box".to_owned())
+    );
+    computed.transform_box = crate::property::TransformBox::ContentBox;
+    assert_eq!(
+        ComputedProperty::TransformBox.serialize(&computed),
+        Some("content-box".to_owned())
+    );
+}
+
+#[test]
+fn initial_letter_is_a_computed_property() {
+    assert_eq!(
+        ComputedProperty::from_name("initial-letter"),
+        Some(ComputedProperty::InitialLetter)
+    );
+}
+
+#[test]
+fn every_gap_rule_property_serializes_its_initial_value() {
+    let initial = ComputedValues::initial();
+    for &name in gap_rules::NAMES {
+        let property = ComputedProperty::from_name(name).expect(name);
+        let text = property.serialize(&initial).expect(name);
+        assert!(!text.is_empty(), "{name}");
+    }
+}

@@ -443,7 +443,7 @@ impl raikiri_traits::NetworkProvider for RedirectingProvider {
 
 /// Allows `https` URLs on the hosts it holds, and `data` URLs too when they
 /// include the empty host, of the MIME types in `mimes` (any when empty).
-struct HostPolicy(Vec<&'static str>, Vec<String>);
+struct HostPolicy(Vec<&'static str>, Vec<String>, Option<u64>, Option<u64>);
 
 impl raikiri_traits::ResourcePolicy for HostPolicy {
     fn is_scheme_allowed(&self, scheme: &str, _: raikiri_traits::ResourceKind) -> bool {
@@ -459,10 +459,10 @@ impl raikiri_traits::ResourcePolicy for HostPolicy {
         3
     }
     fn max_fetch_bytes(&self, _: raikiri_traits::ResourceKind) -> Option<u64> {
-        None
+        self.2
     }
     fn max_decoded_bytes(&self, _: raikiri_traits::ResourceKind) -> Option<u64> {
-        None
+        self.3
     }
     fn fetch_timeout(&self, _: raikiri_traits::ResourceKind) -> std::time::Duration {
         std::time::Duration::from_secs(1)
@@ -484,7 +484,7 @@ impl raikiri_traits::ResourcePolicy for HostPolicy {
 #[test]
 fn the_host_policy_answers_the_questions_no_fetch_asks() {
     use raikiri_traits::{ResourceKind, ResourcePolicy};
-    let policy = HostPolicy(Vec::new(), Vec::new());
+    let policy = HostPolicy(Vec::new(), Vec::new(), None, None);
     assert_eq!(
         (
             policy.max_decoded_bytes(ResourceKind::Image),
@@ -510,7 +510,7 @@ fn a_policy_on_the_request_stops_a_redirect_to_a_host_it_denies() {
         seen: std::sync::Mutex::new(Vec::new()),
     });
     let url = url::Url::parse("https://cdn.test/start.png").unwrap();
-    let policy = HostPolicy(vec!["cdn.test"], Vec::new());
+    let policy = HostPolicy(vec!["cdn.test"], Vec::new(), None, None);
     let error = resolver
         .resolve(ResolverRequest::new(&url).with_policy(&policy))
         .unwrap_err();
@@ -538,7 +538,7 @@ fn a_policy_on_the_request_lets_an_allowed_redirect_through() {
         seen: std::sync::Mutex::new(Vec::new()),
     });
     let url = url::Url::parse("https://cdn.test/start.png").unwrap();
-    let policy = HostPolicy(vec!["cdn.test", "img.test"], Vec::new());
+    let policy = HostPolicy(vec!["cdn.test", "img.test"], Vec::new(), None, None);
     let resolved = resolver
         .resolve(ResolverRequest::new(&url).with_policy(&policy))
         .unwrap();
@@ -560,7 +560,12 @@ fn a_policy_on_the_request_can_deny_a_data_url() {
     ))
     .unwrap();
     let denied = ImageResolver::new(RejectingProvider)
-        .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(vec!["cdn.test"], Vec::new())))
+        .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(
+            vec!["cdn.test"],
+            Vec::new(),
+            None,
+            None,
+        )))
         .unwrap_err();
     assert!(
         matches!(
@@ -573,7 +578,12 @@ fn a_policy_on_the_request_can_deny_a_data_url() {
     );
     assert!(
         ImageResolver::new(RejectingProvider)
-            .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(vec![""], Vec::new())))
+            .resolve(ResolverRequest::new(&url).with_policy(&HostPolicy(
+                vec![""],
+                Vec::new(),
+                None,
+                None
+            )))
             .is_ok()
     );
 }
@@ -585,7 +595,7 @@ fn a_policy_on_the_request_checks_the_type_of_a_data_url() {
         "nxFIAAAQIQMDHl0gUAAAAABJRU5ErkJggg==",
     ))
     .unwrap();
-    let svg_only = HostPolicy(vec![""], vec!["image/svg+xml".to_owned()]);
+    let svg_only = HostPolicy(vec![""], vec!["image/svg+xml".to_owned()], None, None);
     let denied = ImageResolver::new(RejectingProvider)
         .resolve(ResolverRequest::new(&url).with_policy(&svg_only))
         .unwrap_err();
@@ -601,7 +611,7 @@ fn a_policy_on_the_request_checks_the_type_of_a_data_url() {
         ),
         "{denied}"
     );
-    let png_only = HostPolicy(vec![""], vec!["image/png".to_owned()]);
+    let png_only = HostPolicy(vec![""], vec!["image/png".to_owned()], None, None);
     assert!(
         ImageResolver::new(RejectingProvider)
             .resolve(ResolverRequest::new(&url).with_policy(&png_only))
@@ -637,4 +647,90 @@ fn svg_fonts_are_consulted_for_both_scenes_and_pixels() {
     assert!(fonts.0.swap(0, Ordering::Relaxed) > 0);
     assert!(resolver.get_decoded(&url).is_some());
     assert!(fonts.0.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn cached_responses_are_authorized_again_without_fetching() {
+    let resolver = ImageResolver::new(RedirectingProvider {
+        target: "https://img.test/x.png",
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let first = Url::parse("https://cdn.test/start.png#first").unwrap();
+    resolver.resolve(ResolverRequest::new(&first)).unwrap();
+    let url = Url::parse("https://cdn.test/start.png#second").unwrap();
+    let hosts = vec!["cdn.test", "img.test"];
+    for policy in [
+        HostPolicy(vec!["cdn.test"], vec![], None, None),
+        HostPolicy(hosts.clone(), vec!["image/jpeg".into()], None, None),
+        HostPolicy(hosts.clone(), vec![], Some(1), None),
+        HostPolicy(hosts.clone(), vec![], None, Some(7)),
+    ] {
+        assert!(matches!(
+            resolver.resolve(ResolverRequest::new(&url).with_policy(&policy)),
+            Err(ResolverError::Network(
+                raikiri_traits::NetworkError::PolicyViolation(_)
+            ))
+        ));
+    }
+    let exact = HostPolicy(
+        hosts,
+        vec!["image/png".into()],
+        Some(TINY_PNG.len() as u64),
+        Some(8),
+    );
+    resolver
+        .resolve(ResolverRequest::new(&url).with_policy(&exact))
+        .unwrap();
+    assert_eq!(resolver.resources.network().seen.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn decoded_policy_refusal_does_not_publish_pixels() {
+    let resolver = ImageResolver::new(RedirectingProvider {
+        target: "https://img.test/x.png",
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let url = Url::parse("https://img.test/x.png").unwrap();
+    let mut policy = HostPolicy(vec!["img.test"], vec![], None, Some(7));
+    let error = resolver
+        .resolve(ResolverRequest::new(&url).with_policy(&policy))
+        .unwrap_err();
+    assert!(
+        matches!(error, ResolverError::Network(raikiri_traits::NetworkError::PolicyViolation(v))
+        if matches!(v.violation_type, raikiri_traits::ViolationType::DecodedTooLarge {limit: 7, actual: 8}))
+    );
+    assert!(resolver.get_decoded(&url).is_none());
+    policy.3 = Some(8);
+    resolver
+        .resolve(ResolverRequest::new(&url).with_policy(&policy))
+        .unwrap();
+    assert_eq!(resolver.get_decoded(&url).unwrap().rgba.len(), 8);
+}
+
+#[test]
+fn svg_pixels_obey_the_resolved_ceiling_even_on_a_cache_hit() {
+    let resolver = ImageResolver::new(RejectingProvider);
+    let url = Url::parse("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='1'/%3E").unwrap();
+    let mut policy = HostPolicy(vec![""], vec![], None, Some(8));
+    resolver
+        .resolve(ResolverRequest::new(&url).with_policy(&policy))
+        .unwrap();
+    assert_eq!(resolver.get_decoded(&url).unwrap().rgba.len(), 8);
+    policy.3 = Some(7);
+    resolver
+        .resolve(ResolverRequest::new(&url).with_policy(&policy))
+        .unwrap();
+    assert!(resolver.get_decoded(&url).is_none());
+    assert!(
+        resolver
+            .get_decoded_at_size(
+                &url,
+                ImageRasterSize {
+                    width: 2.,
+                    height: 2.
+                },
+                None
+            )
+            .is_none()
+    );
 }

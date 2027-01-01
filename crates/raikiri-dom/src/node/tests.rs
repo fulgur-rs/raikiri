@@ -687,3 +687,56 @@ fn a_box_that_is_not_shown_keeps_no_box_state_through_layout() {
         assert_eq!(doc.nodes[hidden].display(), DisplayValue::None);
     }
 }
+
+#[test]
+fn ordinary_elements_keep_specialized_fields_out_of_line() {
+    let mut p = Node::new_element("p".into(), Some("color:red".into()));
+    let data = p.data.as_element_mut().unwrap();
+    assert_eq!(data.attribute("style"), Some("color:red"));
+    assert!(data.namespace.is_none());
+    assert!(data.template_contents.is_none());
+    assert!(data.image_intrinsic_size.is_none());
+    assert!(data.extra.is_none());
+    let mut copy = data.clone();
+    copy.animation_style = Some("color:blue".into());
+    assert!(data.extra.is_none());
+    assert_eq!(copy.animation_style.as_deref(), Some("color:blue"));
+    let common = 2 * size_of::<SmolStr>() + size_of::<Vec<Attr>>() + size_of::<usize>();
+    assert!(
+        size_of::<ElementData>() <= common,
+        "{}",
+        size_of::<ElementData>()
+    );
+}
+
+#[test]
+fn element_copies_preserve_namespaces_and_keep_ordinary_nodes_small() {
+    use crate::Document;
+    fn element(doc: &Document, index: usize) -> &ElementData {
+        let NodeData::Element(element) = &doc.get_node(index).unwrap().data else {
+            panic!("expected element")
+        };
+        element
+    }
+
+    let mut doc = Document::new();
+    let p = doc.append_element(Some(0), "p", None::<&str>);
+    let svg = doc.append_element(Some(p), "svg", None::<&str>);
+    let ns = "http://www.w3.org/2000/svg";
+    doc.set_element_namespace_info(svg, Some(ns.into()), Some("s".into()));
+    let check_copy = |copy: &Document| {
+        assert!(element(copy, p).extra.is_none());
+        assert_eq!(element(copy, svg).namespace.as_deref(), Some(ns));
+        assert_eq!(copy.element_prefix(svg), Some("s"));
+    };
+    check_copy(&doc.extract_nodes(&[0, p, svg]));
+    #[cfg(feature = "logical-snapshot")]
+    check_copy(&Document::from_logical_snapshot(doc.logical_snapshot(), 3).unwrap());
+    let plain_copy = doc.clone_node(p, false).unwrap();
+    let svg_copy = doc.clone_node(svg, false).unwrap();
+    assert!(element(&doc, plain_copy).extra.is_none());
+    assert_eq!(doc.element_prefix(svg_copy), Some("s"));
+    doc.set_element_namespace_info(svg_copy, None, None);
+    assert!(element(&doc, svg_copy).namespace.is_none());
+    assert_eq!(doc.element_prefix(svg), Some("s"));
+}

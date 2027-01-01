@@ -5,14 +5,14 @@ use super::child_frames::{ChildFrames, ChildPlan};
 use super::compositing;
 use super::element_box::ElementBox;
 use super::frames::{DeferralLayer, LayerClose, PaintFrame};
-use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks};
-use super::{paint_generated_pseudo_in, push_overflow_clip};
+use super::paint_generated_pseudo_in;
+use super::paint_walk::{ClipScope, PaintWalk, TextClipMasks, overflow_shape_key};
 use anyrender::PaintScene;
 use kurbo::{Affine, Rect};
 use peniko::{BlendMode, Compose, Mix};
-use raikiri_style::property::{CssColor, MaskImage, VisualBox};
+use raikiri_style::property::{CssColor, MaskBox, MaskComposite, MaskImage, MaskMode, VisualBox};
 use raikiri_style::resolve::ComputedBorderRadius;
-use raikiri_style::{ComputedBackgroundLayer, ComputedLength};
+use raikiri_style::{ComputedBackgroundLayer, ComputedLength, ComputedMaskLayer};
 use raikiri_traits::{PaintInsets, PaintRect};
 use std::sync::Arc;
 
@@ -34,7 +34,16 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         let opacity = raikiri_dom::paint_rules::element_opacity_layer(self.document, node_id, cv);
         let compositing =
             raikiri_dom::paint_rules::element_compositing_group(self.document, node_id, cv);
-        if opacity.is_none() && !compositing && !self.blend_isolators.contains(&node_id) {
+        // Filter Effects 2 §3.1: a backdrop root bounds the backdrop of the
+        // elements it contains, so it paints as a group of its own, which a
+        // `will-change` alone forms too.
+        let backdrop_root = self.backdrops
+            && raikiri_dom::paint_rules::establishes_backdrop_root(self.document, node_id, cv);
+        if opacity.is_none()
+            && !compositing
+            && !backdrop_root
+            && !self.blend_isolators.contains(&node_id)
+        {
             return;
         }
         let page = self.page_rect();
@@ -50,7 +59,11 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         // a filter, a clip and an opacity. A mask is composed over what the
         // group painted, so with a mask the filter runs in a layer of its own
         // inside the group.
-        let filter = compositing.then(|| self.css_filter(element)).flatten();
+        // An SVG root's filter is drawn here too, and left out of its raster;
+        // one that names an SVG filter element is left to the SVG renderer.
+        let filter = compositing
+            .then(|| self.css_filter(element, &cv.filter))
+            .flatten();
         let mask = compositing.then(|| self.mask_scene(element)).flatten();
         let (filter, inner_filter) = match mask {
             Some(_) => (None, filter),
@@ -113,37 +126,113 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                 t.push(crate::PaintTraceEvent::PushOpacity(node_id, 1.0));
             }
         }
+        // The backdrop is the first content of the element, so it is drawn
+        // inside the layer of the filter that a mask moves inward, which
+        // then filters it with the rest of the element.
+        if compositing {
+            self.draw_backdrop_filter(element);
+        }
+        if backdrop_root {
+            crate::backdrop_raster::mark(&mut *self.scene, crate::backdrop_raster::Mark::Root);
+        }
     }
 
-    /// The `mask-image` of `element` painted over its border box, in the
-    /// space of the element, or `None` when it has none or it cannot be
-    /// drawn here.
+    /// The mask layers of `element` composed into one mask, in the space of
+    /// the element, or `None` when it has no mask image or none can be drawn
+    /// here.
     ///
-    /// The other mask longhands keep their initial values (CSS Masking 1
-    /// §7): one layer, placed at the top left of the border box
-    /// (`mask-origin: border-box`), sized `auto`, repeated, and clipped to
-    /// the border box without its corner curve. An image is used by its
-    /// alpha (`mask-mode: match-source`). An image that does not load, and
-    /// an empty border box, mask the whole element away (§7.1: such a
-    /// reference is a transparent black layer). A reference to a `<mask>`
-    /// element of the document, and an image without any image source to
-    /// load it from, leave the element unmasked.
+    /// Each layer is painted as a background layer is, with its position,
+    /// size and repetition, placed in its `mask-origin` box and clipped to its
+    /// `mask-clip` box without the corner curve (CSS Masking 1 §7). The layers
+    /// are composed bottom first, each over the result of the layers below it
+    /// by its `mask-composite` operator (§7.8); the bottom layer has nothing to
+    /// compose with. A layer is used by its alpha, or with `mask-mode:
+    /// luminance` by the luminance of its colors (§7.2). A layer whose image
+    /// does not load, or an empty border box, masks the element away (§7.1:
+    /// such a reference is a transparent black layer). A layer whose image is
+    /// `none` takes no part. A reference to a `<mask>` element of the
+    /// document, and an image without any image source to load it from, are
+    /// left out; with no layer left the element is unmasked.
     fn mask_scene(&mut self, element: &ElementBox<'w>) -> Option<Arc<anyrender::Scene>> {
-        let cv = element.cv;
-        let url = cv.mask_image.url();
-        let undrawable = url.is_some_and(|url| url.starts_with('#'))
-            || (url.is_some() && self.pixel_source.is_none());
-        if cv.mask_image == MaskImage::None || undrawable {
+        let pixel_source = self.pixel_source.is_some();
+        // A `none` layer is a transparent layer that still composes with the
+        // layers below it (CSS Masking 1 §7.1). This painter cannot draw a
+        // `<mask>` element of the document, nor a picture without an image
+        // source to load it from, so it leaves those layers out, and the
+        // element unmasked when no other image is left.
+        let layers: Vec<&ComputedMaskLayer> =
+            super::painted_layers(element.cv.mask_layers(), "mask", self.warnings)
+                .iter()
+                .filter(|layer| {
+                    layer
+                        .image
+                        .url()
+                        .is_none_or(|url| !url.starts_with('#') && pixel_source)
+                })
+                .collect();
+        if layers.iter().all(|layer| layer.image == MaskImage::None) {
             return None;
         }
-        let mut layer = ComputedBackgroundLayer::initial();
-        layer.image = cv.mask_image.clone();
-        layer.origin = VisualBox::BorderBox;
-        layer.clip = VisualBox::BorderBox;
+        let area = Rect::new(
+            f64::from(element.paint_x),
+            f64::from(element.paint_y),
+            f64::from(element.paint_x + element.layout.size.width),
+            f64::from(element.paint_y + element.paint_background_height),
+        );
         let mut mask = anyrender::Scene::new();
+        for (index, layer) in layers.iter().rev().enumerate() {
+            let content = self.mask_layer_scene(element, layer);
+            let compose = match layer.composite {
+                _ if index == 0 => Compose::SrcOver,
+                MaskComposite::Subtract => Compose::SrcOut,
+                MaskComposite::Intersect => Compose::SrcIn,
+                MaskComposite::Exclude => Compose::Xor,
+                _ => Compose::SrcOver,
+            };
+            let filter = (layer.mode == MaskMode::Luminance).then(luminance_to_alpha);
+            mask.push_layer(
+                BlendMode::new(Mix::Normal, compose),
+                1.0,
+                Affine::IDENTITY,
+                &area,
+                filter,
+                None,
+            );
+            if layer.mode == MaskMode::Luminance {
+                // Color matrices read unpremultiplied RGB. Over opaque black
+                // the input is alpha * RGB, so the matrix produces alpha
+                // times luminance (CSS Masking 1 §7.2).
+                mask.fill(
+                    peniko::Fill::NonZero,
+                    Affine::IDENTITY,
+                    peniko::Color::BLACK,
+                    None,
+                    &area,
+                );
+            }
+            mask.append_scene(content, Affine::IDENTITY);
+            mask.pop_layer();
+        }
+        Some(Arc::new(mask))
+    }
+
+    /// One mask layer of `element` painted as a background layer.
+    fn mask_layer_scene(
+        &mut self,
+        element: &ElementBox<'w>,
+        mask: &ComputedMaskLayer,
+    ) -> anyrender::Scene {
+        let mut layer = ComputedBackgroundLayer::initial();
+        layer.image = mask.image.clone();
+        layer.position = mask.position;
+        layer.size = mask.size.clone();
+        layer.repeat = mask.repeat;
+        layer.origin = layout_box(mask.origin);
+        layer.clip = layout_box(mask.clip);
+        let mut scene = anyrender::Scene::new();
         super::paint_element_background(
             self.image_cache,
-            &mut mask,
+            &mut scene,
             element.layout.size.width,
             // The painted height, which holds generated content that layout
             // left out, as the background of the box does.
@@ -152,7 +241,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             element.paint_y,
             CssColor::TRANSPARENT,
             std::slice::from_ref(&layer),
-            cv.color,
+            element.cv.color,
             &ComputedBorderRadius::all(ComputedLength(0.0)),
             &element.painted_border,
             &element.layout.padding,
@@ -160,7 +249,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             self.pixel_source,
             &mut *self.warnings,
         );
-        Some(Arc::new(mask))
+        scene
     }
 
     /// Keep what the open group painted where `mask`, drawn through
@@ -274,15 +363,49 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         scene.pop_layer();
     }
 
-    /// The filter of the group of `element`.
-    fn css_filter(&self, element: &ElementBox<'w>) -> Option<std::sync::Arc<anyrender::Filter>> {
+    /// Draw the backdrop of `element` through its `backdrop-filter`, first in
+    /// its group and within its border box with the corners rounded (Filter
+    /// Effects 2 §3), as an empty layer whose backdrop filter a raster scene
+    /// runs.
+    fn draw_backdrop_filter(&mut self, element: &ElementBox<'w>) {
+        // Filter Effects 2 §3: the root element has no backdrop.
+        if element.node_id == self.root_id {
+            return;
+        }
+        let Some(filter) = self.css_filter(element, &element.cv.backdrop_filter) else {
+            return;
+        };
+        let (x, y) = (f64::from(element.paint_x), f64::from(element.paint_y));
+        // The painted part of the box, as its background paints it on this
+        // page or column.
+        let width = f64::from(element.layout.size.width);
+        let height = f64::from(element.paint_background_height);
+        let radii = super::used_border_radii(&element.paint_border_radius, width, height);
+        let clip = super::rounded_rect_path(x, y, x + width, y + height, radii);
+        self.scene.push_layer(
+            BlendMode::default(),
+            1.0,
+            Affine::IDENTITY,
+            &clip,
+            None,
+            Some(filter),
+        );
+        self.scene.pop_layer();
+    }
+
+    /// The filter `functions` of `element` as the filter of a layer.
+    fn css_filter(
+        &self,
+        element: &ElementBox<'w>,
+        functions: &[raikiri_style::property::FilterFunction],
+    ) -> Option<std::sync::Arc<anyrender::Filter>> {
         let root = self
             .cascade
             .computed
             .get(self.root_id)
             .unwrap_or(element.cv);
         let viewport = (self.page_box.width, self.page_box.height);
-        compositing::css_filter(element.cv, root, viewport)
+        compositing::css_filter(element.cv, functions, root, viewport)
     }
 
     /// The shape the `clip-path` of `element` clips its group to.
@@ -379,7 +502,23 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         ) {
             self.begin_clip_scope(!element.paints_on_page);
             let transform = self.scene.transform;
-            let clip = push_overflow_clip(self.scene, resolved, &page_box);
+            let shape = self.overflow_shape(element, resolved);
+            let clip = super::border_shape::push_shaped_overflow_clip(
+                self.scene,
+                shape.as_ref(),
+                resolved,
+                &page_box,
+            );
+            match shape {
+                Some(shape) => {
+                    self.overflow_shapes
+                        .insert(overflow_shape_key(node_id, resolved), shape);
+                }
+                None => {
+                    self.overflow_shapes
+                        .remove(&overflow_shape_key(node_id, resolved));
+                }
+            }
             self.stack.push(PaintFrame::PopClip);
             self.opened_overflow_clip(node_id, resolved, transform);
             overflow_clip_pushed = Some((resolved, transform));
@@ -502,6 +641,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             children: child_frames,
             below_lines: below_lines_frames,
             blocks: mut block_frames,
+            floats: float_frames,
         } = frames;
         let finish_lines = hold_lines.then_some(PaintFrame::FinishLines { root: node_id });
         // While the glyph masks are recorded, a box with `background-clip:
@@ -541,6 +681,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
                     pending.push(PaintFrame::TraceBelowBlocks { root: node_id });
                     pending.extend(std::mem::take(&mut block_frames).into_iter().rev());
                 }
+                pending.extend(float_frames.into_iter().rev());
                 pending.extend(lines_frame);
                 pending.extend(child_frames.into_iter().rev());
                 pending.extend(finish_lines);
@@ -554,6 +695,7 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
             stack.extend(finish_lines);
             stack.extend(child_frames);
             stack.extend(lines_frame);
+            stack.extend(float_frames);
             if negative_content && !block_frames.is_empty() {
                 stack.extend(std::mem::take(&mut block_frames));
                 stack.push(PaintFrame::TraceBelowBlocks { root: node_id });
@@ -562,4 +704,31 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         }
         stack.extend(block_frames);
     }
+}
+
+/// The box of an element with a CSS layout box that a mask `<coord-box>`
+/// names (CSS Masking 1 §7.6): its content box for `fill-box`, its border box
+/// for `stroke-box` and `view-box`. `no-clip` keeps the border box, past
+/// which nothing of the element is painted under a mask here.
+fn layout_box(mask_box: MaskBox) -> VisualBox {
+    match mask_box {
+        MaskBox::ContentBox | MaskBox::FillBox => VisualBox::ContentBox,
+        MaskBox::PaddingBox => VisualBox::PaddingBox,
+        _ => VisualBox::BorderBox,
+    }
+}
+
+/// The filter that turns the luminance of a mask layer into its alpha
+/// (CSS Masking 1 §7.2, with the luminance coefficients of §8.1).
+fn luminance_to_alpha() -> Arc<anyrender::Filter> {
+    #[rustfmt::skip]
+    let matrix = anyrender::filters::color_transformation::ColorMatrix([
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.2125, 0.7154, 0.0721, 0.0, 0.0,
+    ]);
+    Arc::new(anyrender::Filter::single(
+        anyrender::filters::FilterEffect::ColorMatrix(matrix),
+    ))
 }

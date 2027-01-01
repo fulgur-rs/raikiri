@@ -400,3 +400,41 @@ fn a_page_keyword_in_the_page_context_leaves_auto() {
         );
     }
 }
+
+#[test]
+fn text_box_edge_inherits_and_text_box_trim_does_not() {
+    use crate::property::{TextBoxEdge, TextBoxTrim, TextEdge};
+    let mut doc = TestDoc::new();
+    let parent = doc.push_element(0, "div", Some("text-box: trim-both cap alphabetic"));
+    let child = doc.push_element(parent, "p", None);
+    let tree = RuleTree::empty();
+    let result = cascade(&doc, &tree).unwrap();
+    let edge = TextBoxEdge::Edges {
+        over: TextEdge::Cap,
+        under: TextEdge::Alphabetic,
+    };
+    assert_eq!(result.computed[parent].text_box_trim, TextBoxTrim::TrimBoth);
+    assert_eq!(result.computed[parent].text_box_edge, edge);
+    assert_eq!(result.computed[child].text_box_trim, TextBoxTrim::None);
+    assert_eq!(result.computed[child].text_box_edge, edge);
+}
+
+#[test]
+fn css_wide_keywords_on_the_text_box_shorthand_reach_both_longhands() {
+    use crate::property::{TextBoxEdge, TextBoxTrim};
+    let mut doc = TestDoc::new();
+    let parent = doc.push_element(0, "div", Some("text-box: trim-start ex"));
+    let child = doc.push_element_with_attrs(parent, "p", None, &[("id", "target")]);
+    let mut tree = RuleTree::empty();
+    tree.add_stylesheet(
+        "p { text-box: trim-end cap } #target { text-box: inherit }",
+        Origin::Author,
+    );
+    let result = cascade(&doc, &tree).unwrap();
+    assert_eq!(result.computed[child].text_box_trim, TextBoxTrim::TrimStart);
+    assert_eq!(
+        result.computed[child].text_box_edge,
+        result.computed[parent].text_box_edge
+    );
+    assert_ne!(result.computed[child].text_box_edge, TextBoxEdge::Auto);
+}

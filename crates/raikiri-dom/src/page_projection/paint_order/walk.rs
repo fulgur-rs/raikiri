@@ -9,7 +9,7 @@ use crate::page_projection::paint_transform::{self, Motion, MotionCache};
 use crate::page_projection::records::{PageFragmentItem, PageFragmentKind};
 use crate::{Document, Fragment, Node, paint_rules};
 use raikiri_style::property::DisplayValue;
-use raikiri_style::{CascadeResult, ComputedValues, PseudoElem};
+use raikiri_style::{CascadeResult, ComputedValues, PseudoElem, StyleNodeId};
 use raikiri_traits::{NodeId, NodeKind, PaintClip, PaintRect, PaintTransform};
 use std::collections::HashSet;
 
@@ -39,7 +39,7 @@ pub(super) struct PaintWalk<'a, 'l> {
     motion: MotionCache,
     /// The transforms open around the current event, composed.
     spaces: Vec<PaintTransform>,
-    negative_levels: paint_rules::NegativeLevels,
+    negative_levels: &'l paint_rules::NegativeLevels,
     negative_contexts: Vec<negative_levels::Context<'a>>,
     negative_boxes: Vec<negative_levels::BoxCapture>,
     scopes: Vec<Scope>,
@@ -101,7 +101,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         document: &'a Document,
         cascade: &'a CascadeResult,
         items: &'l PageItems<'a>,
-        lines: Option<&'l TextLines>,
+        negative_levels: &'l paint_rules::NegativeLevels,
         page_index: u32,
         entered: Option<HashSet<usize>>,
         root: usize,
@@ -111,7 +111,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
             order: paint_rules::DocumentOrder::new(document),
             cascade,
             items,
-            lines,
+            lines: items.source_lines.as_ref(),
             page_index,
             entered,
             events: Vec::new(),
@@ -121,12 +121,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
             paragraphs: paint_rules::LeavingParagraphs::default(),
             motion: MotionCache::default(),
             spaces: vec![PaintTransform::IDENTITY],
-            negative_levels: paint_rules::NegativeLevels::new(
-                document,
-                cascade,
-                root,
-                lines.is_some(),
-            ),
+            negative_levels,
             negative_contexts: Vec::new(),
             negative_boxes: Vec::new(),
             scopes: Vec::new(),
@@ -325,6 +320,19 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
     /// layer, after the backgrounds of the blocks that follow it. It is put
     /// aside then.
     fn defers_box(&mut self, frame: Frame) -> bool {
+        // The box of a positioned `::before` or `::after` that is a child of
+        // its element, rather than a box of its lines, waits like a
+        // positioned element.
+        if let Frame::Paragraph(key) | Frame::DeferredParagraph(key) = frame
+            && let Some(layer) = self.layers.last_mut()
+            && layer.allowed
+            && !layer.flushing
+            && paint_rules::defers_generated_box(self.document, self.cascade, key)
+            && !paint_rules::generated_box_in_translucent_inline(self.document, self.cascade, key)
+        {
+            layer.positioned.push(Frame::Paragraph(key));
+            return true;
+        }
         if let Frame::Visit(node_id) = frame
             && let Some(layer) = self.layers.last_mut()
             && layer.allowed
@@ -488,6 +496,41 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         }
     }
 
+    // A single text child has no inline groups, boxes or ordering decisions.
+    fn plain_text_child(&self, root: usize) -> Option<usize> {
+        #[cfg(test)]
+        if self.items.full_paragraph_listing {
+            return None;
+        }
+        let node = self.document.get_node(root)?;
+        let [child] = node.children.as_slice() else {
+            return None;
+        };
+        let text = self.document.get_node(*child)?;
+        let ifc = node.ifc.as_ref()?;
+        // The IFC records first letters contributed by ancestor blocks too.
+        let pseudo = &self.cascade.pseudo;
+        let owner = StyleNodeId::new(root as u64);
+        if !pseudo.is_empty()
+            && (!ifc.letter_styles.is_empty()
+                || pseudo.contains_key(&(owner, PseudoElem::Before))
+                || pseudo.contains_key(&(owner, PseudoElem::After)))
+        {
+            return None;
+        }
+        (node.kind() == NodeKind::Element
+            && matches!(
+                node.display(),
+                DisplayValue::Block | DisplayValue::TableCell
+            )
+            && node.is_ifc_root()
+            && ifc.boxes.is_empty()
+            && text.kind() == NodeKind::Text
+            && text.is_in_document()
+            && !text.is_unrendered_html_element())
+        .then_some(*child)
+    }
+
     /// The inline content of paragraph root `node_id`.
     fn content(&mut self, node_id: usize) {
         let (document, cascade, lines) = (self.document, self.cascade, self.lines);
@@ -500,6 +543,16 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         } else {
             LinePart::All
         };
+        // List items with inside markers take the general path below.
+        if !first_line && let Some(child) = self.plain_text_child(node_id) {
+            if let Some(lines) = lines {
+                lines.push_paragraph_lines(&mut self.events, node_id, LinePart::All);
+            } else {
+                self.items
+                    .push_kind(&mut self.events, child, PageFragmentKind::Text);
+            }
+            return;
+        }
         let mut content = Vec::new();
         // The marker is inside the first line.
         if !first_line {
@@ -565,7 +618,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         }
         let turn = turned
             .zip(pseudo.and_then(|id| pseudo_box(items, key, id, LinePart::All)))
-            .map(|(cv, rect)| paint_transform::box_transform(cv, rect));
+            .map(|(cv, (rect, edges))| paint_transform::box_transform(cv, rect, edges));
         let alpha = pseudo
             .and_then(|id| crate::generated_content::computed_for_id(cascade, id))
             .and_then(paint_rules::opacity_layer);
@@ -638,7 +691,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         }
         let turn = turned
             .zip(pseudo_box(items, root, group, part))
-            .map(|(cv, rect)| paint_transform::box_transform(cv, rect));
+            .map(|(cv, (rect, edges))| paint_transform::box_transform(cv, rect, edges));
         if let Some(turn) = turn {
             self.push_transform(turn);
         }
@@ -977,6 +1030,7 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         // backgrounds before its lines. With content positioned below them,
         // the paragraph's content lists them after that content.
         let blocks: Vec<usize> = if node.is_ifc_root()
+            && self.plain_text_child(node_id).is_none()
             && !document
                 .paragraph_structure(cascade, node_id)
                 .holds_negative
@@ -1057,10 +1111,19 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         let sorted = |mut children: Vec<usize>| {
             if !paint_rules::sort_details_paint_children(document, node_id, &mut children, cascade)
             {
-                paint_rules::sort_paint_children(&mut children, node.display(), cascade);
+                paint_rules::sort_document_paint_children(
+                    document,
+                    &mut children,
+                    node.display(),
+                    cascade,
+                );
             }
             children
         };
+        // The boxes of a `::before` and an `::after` that are flex or grid
+        // items, floats or out-of-flow boxes of a container without lines of
+        // its own are its children too.
+        let own_children = || document.with_generated_items(node_id, node.children.clone());
         let children = if let Some(children) = document.anonymous_table_paint_sequence(node_id) {
             sorted(children)
         } else if let Some(entered) = &self.entered
@@ -1070,17 +1133,25 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
             cache
                 .parents
                 .entry(node_id)
-                .or_insert_with(|| self.index_children(sorted(node.children.clone())))
+                .or_insert_with(|| self.index_children(sorted(own_children())))
                 .select(entered)
         } else {
-            sorted(node.children.clone())
+            sorted(own_children())
         };
         self.stack.extend(
             children
                 .into_iter()
                 .rev()
                 .map(|key| match document.child_frame(key) {
-                    Frame::Paragraph(key) if defers => Frame::DeferredParagraph(key),
+                    Frame::Paragraph(key)
+                        if defers
+                            && !paint_rules::generated_box_below_blocks(document, cascade, key)
+                            && !paint_rules::generated_box_in_translucent_inline(
+                                document, cascade, key,
+                            ) =>
+                    {
+                        Frame::DeferredParagraph(key)
+                    }
                     frame => frame,
                 }),
         );
@@ -1127,7 +1198,10 @@ impl<'a, 'l> PaintWalk<'a, 'l> {
         for (rank, child) in children.into_iter().enumerate() {
             // These frames can affect other siblings before visit checks
             // whether the child has anything on this page.
+            // The box of a `::before` or `::after` is no node of the page's
+            // listing, which names its element, so it is always visited.
             if paint_rules::closes_deferred_inline_content(self.document, self.cascade, child)
+                || self.document.generated_box_origin(child).is_some()
                 || paint_rules::defers_to_positioned_layer(
                     self.document,
                     self.cascade,

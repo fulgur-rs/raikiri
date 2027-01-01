@@ -108,12 +108,15 @@ fn isolation_and_mix_blend_mode_pass_through_finalize_unchanged() {
 #[test]
 fn mask_image_and_clip_path_pass_through_finalize_unchanged() {
     let specified = SpecifiedValues {
-        mask_image: MaskImage::Url("mask.svg".into()),
+        mask_image: Some(std::sync::Arc::from([MaskImage::Url("mask.svg".into())])),
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
         ..SpecifiedValues::initial()
     };
     let computed = specified.finalize(&ComputedValues::initial(), &ResolveContext::initial());
-    assert_eq!(computed.mask_image, MaskImage::Url("mask.svg".into()));
+    assert_eq!(
+        computed.mask_layers[0].image,
+        MaskImage::Url("mask.svg".into())
+    );
     assert_eq!(
         computed.clip_path,
         ClipPath::GeometryBox(GeometryBox::PaddingBox)
@@ -134,6 +137,7 @@ fn transform_and_filter_pass_through_finalize_unchanged() {
     let specified = SpecifiedValues {
         transform: transform.clone(),
         filter: filter.clone(),
+        backdrop_filter: filter.clone(),
         ..SpecifiedValues::initial()
     };
     let computed = specified.finalize(&ComputedValues::initial(), &ResolveContext::initial());
@@ -146,6 +150,53 @@ fn transform_and_filter_pass_through_finalize_unchanged() {
         )])
     );
     assert_eq!(computed.filter, filter);
+    assert_eq!(computed.backdrop_filter, filter);
+}
+
+/// CSS Transforms Level 2 §6: translate, rotate and scale apply, in that order, before the
+/// `transform` list, so the used list starts with them; `own_transform` is `transform` alone.
+#[test]
+fn individual_transforms_lead_the_used_transform_list() {
+    use crate::resolve::ComputedTransformFunction as F;
+    let specified = SpecifiedValues {
+        transform: Arc::new(vec![TransformFunction::SkewX(crate::property::Angle(10.0))]),
+        scale: Some(TransformFunction::Scale(2.0, 3.0)),
+        translate: Some(TransformFunction::Translate(
+            LengthPercentageOrCalc::Length(Length::Em(1.0)),
+            LengthPercentageOrCalc::Length(Length::Percent(50.0)),
+        )),
+        ..SpecifiedValues::initial()
+    };
+    let computed = specified.finalize(&ComputedValues::initial(), &ResolveContext::initial());
+    let translate = F::Translate(
+        ComputedLengthPercentageOrCalc::Px(16.0),
+        ComputedLengthPercentageOrCalc::Percent(50.0),
+    );
+    assert_eq!(computed.translate, Some(translate));
+    assert_eq!(computed.rotate, None);
+    assert_eq!(
+        computed.transform.as_slice(),
+        &[
+            translate,
+            F::Scale(2.0, 3.0),
+            F::SkewX(crate::property::Angle(10.0))
+        ]
+    );
+    assert_eq!(
+        computed.own_transform(),
+        &[F::SkewX(crate::property::Angle(10.0))]
+    );
+
+    let only_rotate = SpecifiedValues {
+        rotate: Some(TransformFunction::Rotate(crate::property::Angle(90.0))),
+        ..SpecifiedValues::initial()
+    }
+    .finalize(&ComputedValues::initial(), &ResolveContext::initial());
+    assert_eq!(
+        only_rotate.transform.as_slice(),
+        &[F::Rotate(crate::property::Angle(90.0))]
+    );
+    assert!(only_rotate.own_transform().is_empty());
 }
 
 // -----------------------------------------------------------------
@@ -223,6 +274,7 @@ fn parent_fixture() -> ComputedValues {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(3.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(4.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         },
         box_shadow: Arc::new(vec![ComputedBoxShadowItem {
             offset_x: ComputedLength(1.0),
@@ -338,6 +390,7 @@ fn parent_fixture() -> ComputedValues {
         text_orientation: TextOrientation::Sideways,
         unicode_bidi: UnicodeBidi::IsolateOverride,
         visibility: Visibility::Hidden,
+        image_rendering: ImageRendering::Pixelated,
         z_index: ZIndexValue::Integer(3),
         word_break: WordBreak::KeepAll,
         line_break: LineBreak::Auto,
@@ -500,19 +553,84 @@ fn parent_fixture() -> ComputedValues {
         will_change: crate::property::WillChange::TRANSFORM,
         // CSS Masking Level 1 §7.1/§5.1: both are non-inherited; set values other than the
         // initial `none`.
-        mask_image: MaskImage::Url("mask.svg".into()),
+        mask_layers: std::sync::Arc::from([crate::computed::ComputedMaskLayer {
+            image: MaskImage::Url("mask.svg".into()),
+            ..crate::computed::ComputedMaskLayer::initial()
+        }]),
+        mask_lists: None,
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
+        border_shape: crate::property::BorderShape::Shapes(Box::new(
+            crate::property::BorderShapes {
+                outer: crate::property::BorderShapeItem {
+                    shape: crate::property::BasicShape::Circle(crate::property::CircleShape {
+                        radius: None,
+                        position: None,
+                    }),
+                    reference: None,
+                },
+                inner: None,
+            },
+        )),
+        // CSS Shapes 1 §6: all three are non-inherited.
+        shape_outside: crate::property::ShapeOutside::Box(crate::property::ShapeBox::BorderBox),
+        shape_margin: crate::Length::Px(4.0),
+        shape_image_threshold: 0.5,
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
+        transform_box: crate::property::TransformBox::ViewBox,
+        text_box_trim: crate::property::TextBoxTrim::None,
+        text_box_edge: crate::property::TextBoxEdge::Auto,
+        // CSS Motion Path 1 §2: every offset property is non-inherited;
+        // values other than the initial ones.
+        offset_path: crate::property::OffsetPath::CoordBox(GeometryBox::ContentBox),
+        offset_distance: crate::resolve::ComputedLengthPercentageOrCalc::Percent(25.0),
+        offset_position: crate::resolve::ComputedOffsetPosition::Auto,
+        offset_anchor: crate::resolve::ComputedOffsetAnchor::Position(
+            ComputedValues::initial().transform_origin,
+        ),
+        offset_rotate: crate::property::OffsetRotate {
+            mode: crate::property::OffsetRotateMode::Reverse,
+            angle: crate::property::Angle(10.0),
+        },
+        initial_letter: crate::property::InitialLetter::Letter {
+            size: 3.0,
+            sink: crate::property::InitialLetterSink::Lines(2),
+        },
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are non-inherited; set
         // values other than the initial `none` (an empty list).
-        transform: Arc::new(vec![crate::resolve::ComputedTransformFunction::TranslateX(
-            crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0),
-        )]),
+        // The used list leads with the individual transforms below.
+        transform: Arc::new(vec![
+            crate::resolve::ComputedTransformFunction::Translate(
+                crate::resolve::ComputedLengthPercentageOrCalc::Px(1.0),
+                crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0),
+            ),
+            crate::resolve::ComputedTransformFunction::Rotate(crate::property::Angle(30.0)),
+            crate::resolve::ComputedTransformFunction::Scale(2.0, 3.0),
+            crate::resolve::ComputedTransformFunction::OffsetPath,
+            crate::resolve::ComputedTransformFunction::TranslateX(
+                crate::resolve::ComputedLengthPercentageOrCalc::Px(48.0),
+            ),
+        ]),
+        // CSS Transforms Level 2 §5.1: non-inherited; set values other than `none`.
+        translate: Some(crate::resolve::ComputedTransformFunction::Translate(
+            crate::resolve::ComputedLengthPercentageOrCalc::Px(1.0),
+            crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0),
+        )),
+        rotate: Some(crate::resolve::ComputedTransformFunction::Rotate(
+            crate::property::Angle(30.0),
+        )),
+        scale: Some(crate::resolve::ComputedTransformFunction::Scale(2.0, 3.0)),
         filter: Arc::new(vec![FilterFunction::Blur(Length::Px(3.0))]),
+        backdrop_filter: Arc::new(vec![FilterFunction::Invert(1.0)]),
         // CSS Tables 3 §4: table-layout is non-inherited; set a value other than the initial `auto`.
         table_layout: TableLayoutValue::Fixed,
         text_overflow: crate::property::TextOverflowValue::Ellipsis,
+        line_clamp: crate::property::LineClamp::Lines {
+            count: 2,
+            ellipsis: true,
+        },
+        webkit_box_orient: crate::property::WebkitBoxOrient::Vertical,
+        gap_rules: crate::computed::ComputedGapRules::INITIAL,
         // CSS Tables 3 §6: border-collapse is inherited; set a value other than the initial `separate`.
         border_collapse: BorderCollapseValue::Collapse,
         // CSS Tables 3 §6.1: border-spacing is inherited; set values other than the initial `0px`
@@ -683,6 +801,7 @@ fn inherit_from_copies_inherited_fields() {
     assert_eq!(child.text_orientation, TextOrientation::Sideways);
     // CSS Display 3 §4: visibility is inherited.
     assert_eq!(child.visibility, Visibility::Hidden);
+    assert_eq!(child.image_rendering, ImageRendering::Pixelated);
     // CSS Text 3 §8.1: text-indent is inherited. Lift it from computed to specified
     // (`lift_text_indent`).
     assert_eq!(child.text_indent, TextIndentLength::Length(Length::Px(9.0)),);
@@ -954,6 +1073,11 @@ fn inherit_from_leaves_non_inherited_fields_at_initial() {
     // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are non-inherited.
     assert_eq!(child.transform, initial.transform);
     assert_eq!(child.filter, initial.filter);
+    // CSS Transforms Level 2 §5.1: the individual transforms are non-inherited.
+    assert_eq!(
+        (child.translate, child.rotate, child.scale),
+        (None, None, None)
+    );
 }
 
 /// When the parent declares `line-height: 150%`, its computed value is

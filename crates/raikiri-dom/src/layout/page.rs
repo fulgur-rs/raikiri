@@ -844,7 +844,11 @@ pub fn resolve_initial_page_context(
     }
 
     const MAX_INITIAL_PAGE_CONTEXT_PASSES: u32 = 3;
-    for _ in 0..MAX_INITIAL_PAGE_CONTEXT_PASSES {
+    for _pass in 0..MAX_INITIAL_PAGE_CONTEXT_PASSES {
+        #[cfg(feature = "rendering-diagnostics")]
+        if _pass > 0 {
+            crate::rendering_diagnostics::record(|work| work.initial_page_retries += 1);
+        }
         let mut probe_document = document.clone();
         // A page context changes no paragraph: every probe, and the caller's
         // first layout, breaks the lines of the first probe's paragraphs.
@@ -895,20 +899,38 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
     let grid_details_stale = doc.layout_dirty;
     for parent_idx in 0..doc.nodes.len() {
         let parent = &doc.nodes[parent_idx];
-        // The items of a flex or grid container include the children of its
-        // `display: contents` children (see `TaffyChildIter`), so `order`
-        // sorts that flattened sequence. Taffy takes no `order` input, so the
-        // sorted items replace the DOM children here.
-        let mut children = Vec::new();
         // A `details` lays its first summary out ahead of its other children
         // (see `details_child_order`), before `order` sorts flex and grid
         // items.
         let summary_moved =
             !parent.is_ifc_root() && summary_out_of_place(doc, cascade, parent_idx).is_some();
         let flex_or_grid = parent.formatting_context.is_flex_or_grid();
-        // Whether a `details` among the flattened children moved its summary.
+        // A previous projection must be discarded even when order or the
+        // container display has just changed. A contents child can hide both
+        // an ordered grandchild and a details with its summary out of place.
+        let flatten = flex_or_grid
+            && (summary_moved
+                || parent.children.iter().any(|&id| {
+                    doc.nodes[id].display() == DisplayValue::Contents || doc.nodes[id].order != 0
+                }));
+        #[cfg(test)]
+        if flex_or_grid && !flatten {
+            let direct = details_child_order(doc, cascade, parent_idx);
+            assert!(matches!(direct, Cow::Borrowed(_)));
+            assert!(direct.iter().all(|&child| {
+                let node = &doc.nodes[child];
+                node.display() != DisplayValue::Contents
+                    && (node.layout_position() == Position::Absolute || node.order == 0)
+            }));
+        }
+        if !flatten && !summary_moved && parent.order_modified_children.is_empty() {
+            continue;
+        }
+        // Order applies to the flattened items, including those under a
+        // contents child. Track whether any such details moved its summary.
+        let mut children = Vec::new();
         let mut flattened_moved = false;
-        if flex_or_grid {
+        if flatten {
             let mut pending: Vec<usize> = details_child_order(doc, cascade, parent_idx)
                 .iter()
                 .rev()
@@ -932,7 +954,8 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
         // are its summary and the block around the rest of its contents,
         // which keeps that rest in source order (see
         // `refresh_details_items`).
-        let should_sort = !is_html_details(&doc.nodes[parent_idx])
+        let should_sort = flatten
+            && !is_html_details(parent)
             && children.iter().any(|&child| {
                 doc.nodes[child].layout_position() != Position::Absolute
                     && doc.nodes[child].order != 0
@@ -985,6 +1008,7 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             state.grid_item_row_starts = Box::new([]);
             state.grid_item_rows = Box::new([]);
             state.grid_column_count = 0;
+            state.gap_layout = None;
         }
     } else if grid_details_stale {
         // A DOM mutation will invalidate layout caches in Taffy's normal path;
@@ -997,6 +1021,7 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             state.grid_item_row_starts = Box::new([]);
             state.grid_item_rows = Box::new([]);
             state.grid_column_count = 0;
+            state.gap_layout = None;
         }
     }
 }

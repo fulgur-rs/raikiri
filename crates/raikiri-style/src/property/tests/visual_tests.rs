@@ -1617,9 +1617,9 @@ fn image_set_is_accepted_by_the_other_image_properties() {
     );
     assert_eq!(
         parse("image-set(url(a.png) 1x)", "mask-image"),
-        Some(PropertyValue::MaskImage(BackgroundImage::Url(
-            "a.png".into()
-        )))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            BackgroundImage::Url("a.png".into())
+        ])))
     );
 }
 
@@ -2529,26 +2529,46 @@ fn background_image_rejects_radial_gradient_negative_length() {
 }
 
 #[test]
-fn background_image_rejects_linear_gradient_double_position_stop() {
-    // Level 4's `<color-stop-length> = <length-percentage>{1,2}` (one
-    // stop, two positions) is deferred scope (`GradientColorStop` doc)
-    // — this pins that the second position is *rejected*, not silently
-    // discarded: after `parse_gradient_color_stop` consumes one
-    // `<length-percentage>`, the leftover `20%` token makes
-    // `parse_comma_separated`'s per-segment parse fail, dropping the
-    // whole declaration rather than producing a stop at `10%` alone.
+fn background_image_parses_linear_gradient_double_position_stop_as_solid_band() {
+    // `<length-percentage>{1,2}` (CSS Images 4 §3.5.1): one authored stop
+    // with two positions expands into two stops sharing the color, and the
+    // hint in front of it stays with the first of the two.
+    let gradient = expect_linear_gradient(parse(
+        "repeating-linear-gradient(45deg, #eee 0 8px, 10px, #fff 8px 16px)",
+        "background-image",
+    ));
+    let positions: Vec<_> = gradient.stops.iter().map(|stop| stop.position).collect();
+    let px = |value| Some(LengthPercentageOrCalc::Length(Length::Px(value)));
+    assert_eq!(positions, vec![px(0.0), px(8.0), px(8.0), px(16.0)]);
+    let hints: Vec<_> = gradient.stops.iter().map(|stop| stop.hint).collect();
+    assert_eq!(hints, vec![None, None, px(10.0), None]);
+    assert_eq!(gradient.stops[0].color, gradient.stops[1].color);
+    assert_eq!(gradient.stops[2].color, gradient.stops[3].color);
+}
+
+#[test]
+fn background_image_accepts_one_double_position_stop_as_the_whole_list() {
+    // After the expansion the list has its two stops.
+    let gradient =
+        expect_radial_gradient(parse("radial-gradient(red 10% 20%)", "background-image"));
+    assert_eq!(gradient.stops.len(), 2);
+    assert_eq!(gradient.stops[0].color, gradient.stops[1].color);
+}
+
+#[test]
+fn background_image_rejects_three_positions_or_a_lone_single_stop() {
     assert_eq!(
-        parse("linear-gradient(red 10% 20%, blue)", "background-image"),
+        parse("linear-gradient(red 10% 20% 30%, blue)", "background-image"),
         None
     );
+    assert_eq!(parse("linear-gradient(red 10%)", "background-image"), None);
 }
 
 #[test]
 fn background_image_parses_conic_gradient_double_angle_stop_as_solid_band() {
     // Double angles form a solid band: one authored stop expands into two
-    // single-position stops sharing the color. Unlike linear double
-    // positions, which stay rejected, conic doubles are required by the
-    // pinned quadrant cases such as red 0 25 percent.
+    // single-position stops sharing the color, as linear and radial
+    // double positions do.
     let gradient = expect_conic_gradient(parse(
         "conic-gradient(red 0deg 90deg, blue)",
         "background-image",
@@ -3614,6 +3634,55 @@ fn isolation_key_maps_to_isolation_property_key() {
     assert_eq!(v.key(), PropertyKey::Isolation);
 }
 
+// ── transform-box (CSS Transforms 1 §6) ─────────────────────────────
+
+#[test]
+fn transform_box_parses_every_keyword() {
+    for (source, value) in [
+        ("content-box", TransformBox::ContentBox),
+        ("border-box", TransformBox::BorderBox),
+        ("FILL-BOX", TransformBox::FillBox),
+        ("stroke-box", TransformBox::StrokeBox),
+        ("view-box", TransformBox::ViewBox),
+    ] {
+        let parsed = parse_entire(source, "transform-box");
+        assert_eq!(parsed, Some(PropertyValue::TransformBox(value)), "{source}");
+        let parsed = parsed.unwrap();
+        assert_eq!(parsed.key(), PropertyKey::TransformBox);
+        assert_eq!(
+            serialize_value(&parsed).as_deref(),
+            Some(source.to_ascii_lowercase().as_str())
+        );
+    }
+    assert_css_wide_keywords_deferred("transform-box");
+}
+
+#[test]
+fn transform_box_rejects_other_boxes_and_extra_tokens() {
+    for source in [
+        "padding-box",
+        "margin-box",
+        "none",
+        "1px",
+        "fill-box view-box",
+    ] {
+        assert_eq!(parse_entire(source, "transform-box"), None, "{source}");
+    }
+}
+
+#[test]
+fn transform_box_maps_fill_box_to_the_content_box_of_a_css_box() {
+    assert!(TransformBox::ContentBox.uses_content_box());
+    assert!(TransformBox::FillBox.uses_content_box());
+    for value in [
+        TransformBox::BorderBox,
+        TransformBox::StrokeBox,
+        TransformBox::ViewBox,
+    ] {
+        assert!(!value.uses_content_box(), "{value:?}");
+    }
+}
+
 // ── contain (CSS Containment 2 §2) ──────────────────────────────────
 
 #[test]
@@ -3674,7 +3743,8 @@ fn will_change_reduces_features_to_containing_block_effects() {
     for (source, expected) in [
         ("auto", WillChange::AUTO),
         ("scroll-position, contents", WillChange::AUTO),
-        ("opacity", WillChange::AUTO),
+        ("opacity", WillChange::BACKDROP_ROOT),
+        ("Clip-Path, mask-border", WillChange::BACKDROP_ROOT),
         ("position", WillChange::POSITION),
         ("Transform", WillChange::TRANSFORM),
         ("perspective", WillChange::TRANSFORM),
@@ -3781,7 +3851,9 @@ fn mix_blend_mode_key_maps_to_mix_blend_mode_property_key() {
 fn mask_image_parse_none() {
     assert_eq!(
         parse("none", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::None))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            MaskImage::None
+        ])))
     );
 }
 
@@ -3789,9 +3861,9 @@ fn mask_image_parse_none() {
 fn mask_image_parse_url_unquoted_form() {
     assert_eq!(
         parse("url(mask.svg#m)", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::Url(
-            "mask.svg#m".into()
-        )))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            MaskImage::Url("mask.svg#m".into())
+        ])))
     );
 }
 
@@ -3799,9 +3871,9 @@ fn mask_image_parse_url_unquoted_form() {
 fn mask_image_parse_url_quoted_form() {
     assert_eq!(
         parse("url(\"mask.svg#m\")", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::Url(
-            "mask.svg#m".into()
-        )))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            MaskImage::Url("mask.svg#m".into())
+        ])))
     );
 }
 
@@ -3813,8 +3885,8 @@ fn mask_image_parse_gradient_reuses_the_shared_gradient_parser() {
     // the `<gradient>` alternative is reachable through `mask-image`.
     assert!(matches!(
         parse("linear-gradient(red, blue)", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::Gradient(gradient)))
-            if matches!(*gradient, Gradient::Linear(_))
+        Some(PropertyValue::MaskImage(images))
+            if matches!(&*images, [MaskImage::Gradient(gradient)] if matches!(**gradient, Gradient::Linear(_)))
     ));
 }
 
@@ -3822,7 +3894,9 @@ fn mask_image_parse_gradient_reuses_the_shared_gradient_parser() {
 fn mask_image_is_case_insensitive() {
     assert_eq!(
         parse("NONE", "mask-image"),
-        Some(PropertyValue::MaskImage(MaskImage::None))
+        Some(PropertyValue::MaskImage(std::sync::Arc::from([
+            MaskImage::None
+        ])))
     );
 }
 
@@ -3833,7 +3907,7 @@ fn mask_image_retains_css_wide_keywords_for_defaulting() {
 
 #[test]
 fn mask_image_key_maps_to_mask_image_property_key() {
-    let v = PropertyValue::MaskImage(MaskImage::None);
+    let v = PropertyValue::MaskImage(std::sync::Arc::from([MaskImage::None]));
     assert_eq!(v.key(), PropertyKey::MaskImage);
 }
 
@@ -3980,6 +4054,78 @@ fn clip_path_inset_vertical_radius_and_polygon_round() {
     ] {
         assert_eq!(parse(source, "clip-path"), None, "{source}");
     }
+}
+
+#[test]
+fn clip_path_rect_and_xywh_keep_their_edges() {
+    let shape = |source: &str| match parse(source, "clip-path") {
+        Some(PropertyValue::ClipPath(ClipPath::BasicShape { shape, .. })) => Some(*shape),
+        _ => None,
+    };
+    let Some(BasicShape::Rect(rect)) = shape("rect(10px auto 50% 2em round 4px)") else {
+        panic!("rect() parses");
+    };
+    assert_eq!(
+        (rect.top, rect.right, rect.bottom, rect.left),
+        (
+            Some(Length::Px(10.0)),
+            None,
+            Some(Length::Percent(50.0)),
+            Some(Length::Em(2.0))
+        )
+    );
+    assert!(rect.border_radius.is_some());
+    let Some(BasicShape::Xywh(xywh)) = shape("xywh(0 1% 20px 30px)") else {
+        panic!("xywh() parses");
+    };
+    assert_eq!(
+        (xywh.x, xywh.y, xywh.width, xywh.height),
+        (
+            Length::Px(0.0),
+            Length::Percent(1.0),
+            Length::Px(20.0),
+            Length::Px(30.0)
+        )
+    );
+    assert_eq!(xywh.border_radius, None);
+    // Each needs all four values, and the size of an `xywh()` cannot be
+    // negative or `auto`.
+    for source in [
+        "rect(1px 2px 3px)",
+        "rect(1px 2px 3px 4px 5px)",
+        "rect(1px 2px 3px 4px round)",
+        "xywh(1px 2px -3px 4px)",
+        "xywh(1px 2px 3px auto)",
+        "xywh(1px 2px 3px)",
+    ] {
+        assert_eq!(shape(source), None, "{source}");
+    }
+}
+
+#[test]
+fn clip_path_radii_take_the_corner_keywords() {
+    let shape = |source: &str| match parse(source, "clip-path") {
+        Some(PropertyValue::ClipPath(ClipPath::BasicShape { shape, .. })) => Some(*shape),
+        _ => None,
+    };
+    let Some(BasicShape::Circle(circle)) = shape("circle(closest-corner)") else {
+        panic!("circle() parses");
+    };
+    assert_eq!(circle.radius, Some(ShapeRadius::ClosestCorner));
+    let Some(BasicShape::Ellipse(ellipse)) = shape("ellipse(farthest-corner closest-corner)")
+    else {
+        panic!("ellipse() parses");
+    };
+    assert_eq!(
+        (ellipse.radius_x, ellipse.radius_y),
+        (
+            Some(ShapeRadius::FarthestCorner),
+            Some(ShapeRadius::ClosestCorner)
+        )
+    );
+    // An ellipse takes both radii or none.
+    assert_eq!(shape("ellipse(closest-side)"), None);
+    assert_eq!(shape("ellipse(3% at 100% 0%)"), None);
 }
 
 #[test]
@@ -4380,6 +4526,21 @@ fn filter_parse_none() {
     assert_eq!(
         parse("none", "filter"),
         Some(PropertyValue::Filter(empty_filter_list()))
+    );
+}
+
+#[test]
+fn backdrop_filter_parses_the_filter_grammar() {
+    assert_eq!(
+        parse("none", "backdrop-filter"),
+        Some(PropertyValue::BackdropFilter(empty_filter_list()))
+    );
+    assert_eq!(
+        parse("invert(1) blur(2px)", "backdrop-filter"),
+        Some(PropertyValue::BackdropFilter(Arc::new(vec![
+            FilterFunction::Invert(1.0),
+            FilterFunction::Blur(Length::Px(2.0)),
+        ])))
     );
 }
 
@@ -4980,4 +5141,575 @@ fn gradient_stops_too_far_outside_the_gamut_are_clipped_when_parsed() {
         panic!("an out-of-gamut lch() stop should stay unbounded");
     };
     assert!((color.components[2] - 90.0).abs() < 1e-2);
+}
+
+#[test]
+fn image_rendering_accepts_exactly_one_scaling_keyword() {
+    for value in ["auto", "SmOoTh", "high-quality", "crisp-edges", "pixelated"] {
+        assert!(parse_entire(value, "image-rendering").is_some(), "{value}");
+    }
+    for value in ["", "smooth pixelated", "nearest", "1"] {
+        assert!(parse_entire(value, "image-rendering").is_none());
+    }
+}
+
+// ── translate / rotate / scale (CSS Transforms Level 2 §5.1) ─────────
+
+fn px(v: f32) -> LengthPercentageOrCalc {
+    LengthPercentageOrCalc::Length(Length::Px(v))
+}
+
+#[test]
+fn translate_parses_one_two_or_three_values() {
+    assert_eq!(
+        parse("none", "translate"),
+        Some(PropertyValue::Translate(None))
+    );
+    assert_eq!(
+        parse("10px", "translate"),
+        Some(PropertyValue::Translate(Some(
+            TransformFunction::Translate(px(10.0), px(0.0))
+        )))
+    );
+    assert_eq!(
+        parse("10px 20%", "translate"),
+        Some(PropertyValue::Translate(Some(
+            TransformFunction::Translate(
+                px(10.0),
+                LengthPercentageOrCalc::Length(Length::Percent(20.0))
+            )
+        )))
+    );
+    // The Z length is dropped: rendering is two-dimensional.
+    assert_eq!(
+        parse("10px 20px 30px", "translate"),
+        Some(PropertyValue::Translate(Some(
+            TransformFunction::Translate(px(10.0), px(20.0))
+        )))
+    );
+}
+
+#[test]
+fn translate_rejects_a_percentage_z_and_extra_values() {
+    for source in [
+        "10px 20px 30%",
+        "10px 20px 30px 40px",
+        "none 10px",
+        "red",
+        "",
+    ] {
+        assert_eq!(parse_entire(source, "translate"), None, "{source}");
+    }
+}
+
+#[test]
+fn rotate_keeps_rotations_about_the_z_axis() {
+    let rotate = |deg| {
+        Some(PropertyValue::Rotate(Some(TransformFunction::Rotate(
+            Angle(deg),
+        ))))
+    };
+    assert_eq!(parse("none", "rotate"), Some(PropertyValue::Rotate(None)));
+    assert_eq!(parse("45deg", "rotate"), rotate(45.0));
+    assert_eq!(parse("z 45deg", "rotate"), rotate(45.0));
+    assert_eq!(parse("45deg Z", "rotate"), rotate(45.0));
+    assert_eq!(parse("0 0 2 45deg", "rotate"), rotate(45.0));
+    // A negative Z axis turns the other way.
+    assert_eq!(parse("45deg 0 0 -1", "rotate"), rotate(-45.0));
+}
+
+#[test]
+fn rotate_flattens_rotations_about_other_axes() {
+    let matrix = |source| match parse(source, "rotate") {
+        Some(PropertyValue::Rotate(Some(TransformFunction::Matrix(m)))) => m,
+        other => panic!("{source}: {other:?}"),
+    };
+    // About X, the flattened element only shrinks vertically by cos(60deg).
+    let [a, b, c, d, e, f] = matrix("x 60deg");
+    for (got, want) in [(a, 1.0), (b, 0.0), (c, 0.0), (d, 0.5), (e, 0.0), (f, 0.0)] {
+        assert!((got - want).abs() < 1e-6, "{got} {want}");
+    }
+    let [a, _, _, d, ..] = matrix("0 2 0 60deg");
+    assert!((a - 0.5).abs() < 1e-6 && (d - 1.0).abs() < 1e-6, "{a} {d}");
+    let [a, b, c, d, ..] = matrix("y 180deg");
+    assert!((a + 1.0).abs() < 1e-6 && b.abs() < 1e-6 && c.abs() < 1e-6 && (d - 1.0).abs() < 1e-6);
+    // A zero axis vector is the identity.
+    assert_eq!(
+        parse("0 0 0 45deg", "rotate"),
+        Some(PropertyValue::Rotate(Some(TransformFunction::Rotate(
+            Angle(0.0)
+        ))))
+    );
+}
+
+#[test]
+fn rotate_rejects_a_unitless_angle_and_a_missing_angle() {
+    for source in [
+        "0",
+        "z 0",
+        "w 45deg",
+        "z",
+        "0 0 1",
+        "45deg 30deg",
+        "z z 45deg",
+        "0 0 45deg",
+    ] {
+        assert_eq!(parse_entire(source, "rotate"), None, "{source}");
+    }
+}
+
+#[test]
+fn scale_parses_numbers_and_percentages() {
+    let scale = |x, y| Some(PropertyValue::Scale(Some(TransformFunction::Scale(x, y))));
+    assert_eq!(parse("none", "scale"), Some(PropertyValue::Scale(None)));
+    assert_eq!(parse("2", "scale"), scale(2.0, 2.0));
+    assert_eq!(parse("50% 3", "scale"), scale(0.5, 3.0));
+    assert_eq!(parse("2 3 4", "scale"), scale(2.0, 3.0));
+    // A Z factor of 0 still hides the element, so the 2D factors collapse.
+    assert_eq!(parse("1 1 0", "scale"), scale(0.0, 0.0));
+    for source in ["2 3 4 5", "2px", "none 2", ""] {
+        assert_eq!(parse_entire(source, "scale"), None, "{source}");
+    }
+}
+
+#[test]
+fn individual_transform_values_map_to_their_keys() {
+    assert_eq!(PropertyValue::Translate(None).key(), PropertyKey::Translate);
+    assert_eq!(PropertyValue::Rotate(None).key(), PropertyKey::Rotate);
+    assert_eq!(PropertyValue::Scale(None).key(), PropertyKey::Scale);
+    assert_eq!(
+        property_key_for_name("translate"),
+        Some(PropertyKey::Translate)
+    );
+    assert_eq!(property_key_for_name("rotate"), Some(PropertyKey::Rotate));
+    assert_eq!(property_key_for_name("scale"), Some(PropertyKey::Scale));
+}
+
+// ── shape-outside, shape-margin, shape-image-threshold (CSS Shapes 1 §6) ──
+
+#[test]
+fn shape_outside_parses_shapes_boxes_and_images() {
+    let shape = |source: &str| match parse(source, "shape-outside") {
+        Some(PropertyValue::ShapeOutside(value)) => Some(value),
+        _ => None,
+    };
+    assert_eq!(shape("none"), Some(ShapeOutside::None));
+    for &shape_box in ShapeBox::ALL {
+        assert_eq!(
+            shape(shape_box.as_css_str()),
+            Some(ShapeOutside::Box(shape_box))
+        );
+    }
+    for source in ["circle(10px) border-box", "border-box circle(10px)"] {
+        let Some(ShapeOutside::Shape { reference, .. }) = shape(source) else {
+            panic!("{source}");
+        };
+        assert_eq!(reference, Some(ShapeBox::BorderBox), "{source}");
+    }
+    assert!(matches!(
+        shape("path(evenodd, 'M0 0 H10 V10 Z')"),
+        Some(ShapeOutside::Shape {
+            reference: None,
+            ..
+        })
+    ));
+    assert!(matches!(shape("url(a.png)"), Some(ShapeOutside::Image(_))));
+    // `fill-box` is not a `<shape-box>`, and a path needs path data.
+    for source in [
+        "fill-box",
+        "path('')",
+        "path(' ')",
+        "path(, 'M0 0')",
+        "path(evenodd, 'not-a-path')",
+        "path(evenodd 'M0 0')",
+    ] {
+        assert_eq!(shape(source), None, "{source}");
+    }
+}
+
+#[test]
+fn shape_margin_and_threshold_parse_their_ranges() {
+    assert_eq!(
+        parse("10%", "shape-margin"),
+        Some(PropertyValue::ShapeMargin(Length::Percent(10.0)))
+    );
+    assert_eq!(parse("-1px", "shape-margin"), None);
+    assert_eq!(
+        parse("2", "shape-image-threshold"),
+        Some(PropertyValue::ShapeImageThreshold(1.0))
+    );
+    assert_eq!(
+        parse("-0.5", "shape-image-threshold"),
+        Some(PropertyValue::ShapeImageThreshold(0.0))
+    );
+}
+
+#[test]
+fn shape_outside_lengths_resolve_against_font_and_viewport() {
+    let ctx = crate::ResolveContext::initial().with_viewport(1000.0, 500.0);
+    let font_size = crate::resolve::ComputedLength(10.0);
+    let resolve = |source: &str| {
+        let Some(PropertyValue::ShapeOutside(ShapeOutside::Shape { shape, .. })) =
+            parse(source, "shape-outside")
+        else {
+            panic!("{source}");
+        };
+        crate::resolve::resolve_basic_shape(*shape, font_size, None, &ctx)
+    };
+    let px = Length::Px;
+    let BasicShape::Inset(inset) = resolve("inset(1em 2vw 10% 0 round 1vh / 2em)") else {
+        panic!("inset");
+    };
+    assert_eq!(
+        (inset.top, inset.right, inset.bottom, inset.left),
+        (px(10.0), px(20.0), Length::Percent(10.0), px(0.0))
+    );
+    let radii = inset.border_radius.expect("round");
+    assert_eq!(radii.horizontal, [px(5.0); 4]);
+    assert_eq!(radii.vertical, Some([px(20.0); 4]));
+    let BasicShape::Circle(circle) = resolve("circle(2em at 1vw 50%)") else {
+        panic!("circle");
+    };
+    assert_eq!(circle.radius, Some(ShapeRadius::Length(px(20.0))));
+    assert!(circle.position.is_some());
+    let BasicShape::Ellipse(ellipse) = resolve("ellipse(closest-side 3em)") else {
+        panic!("ellipse");
+    };
+    assert_eq!(
+        (ellipse.radius_x, ellipse.radius_y),
+        (
+            Some(ShapeRadius::ClosestSide),
+            Some(ShapeRadius::Length(px(30.0)))
+        )
+    );
+    let BasicShape::Polygon(polygon) = resolve("polygon(1em 2vw, 50% 0)") else {
+        panic!("polygon");
+    };
+    assert_eq!(
+        polygon.points,
+        vec![(px(10.0), px(20.0)), (Length::Percent(50.0), px(0.0))]
+    );
+    assert!(matches!(resolve("path('M0 0 H10')"), BasicShape::Path(_)));
+    let BasicShape::Rect(rect) = resolve("rect(1em auto 10% 2vw round 1em)") else {
+        panic!("rect");
+    };
+    assert_eq!(
+        (rect.top, rect.right, rect.bottom, rect.left),
+        (
+            Some(px(10.0)),
+            None,
+            Some(Length::Percent(10.0)),
+            Some(px(20.0))
+        )
+    );
+    assert_eq!(rect.border_radius.expect("round").horizontal, [px(10.0); 4]);
+    let BasicShape::Xywh(xywh) = resolve("xywh(1em 2vw 50% 3em)") else {
+        panic!("xywh");
+    };
+    assert_eq!(
+        (xywh.x, xywh.y, xywh.width, xywh.height),
+        (px(10.0), px(20.0), Length::Percent(50.0), px(30.0))
+    );
+}
+
+// ── mask shorthand (CSS Masking 1 §7.10) ─────────────────────────────
+
+fn mask_layers(css: &str) -> Option<Vec<crate::property::MaskLayerSpec>> {
+    match parse(css, "mask")? {
+        PropertyValue::Mask(shorthand) => Some(shorthand.layers.into_vec()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn mask_shorthand_reads_every_component_in_any_order() {
+    use crate::property::{MaskBox, MaskComposite, MaskLayerSpec, MaskMode};
+    let layers =
+        mask_layers("luminance subtract content-box repeat-x 10px 20px / 5px url(m.png), alpha")
+            .unwrap();
+    let initial = MaskLayerSpec::initial();
+    let first = &layers[0];
+    assert_eq!(first.image, MaskImage::Url("m.png".into()));
+    assert_eq!(
+        first.position,
+        CssPosition {
+            horizontal: CssPositionOffset::Start(Length::Px(10.0)),
+            vertical: CssPositionOffset::Start(Length::Px(20.0)),
+        }
+    );
+    assert_ne!(first.size, initial.size);
+    assert_ne!(first.repeat, initial.repeat);
+    assert_eq!(
+        (first.origin, first.clip),
+        (MaskBox::ContentBox, MaskBox::ContentBox)
+    );
+    assert_eq!(first.composite, MaskComposite::Subtract);
+    assert_eq!(first.mode, MaskMode::Luminance);
+    assert_eq!(
+        layers[1],
+        MaskLayerSpec {
+            mode: MaskMode::Alpha,
+            ..MaskLayerSpec::initial()
+        }
+    );
+}
+
+#[test]
+fn mask_shorthand_boxes_set_the_origin_then_the_clip() {
+    use crate::property::MaskBox;
+    let layers =
+        mask_layers("padding-box no-clip, no-clip, fill-box stroke-box, no-clip view-box").unwrap();
+    assert_eq!(
+        (layers[0].origin, layers[0].clip),
+        (MaskBox::PaddingBox, MaskBox::NoClip)
+    );
+    assert_eq!(
+        (layers[1].origin, layers[1].clip),
+        (MaskBox::BorderBox, MaskBox::NoClip)
+    );
+    assert_eq!(
+        (layers[2].origin, layers[2].clip),
+        (MaskBox::FillBox, MaskBox::StrokeBox)
+    );
+    assert_eq!(
+        (layers[3].origin, layers[3].clip),
+        (MaskBox::ViewBox, MaskBox::NoClip)
+    );
+}
+
+#[test]
+fn mask_shorthand_rejects_invalid_layers() {
+    for css in [
+        "no-clip no-clip",
+        "border-box border-box border-box",
+        "none none",
+        "",
+    ] {
+        assert_eq!(parse(css, "mask"), None, "{css}");
+    }
+}
+
+#[test]
+fn mask_shorthand_sets_each_longhand_by_layer() {
+    let Some(PropertyValue::Mask(shorthand)) = parse("none intersect, url(a.png)", "mask") else {
+        panic!()
+    };
+    assert_eq!(
+        shorthand.longhand(PropertyKey::MaskComposite),
+        Some(PropertyValue::MaskComposite(std::sync::Arc::from([
+            crate::property::MaskComposite::Intersect,
+            crate::property::MaskComposite::Add,
+        ])))
+    );
+    assert_eq!(shorthand.longhand(PropertyKey::Color), None);
+    assert_eq!(PropertyValue::Mask(shorthand).key(), PropertyKey::Mask);
+}
+
+#[test]
+fn mask_position_takes_no_three_value_form() {
+    assert_eq!(parse("left 4px top", "mask-position"), None);
+    assert_eq!(parse("url(a.png) left 4px top", "mask"), None);
+    assert!(parse("left 4px top 2px, center", "mask-position").is_some());
+}
+
+// ── corner-shape (CSS Borders 4 §5.1) ───────────────────────────────
+
+#[test]
+fn corner_shape_longhands_parse_every_shape() {
+    for (source, value, serialized) in [
+        ("round", CornerShape::Round, "round"),
+        ("SCOOP", CornerShape::Scoop, "scoop"),
+        ("bevel", CornerShape::Bevel, "bevel"),
+        ("notch", CornerShape::Notch, "notch"),
+        ("square", CornerShape::Square, "square"),
+        ("squircle", CornerShape::Squircle, "squircle"),
+        (
+            "superellipse(3)",
+            CornerShape::Superellipse(3.0),
+            "superellipse(3)",
+        ),
+        (
+            "superellipse(-0.5)",
+            CornerShape::Superellipse(-0.5),
+            "superellipse(-0.5)",
+        ),
+        (
+            "Superellipse(infinity)",
+            CornerShape::Superellipse(f32::INFINITY),
+            "superellipse(infinity)",
+        ),
+        (
+            "superellipse(-INFINITY)",
+            CornerShape::Superellipse(f32::NEG_INFINITY),
+            "superellipse(-infinity)",
+        ),
+    ] {
+        for (name, wrap) in [
+            (
+                "corner-top-left-shape",
+                PropertyValue::CornerTopLeftShape as fn(_) -> _,
+            ),
+            ("corner-top-right-shape", PropertyValue::CornerTopRightShape),
+            (
+                "corner-bottom-right-shape",
+                PropertyValue::CornerBottomRightShape,
+            ),
+            (
+                "corner-bottom-left-shape",
+                PropertyValue::CornerBottomLeftShape,
+            ),
+        ] {
+            let parsed = parse_entire(source, name);
+            assert_eq!(parsed, Some(wrap(value)), "{name}: {source}");
+            assert_eq!(
+                serialize_value(&parsed.unwrap()).as_deref(),
+                Some(serialized)
+            );
+        }
+    }
+    assert_css_wide_keywords_deferred("corner-top-left-shape");
+}
+
+#[test]
+fn corner_shape_rejects_other_values() {
+    for source in [
+        "none",
+        "1px",
+        "superellipse()",
+        "superellipse(1 2)",
+        "superellipse(auto)",
+        "superellipse(1px)",
+        "bevel(1)",
+        "round round",
+    ] {
+        assert_eq!(
+            parse_entire(source, "corner-top-left-shape"),
+            None,
+            "{source}"
+        );
+    }
+    for source in ["", "round round round round round", "round 1px"] {
+        assert_eq!(parse_entire(source, "corner-shape"), None, "{source}");
+    }
+}
+
+#[test]
+fn corner_shape_shorthand_copies_missing_corners_and_serializes_shortest() {
+    use CornerShape::{Bevel, Notch, Round, Scoop};
+    for (source, shapes, serialized) in [
+        ("bevel", [Bevel; 4], "bevel"),
+        ("bevel scoop", [Bevel, Scoop, Bevel, Scoop], "bevel scoop"),
+        (
+            "bevel scoop notch",
+            [Bevel, Scoop, Notch, Scoop],
+            "bevel scoop notch",
+        ),
+        (
+            "bevel scoop notch round",
+            [Bevel, Scoop, Notch, Round],
+            "bevel scoop notch round",
+        ),
+        ("bevel bevel bevel bevel", [Bevel; 4], "bevel"),
+        (
+            "round scoop round scoop",
+            [Round, Scoop, Round, Scoop],
+            "round scoop",
+        ),
+    ] {
+        let parsed = parse_entire(source, "corner-shape");
+        assert_eq!(parsed, Some(PropertyValue::CornerShape(shapes)), "{source}");
+        assert_eq!(
+            serialize_value(&parsed.unwrap()).as_deref(),
+            Some(serialized)
+        );
+    }
+    assert_css_wide_keywords_deferred("corner-shape");
+}
+
+#[test]
+fn a_superellipse_computes_to_the_keyword_of_its_parameter() {
+    for (parameter, keyword) in [
+        (1.0, CornerShape::Round),
+        (-1.0, CornerShape::Scoop),
+        (0.0, CornerShape::Bevel),
+        (f32::NEG_INFINITY, CornerShape::Notch),
+        (f32::INFINITY, CornerShape::Square),
+        (2.0, CornerShape::Squircle),
+    ] {
+        assert_eq!(CornerShape::Superellipse(parameter).computed(), keyword);
+        assert_eq!(keyword.parameter(), parameter);
+    }
+    assert_eq!(
+        CornerShape::Superellipse(3.0).computed(),
+        CornerShape::Superellipse(3.0)
+    );
+}
+
+// ── border-shape (CSS Borders 4 §7) ──
+
+fn border_shapes(source: &str) -> BorderShapes {
+    let value = parse_entire(source, "border-shape");
+    // Kept on one line: its `else` runs only when the test fails.
+    #[rustfmt::skip]
+    let Some(PropertyValue::BorderShape(BorderShape::Shapes(shapes))) = value else { panic!("{source}") };
+    *shapes
+}
+
+#[test]
+fn border_shape_parses_none() {
+    assert_eq!(
+        parse_entire("none", "border-shape"),
+        Some(PropertyValue::BorderShape(BorderShape::None))
+    );
+}
+
+#[test]
+fn border_shape_single_shape_defaults_to_the_half_border_box() {
+    let shapes = border_shapes("circle(50%)");
+    assert!(matches!(shapes.outer.shape, BasicShape::Circle(_)));
+    assert_eq!(shapes.outer.reference, None);
+    assert!(shapes.inner.is_none());
+    assert_eq!(shapes.outer_box(), BorderShapeBox::HalfBorderBox);
+    assert_eq!(shapes.inner_box(), None);
+}
+
+#[test]
+fn border_shape_two_shapes_default_to_the_border_and_padding_boxes() {
+    let shapes = border_shapes("inset(2px) circle()");
+    assert!(matches!(shapes.outer.shape, BasicShape::Inset(_)));
+    assert!(matches!(
+        shapes.inner.as_ref().map(|inner| &inner.shape),
+        Some(BasicShape::Circle(_))
+    ));
+    assert_eq!(
+        shapes.outer_box(),
+        BorderShapeBox::Geometry(GeometryBox::BorderBox)
+    );
+    assert_eq!(
+        shapes.inner_box(),
+        Some(BorderShapeBox::Geometry(GeometryBox::PaddingBox))
+    );
+}
+
+#[test]
+fn border_shape_takes_a_reference_box_after_each_shape() {
+    let shapes = border_shapes("circle() half-border-box ellipse() Content-Box");
+    assert_eq!(shapes.outer_box(), BorderShapeBox::HalfBorderBox);
+    assert_eq!(
+        shapes.inner_box(),
+        Some(BorderShapeBox::Geometry(GeometryBox::ContentBox))
+    );
+}
+
+#[test]
+fn border_shape_rejects_other_values() {
+    for source in [
+        "circle() circle() circle()",
+        "circle() nowhere",
+        "border-box",
+        "half-border-box circle()",
+        "",
+    ] {
+        assert_eq!(parse_entire(source, "border-shape"), None, "{source}");
+    }
 }

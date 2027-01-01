@@ -28,38 +28,41 @@ use smol_str::SmolStr;
 
 use crate::computed::{
     ChFontKey, ComputedBackgroundLayer, ComputedBackgroundLists, ComputedBorderImage,
-    ComputedValues, ContentSizeKeyword, FontSizeKeywordInfo, RunningTemplate, VerticalLogicalSize,
-    initial_background_layers,
+    ComputedMaskLayer, ComputedMaskLists, ComputedValues, ContentSizeKeyword, FontSizeKeywordInfo,
+    RunningTemplate, VerticalLogicalSize, initial_background_layers, initial_mask_layers,
 };
 use crate::property::{
     AlignSelfValue, AspectRatioValue, BORDER_IMAGE_OUTSET_INITIAL, BORDER_IMAGE_WIDTH_INITIAL,
     BORDER_WIDTH_MEDIUM_PX, BackgroundAttachment, BackgroundImage, BackgroundLayerSpec,
     BackgroundRepeat, BackgroundSize, Border, BorderCollapseValue, BorderColor,
     BorderImageOutsetSide, BorderImageRepeat, BorderImageSlice, BorderImageWidthSide, BorderRadius,
-    BorderSpacingValue, BorderStyle, BoxDecorationBreak, BoxShadowItem, BoxSizing, BreakBetween,
-    BreakInside, CaptionSideValue, ClearValue, ClipPath, ColumnCountValue, ColumnFillValue,
-    ColumnSpanValue, ColumnWidthValue, ColumnWrapValue, Contain, ContainIntrinsicSize,
-    ContainerType, ContentAlignmentValue, ContentComponent, ContentList, CounterResetValue,
-    CssColor, CssPosition, CssPositionOffset, Direction, DisplayValue, EmptyCellsValue,
-    FilterFunction, FlexBasisValue, FlexDirectionValue, FlexWrapValue, FloatValue, FontFamilyName,
-    FontFeatureSettings, FontKerning, FontLanguageOverride, FontOpticalSizing, FontPaletteValue,
-    FontStyle, FontSynthesisValue, FontVariantCaps, FontVariantEastAsian, FontVariantEmoji,
-    FontVariantLigatures, FontVariantNumeric, FontVariantPosition, FontVariationSettings,
-    GridAutoFlowValue, GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize,
-    HangingPunctuation, HyphenateCharacter, HyphenateLimitChars, Hyphens, Isolation, Length,
-    LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue, LineBreak,
-    LineHeight, ListStylePosition, ListStyleType, MaskImage, MixBlendMode, ObjectFit, Outline,
+    BorderShape, BorderSpacingValue, BorderStyle, BoxDecorationBreak, BoxShadowItem, BoxSizing,
+    BreakBetween, BreakInside, CaptionSideValue, ClearValue, ClipPath, ColumnCountValue,
+    ColumnFillValue, ColumnSpanValue, ColumnWidthValue, ColumnWrapValue, Contain,
+    ContainIntrinsicSize, ContainerType, ContentAlignmentValue, ContentComponent, ContentList,
+    CornerShape, CounterResetValue, CssColor, CssPosition, CssPositionOffset, Direction,
+    DisplayValue, EmptyCellsValue, FilterFunction, FlexBasisValue, FlexDirectionValue,
+    FlexWrapValue, FloatValue, FontFamilyName, FontFeatureSettings, FontKerning,
+    FontLanguageOverride, FontOpticalSizing, FontPaletteValue, FontStyle, FontSynthesisValue,
+    FontVariantCaps, FontVariantEastAsian, FontVariantEmoji, FontVariantLigatures,
+    FontVariantNumeric, FontVariantPosition, FontVariationSettings, GridAutoFlowValue,
+    GridLineValue, GridTemplateAreasValue, GridTemplateTracks, GridTrackSize, HangingPunctuation,
+    HyphenateCharacter, HyphenateLimitChars, Hyphens, ImageRendering, Isolation, Length,
+    LengthOrAuto, LengthOrNormal, LengthPercentageOrCalc, LetterSpacingValue, LineBreak, LineClamp,
+    LineHeight, ListStylePosition, ListStyleType, MaskBox, MaskComposite, MaskImage, MaskMode,
+    MixBlendMode, ObjectFit, OffsetAnchor, OffsetPath, OffsetPosition, OffsetRotate, Outline,
     OutlineColor, OutlineStyle, OverflowValue, OverflowWrap, OverflowXY, PageValue, PositionValue,
-    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, Sides,
-    TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextCombineUpright,
-    TextDecorationColor, TextDecorationInset, TextDecorationLine, TextDecorationSkipInk,
-    TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness, TextEmphasisHEdge,
-    TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle, TextEmphasisVEdge, TextGroupAlign,
-    TextIndentLength, TextJustify, TextOrientation, TextOverflowValue, TextShadowItem,
-    TextSpacingTrim, TextTransform, TextUnderlineOffset, TextUnderlinePosition, TextWrapMode,
-    TextWrapStyle, TransformFunction, UnicodeBidi, VerticalAlign, Visibility, VisualBox,
-    WhiteSpace, WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue,
-    WritingMode, ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
+    RelativeCalcLengthPercentage, RelativeCalcUnit, RubyPosition, SelfAlignmentValue, ShapeOutside,
+    Sides, TabSize, TableLayoutValue, TextAlign, TextAlignLast, TextAutospace, TextBoxEdge,
+    TextBoxTrim, TextCombineUpright, TextDecorationColor, TextDecorationInset, TextDecorationLine,
+    TextDecorationSkipInk, TextDecorationSkipSpaces, TextDecorationStyle, TextDecorationThickness,
+    TextEmphasisHEdge, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
+    TextEmphasisVEdge, TextGroupAlign, TextIndentLength, TextJustify, TextOrientation,
+    TextOverflowValue, TextShadowItem, TextSpacingTrim, TextTransform, TextUnderlineOffset,
+    TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformBox, TransformFunction,
+    UnicodeBidi, VerticalAlign, Visibility, VisualBox, WebkitBoxOrient, WhiteSpace,
+    WhiteSpaceCollapse, WillChange, WordBreak, WordSpaceTransform, WordSpacingValue, WritingMode,
+    ZIndexValue, empty_box_shadow_list, empty_content_list, empty_counter_entries,
     empty_counter_reset_entries, empty_filter_list, empty_quotes_entries, empty_string_set_entries,
     empty_text_shadow_list, empty_transform_list, initial_font_family,
     initial_grid_auto_track_list, resolve_display_for_float, resolve_overflow,
@@ -67,16 +70,17 @@ use crate::property::{
 };
 use crate::resolve::{
     ComputedBoxShadowItem, ComputedCssPosition, ComputedLength, ComputedLengthPercentageOrAuto,
-    ComputedLineHeight, ComputedTextIndent, NormalLineHeight, ResolveContext,
-    empty_computed_box_shadow_list, empty_computed_text_shadow_list, lift_border_spacing,
-    lift_font_size, lift_letter_spacing, lift_line_height, lift_tab_size, lift_text_indent,
-    lift_text_underline_offset, lift_word_spacing, resolve_background_image,
-    resolve_background_size, resolve_border_radius, resolve_border_spacing,
-    resolve_border_with_width_provenance, resolve_box_shadow_item, resolve_column_width,
-    resolve_contain_intrinsic_size, resolve_css_position, resolve_css_position_offset,
-    resolve_flex_basis, resolve_font_size, resolve_font_size_calc, resolve_grid_auto_track_list,
-    resolve_grid_template_tracks, resolve_length, resolve_length_percentage,
-    resolve_length_percentage_or_auto, resolve_length_percentage_or_normal, resolve_letter_spacing,
+    ComputedLineHeight, ComputedOffsetAnchor, ComputedOffsetPosition, ComputedTextIndent,
+    ComputedTransformFunction, NormalLineHeight, ResolveContext, empty_computed_box_shadow_list,
+    empty_computed_text_shadow_list, lift_border_spacing, lift_font_size, lift_letter_spacing,
+    lift_line_height, lift_tab_size, lift_text_indent, lift_text_underline_offset,
+    lift_word_spacing, resolve_background_image, resolve_background_size, resolve_border_radius,
+    resolve_border_spacing, resolve_border_with_width_provenance, resolve_box_shadow_item,
+    resolve_column_width, resolve_contain_intrinsic_size, resolve_css_position,
+    resolve_css_position_offset, resolve_flex_basis, resolve_font_size, resolve_font_size_calc,
+    resolve_grid_auto_track_list, resolve_grid_template_tracks, resolve_length,
+    resolve_length_percentage, resolve_length_percentage_or_auto,
+    resolve_length_percentage_or_calc, resolve_length_percentage_or_normal, resolve_letter_spacing,
     resolve_line_height, resolve_margin_length_or_auto,
     resolve_non_negative_length_percentage_or_calc, resolve_outline,
     resolve_size_length_percentage_or_auto, resolve_tab_size, resolve_text_decoration_inset,
@@ -680,6 +684,8 @@ pub struct SpecifiedValues {
     /// Staging value for [`ComputedValues::object_fit`]; computed-equivalent because `ObjectFit`
     /// carries no lengths.
     pub object_fit: ObjectFit,
+    /// Inherited scaling hint for raster images. Defaults to [`ImageRendering::Auto`].
+    pub image_rendering: ImageRendering,
     /// **Specified** `object-position`; phase 3 absolutizes `<length-percentage>` in each offset,
     /// as for `background_position`, reusing the [`CssPosition`] type.
     pub object_position: CssPosition,
@@ -701,13 +707,34 @@ pub struct SpecifiedValues {
     pub container_type: ContainerType,
     /// **Specified** `will-change`; same pass-through shape as `isolation`.
     pub will_change: WillChange,
-    /// **Specified** `mask-image`; `None` / `Url(String)` are computed-equivalent. As for
-    /// `background_image`, phase 3 absolutizes font-relative parts of `<length-percentage>` in
-    /// `Gradient(..)` but leaves percentages unchanged (see the `resolve_background_image` docs).
-    pub mask_image: MaskImage,
+    /// **Specified** `mask-image`, one item per mask layer; `None` is the initial single
+    /// `none` layer. As for `background_image`, phase 3 absolutizes font-relative parts of
+    /// `<length-percentage>` in `Gradient(..)` but leaves percentages unchanged (see the
+    /// `resolve_background_image` docs).
+    pub mask_image: Option<Arc<[MaskImage]>>,
+    /// **Specified** `mask-position`; `None` is its initial value, as for the other mask
+    /// layer lists below.
+    pub mask_position: Option<Arc<[CssPosition]>>,
+    /// **Specified** `mask-size`.
+    pub mask_size: Option<Arc<[BackgroundSize]>>,
+    /// **Specified** `mask-repeat`.
+    pub mask_repeat: Option<Arc<[BackgroundRepeat]>>,
+    /// **Specified** `mask-origin`.
+    pub mask_origin: Option<Arc<[MaskBox]>>,
+    /// **Specified** `mask-clip`.
+    pub mask_clip: Option<Arc<[MaskBox]>>,
+    /// **Specified** `mask-composite`.
+    pub mask_composite: Option<Arc<[MaskComposite]>>,
+    /// **Specified** `mask-mode`.
+    pub mask_mode: Option<Arc<[MaskMode]>>,
     /// **Specified** `clip-path`; has the same shape as `mask_image`. Embedded `<url>` values are
     /// not absolutized (see [`ClipPath`]).
     pub clip_path: ClipPath,
+    /// **Specified** `border-shape`, as specified like `clip_path` (see
+    /// [`BorderShape`]).
+    pub border_shape: BorderShape,
+    /// `initial-letter`, non-inherited, initial `normal` (CSS Inline 3 §7.2).
+    pub initial_letter: crate::property::InitialLetter,
     /// **Specified** `transform`. CSS Transforms Level 1 §4 says its computed value is "as
     /// specified, but with lengths made absolute". Unlike `mask_image` / `filter` ("as
     /// specified", requiring no absolutization), phase 3 ([`Self::absolutize_with`]) absolutizes
@@ -717,14 +744,47 @@ pub struct SpecifiedValues {
     /// [`crate::property::TransformFunction`]). `none` is represented by an empty list
     /// ([`empty_transform_list`]).
     pub transform: Arc<Vec<TransformFunction>>,
+    /// **Specified** `translate`, `rotate` and `scale` (CSS Transforms Level 2 §5.1), each
+    /// `None` for `none`. Phase 3 absolutizes the `translate` lengths as for `transform`.
+    pub translate: Option<TransformFunction>,
+    pub rotate: Option<TransformFunction>,
+    pub scale: Option<TransformFunction>,
     /// Border-box origin, non-inherited, initial `50% 50%` (CSS Transforms 1 §5).
     pub transform_origin: CssPosition,
     /// Z origin; retained even though rendering currently supports only 2D.
     pub transform_origin_z: Length,
+    /// `transform-box`, non-inherited, initial `view-box` (CSS Transforms 1 §6).
+    pub transform_box: TransformBox,
+    /// `shape-outside`, non-inherited, initial `none` (CSS Shapes 1 §4.1).
+    pub shape_outside: ShapeOutside,
+    /// `shape-margin`, non-inherited, initial `0` (CSS Shapes 1 §4.3).
+    pub shape_margin: Length,
+    /// `shape-image-threshold`, non-inherited, initial `0` (CSS Shapes 1
+    /// §4.2).
+    pub shape_image_threshold: f32,
+    /// `corner-*-shape` of the top left, top right, bottom right and bottom
+    /// left corners, non-inherited, initial `round` (CSS Borders 4 §5.1).
+    pub corner_shape: [CornerShape; 4],
+    /// `text-box-trim`, non-inherited, initial `none` (CSS Inline 3 §4.1).
+    pub text_box_trim: TextBoxTrim,
+    /// `text-box-edge`, inherited, initial `auto` (CSS Inline 3 §4.2).
+    pub text_box_edge: TextBoxEdge,
+    /// `offset-path`, non-inherited, initial `none` (CSS Motion Path 1 §2.1).
+    pub offset_path: OffsetPath,
+    /// `offset-distance`, non-inherited, initial `0` (CSS Motion Path 1 §2.3).
+    pub offset_distance: LengthPercentageOrCalc,
+    /// `offset-position`, non-inherited, initial `normal` (CSS Motion Path 1 §2.2).
+    pub offset_position: OffsetPosition,
+    /// `offset-anchor`, non-inherited, initial `auto` (CSS Motion Path 1 §2.5).
+    pub offset_anchor: OffsetAnchor,
+    /// `offset-rotate`, non-inherited, initial `auto` (CSS Motion Path 1 §2.4).
+    pub offset_rotate: OffsetRotate,
     /// **Specified** `filter`; has the same list shape as `transform`, but embedded `Length`,
     /// `Angle`, and `f32` values are not absolutized (see [`FilterFunction`]). `none` is
     /// represented by an empty list ([`empty_filter_list`]).
     pub filter: Arc<Vec<FilterFunction>>,
+    /// **Specified** `backdrop-filter`, in the shape of [`Self::filter`].
+    pub backdrop_filter: Arc<Vec<FilterFunction>>,
     /// **Specified** `table-layout`; **non-inherited**, initially [`TableLayoutValue::Auto`] (CSS
     /// Tables 3 §4 <https://www.w3.org/TR/css-tables-3/#table-layout-property>). Because the
     /// computed value is the specified keyword, it passes through as staging for
@@ -735,6 +795,15 @@ pub struct SpecifiedValues {
     /// (CSS Overflow 3 §5.1). The computed value is the specified keyword, as for
     /// [`Self::table_layout`].
     pub text_overflow: TextOverflowValue,
+    /// **Specified** `line-clamp`; **non-inherited**, initially [`LineClamp::None`]
+    /// (CSS Overflow 4 §4.1). The computed value is the specified value.
+    pub line_clamp: LineClamp,
+    /// **Specified** `-webkit-box-orient`; **non-inherited**, initially
+    /// [`WebkitBoxOrient::Horizontal`]. The computed value is the specified value.
+    pub webkit_box_orient: WebkitBoxOrient,
+    /// **Specified** gap decorations other than `column-rule-*`
+    /// (CSS Gaps 1); **non-inherited**, initially [`GapRules::INITIAL`].
+    pub gap_rules: crate::property::GapRules,
     /// **Specified** `border-collapse`; **inherited**, initially
     /// [`BorderCollapseValue::Separate`] (CSS Tables 3 §6
     /// <https://www.w3.org/TR/css-tables-3/#border-collapse-property>). Its computed value is the
@@ -1091,6 +1160,7 @@ impl SpecifiedValues {
             unicode_bidi: UnicodeBidi::Normal,
             // CSS Display 3 §4: visibility is initially `visible`.
             visibility: Visibility::Visible,
+            image_rendering: ImageRendering::Auto,
             // CSS2 §9.9.1: z-index is initially `auto`.
             z_index: ZIndexValue::Auto,
             // CSS Text 3 §5.1: word-break is initially `normal`.
@@ -1222,23 +1292,52 @@ impl SpecifiedValues {
             container_type: ContainerType::Normal,
             // CSS Will Change 1 §3: will-change is initially `auto`.
             will_change: WillChange::AUTO,
-            // CSS Masking Level 1 §7.1: mask-image is initially `none`.
-            mask_image: MaskImage::None,
+            // CSS Masking Level 1 §7: every mask layer list is at its initial value.
+            mask_image: None,
+            mask_position: None,
+            mask_size: None,
+            mask_repeat: None,
+            mask_origin: None,
+            mask_clip: None,
+            mask_composite: None,
+            mask_mode: None,
             // CSS Masking Level 1 §5.1: clip-path is initially `none`.
             clip_path: ClipPath::None,
+            border_shape: BorderShape::None,
+            initial_letter: crate::property::InitialLetter::Normal,
             // CSS Transforms Level 1 §4: transform is initially `none` (an empty list).
             transform: empty_transform_list(),
+            // CSS Transforms Level 2 §5.1: translate, rotate and scale are initially `none`.
+            translate: None,
+            rotate: None,
+            scale: None,
             transform_origin: CssPosition {
                 horizontal: CssPositionOffset::Start(Length::Percent(50.0)),
                 vertical: CssPositionOffset::Start(Length::Percent(50.0)),
             },
             transform_origin_z: Length::Px(0.0),
+            transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: Length::Px(0.0),
+            shape_image_threshold: 0.0,
+            corner_shape: [CornerShape::Round; 4],
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: TextBoxEdge::Auto,
+            offset_path: OffsetPath::None,
+            offset_distance: LengthPercentageOrCalc::Length(Length::Px(0.0)),
+            offset_position: OffsetPosition::Normal,
+            offset_anchor: OffsetAnchor::Auto,
+            offset_rotate: OffsetRotate::AUTO,
             // CSS Filter Effects Level 1 §5: filter is initially `none` (an empty list).
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // CSS Tables 3 §4: table-layout is initially `auto` and is not inherited.
             table_layout: TableLayoutValue::Auto,
             // CSS Overflow 3 §5.1: text-overflow is initially `clip` and is not inherited.
             text_overflow: TextOverflowValue::Clip,
+            line_clamp: LineClamp::None,
+            webkit_box_orient: WebkitBoxOrient::Horizontal,
+            gap_rules: crate::property::GapRules::INITIAL,
             // CSS Tables 3 §6: border-collapse is initially `separate`. For nodes with a parent,
             // `Self::inherit_from` replaces it with the inherited value.
             border_collapse: BorderCollapseValue::Separate,
@@ -1382,6 +1481,7 @@ impl SpecifiedValues {
             text_orientation: parent.text_orientation,
             // CSS Display 3 §4: visibility is inherited.
             visibility: parent.visibility,
+            image_rendering: parent.image_rendering,
             // CSS Text 3 §5.1: word-break is inherited.
             word_break: parent.word_break,
             // CSS Text 3 §5.3: line-break is inherited.
@@ -1613,25 +1713,55 @@ impl SpecifiedValues {
             container_type: ContainerType::Normal,
             // non-inherited (CSS Will Change 1 §3 "Inherited: no").
             will_change: WillChange::AUTO,
-            // non-inherited (CSS Masking Level 1 §7.1 "Inherited: no").
-            mask_image: MaskImage::None,
+            // non-inherited (CSS Masking Level 1 §7 "Inherited: no").
+            mask_image: None,
+            mask_position: None,
+            mask_size: None,
+            mask_repeat: None,
+            mask_origin: None,
+            mask_clip: None,
+            mask_composite: None,
+            mask_mode: None,
             // non-inherited (CSS Masking Level 1 §5.1 "Inherited: no").
             clip_path: ClipPath::None,
+            border_shape: BorderShape::None,
+            initial_letter: crate::property::InitialLetter::Normal,
             // non-inherited (CSS Transforms Level 1 §4 "Inherited: no").
             transform: empty_transform_list(),
+            // non-inherited (CSS Transforms Level 2 §5.1 "Inherited: no").
+            translate: None,
+            rotate: None,
+            scale: None,
             transform_origin: CssPosition {
                 horizontal: CssPositionOffset::Start(Length::Percent(50.0)),
                 vertical: CssPositionOffset::Start(Length::Percent(50.0)),
             },
             transform_origin_z: Length::Px(0.0),
+            transform_box: TransformBox::ViewBox,
+            shape_outside: ShapeOutside::None,
+            shape_margin: Length::Px(0.0),
+            shape_image_threshold: 0.0,
+            corner_shape: [CornerShape::Round; 4],
+            text_box_trim: TextBoxTrim::None,
+            text_box_edge: parent.text_box_edge,
+            offset_path: OffsetPath::None,
+            offset_distance: LengthPercentageOrCalc::Length(Length::Px(0.0)),
+            offset_position: OffsetPosition::Normal,
+            offset_anchor: OffsetAnchor::Auto,
+            offset_rotate: OffsetRotate::AUTO,
             // non-inherited (CSS Filter Effects Level 1 §5 "Inherited: no").
             filter: empty_filter_list(),
+            backdrop_filter: empty_filter_list(),
             // non-inherited (CSS Tables 3 §4 "Inherited: no"), initially
             // `auto`: without a winner, the child always reverts to this value, as for float.
             table_layout: TableLayoutValue::Auto,
             // non-inherited (CSS Overflow 3 §5.1), initially `clip`.
             text_overflow: TextOverflowValue::Clip,
-            // Only table_layout and text_overflow belong in the non-inherited group. border_collapse is inherited
+            line_clamp: LineClamp::None,
+            webkit_box_orient: WebkitBoxOrient::Horizontal,
+            gap_rules: crate::property::GapRules::INITIAL,
+            // table_layout, text_overflow, line_clamp and webkit_box_orient are the
+            // non-inherited members of this group. border_collapse is inherited
             // and was seeded in the inherited section above, like visibility.
         }
     }
@@ -2238,6 +2368,57 @@ impl SpecifiedValues {
                 crate::cascade::apply_value(value, self);
             }
         }
+        self.resolve_gap_rule_color_sources();
+    }
+
+    /// Resolve the color functions of the gap rule color lists that refer to
+    /// `currentcolor` against this element's `color`, and the single color
+    /// that mirrors each list's first value.
+    fn resolve_gap_rule_color_sources(&mut self) {
+        use crate::property::GapRuleListItem;
+        let Some(lists) = self.gap_rules.lists.as_mut() else {
+            return;
+        };
+        if lists.color_sources.iter().all(Option::is_none) {
+            return;
+        }
+        let lists = Arc::make_mut(lists);
+        for axis in 0..2 {
+            let (Some(sources), Some(colors)) = (
+                lists.color_sources[axis].take(),
+                lists.colors[axis].as_ref(),
+            ) else {
+                continue;
+            };
+            let mut sources = sources.iter();
+            let resolved: crate::property::GapRuleValueList<BorderColor> = colors
+                .iter()
+                .map(|item| GapRuleListItem {
+                    repeat: item.repeat,
+                    values: item
+                        .values
+                        .iter()
+                        .map(|&color| {
+                            sources
+                                .next()
+                                .and_then(Option::as_deref)
+                                .and_then(|source| {
+                                    crate::property::resolve_contextual_color(source, self.color)
+                                })
+                                .map_or(color, BorderColor::Resolved)
+                        })
+                        .collect(),
+                })
+                .collect();
+            let single = if axis == 0 {
+                &mut self.column_rule.color
+            } else {
+                &mut self.gap_rules.row_rule.color
+            };
+            let first = resolved.iter().find_map(|item| item.values.first());
+            *single = first.copied().unwrap_or(*single);
+            lists.colors[axis] = Some(resolved);
+        }
     }
 
     fn absolutize_with(
@@ -2415,6 +2596,23 @@ impl SpecifiedValues {
             own_line_height,
             ctx,
         );
+        // CSS Masking 1 §7: one mask layer per `mask-image` item, made as
+        // background layers are.
+        let (mask_layers, mask_lists) = computed_mask_layers(
+            &MaskLists {
+                image: self.mask_image.as_deref(),
+                position: self.mask_position.as_deref(),
+                size: self.mask_size.as_deref(),
+                repeat: self.mask_repeat.as_deref(),
+                origin: self.mask_origin.as_deref(),
+                clip: self.mask_clip.as_deref(),
+                composite: self.mask_composite.as_deref(),
+                mode: self.mask_mode.as_deref(),
+            },
+            font_size,
+            own_line_height,
+            ctx,
+        );
         ComputedValues {
             color: self.color,
             color_modern: self.color_modern,
@@ -2516,12 +2714,12 @@ impl SpecifiedValues {
                     ctx,
                 ),
             },
-            border_radius: resolve_border_radius(
-                self.border_radius,
-                font_size,
-                own_line_height,
-                ctx,
-            ),
+            border_radius: {
+                let mut radius =
+                    resolve_border_radius(self.border_radius, font_size, own_line_height, ctx);
+                radius.shape = self.corner_shape.map(CornerShape::computed);
+                radius
+            },
             box_shadow: if self.box_shadow.is_empty() {
                 empty_computed_box_shadow_list()
             } else {
@@ -2623,6 +2821,40 @@ impl SpecifiedValues {
                 own_line_height,
                 ctx,
             ),
+            transform_box: self.transform_box,
+            // The image of a shape absolutizes as `mask-image` does, and the
+            // lengths of a basic shape and of `shape-margin` as other
+            // `<length-percentage>` values do.
+            shape_outside: match self.shape_outside {
+                ShapeOutside::Image(image) => ShapeOutside::Image(resolve_background_image(
+                    image,
+                    font_size,
+                    own_line_height,
+                    ctx,
+                )),
+                ShapeOutside::Shape { shape, reference } => ShapeOutside::Shape {
+                    shape: Box::new(crate::resolve::resolve_basic_shape(
+                        *shape,
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    )),
+                    reference,
+                },
+                other => other,
+            },
+            shape_margin: match crate::resolve::resolve_length_percentage(
+                self.shape_margin,
+                font_size,
+                own_line_height,
+                ctx,
+            ) {
+                crate::resolve::ComputedLengthPercentage::Px(v) => crate::Length::Px(v),
+                crate::resolve::ComputedLengthPercentage::Percent(p) => crate::Length::Percent(p),
+            },
+            shape_image_threshold: self.shape_image_threshold,
+            text_box_trim: self.text_box_trim,
+            text_box_edge: self.text_box_edge,
             // CSS Images Module Level 3 §5.2: this contains `<length-percentage>`, so absolutize
             // it like background_position using the same resolve_css_position function.
             object_position: resolve_css_position(
@@ -2730,6 +2962,7 @@ impl SpecifiedValues {
             // The computed value is the specified keyword (see Visibility docs); with no lengths,
             // no relative resolution is needed. Pass through this node's winner.
             visibility: self.visibility,
+            image_rendering: self.image_rendering,
             // The computed value is the specified value (see ZIndexValue docs); with no lengths,
             // no relative resolution is needed. Pass through this node's winner.
             z_index: self.z_index,
@@ -2937,14 +3170,13 @@ impl SpecifiedValues {
             contain: self.contain,
             container_type: self.container_type,
             will_change: self.will_change,
-            // CSS Masking Level 1 §7.1: `None` and `Url(String)` are computed-equivalent. As for
-            // background_image, phase 3 absolutizes font-relative parts of `<length-percentage>`
-            // in `Gradient(..)` but leaves percentages unchanged (see resolve_background_image
-            // docs).
-            mask_image: resolve_background_image(self.mask_image, font_size, own_line_height, ctx),
+            mask_layers,
+            mask_lists,
             // CSS Masking Level 1 §5.1: same shape as `mask_image` above
             // (`ClipPath` doc's scope note).
             clip_path: self.clip_path,
+            border_shape: self.border_shape,
+            initial_letter: self.initial_letter,
             // CSS Transforms Level 1 §4: its computed value is "as specified, but with lengths
             // made absolute". Absolutize only the length part of `<length-percentage>` in
             // translate(), translateX(), and translateY(); leave the percentage part as Percent.
@@ -2952,26 +3184,125 @@ impl SpecifiedValues {
             // resolve_css_position for background-position / object-position. Exclude the six
             // `<number>` slots of matrix() (already resolved) and the `<angle>` slots of rotate()
             // and skew() (the spec does not normalize angles; see `crate::property::Angle` docs).
-            transform: if self.transform.is_empty() {
-                crate::resolve::empty_computed_transform_list()
-            } else {
-                Arc::new(
-                    self.transform
-                        .iter()
-                        .map(|f| resolve_transform_function(*f, font_size, own_line_height, ctx))
-                        .collect(),
-                )
+            // CSS Transforms Level 2 §6: the transformation matrix multiplies, in order,
+            // translate, rotate, scale and then transform. The used list therefore starts with
+            // one function for each individual property that is not `none`, followed by the
+            // `transform` list; `ComputedValues::own_transform` gives back the list that
+            // `transform` alone computes to.
+            // CSS Motion Path 1 §4: the offset transform comes after `scale` and before
+            // `transform`; `ComputedTransformFunction::OffsetPath` marks where.
+            transform: {
+                let individual = [self.translate, self.rotate, self.scale];
+                let motion = self.offset_path != OffsetPath::None;
+                if self.transform.is_empty() && individual.iter().all(Option::is_none) && !motion {
+                    crate::resolve::empty_computed_transform_list()
+                } else {
+                    let resolve =
+                        |f| resolve_transform_function(f, font_size, own_line_height, ctx);
+                    Arc::new(
+                        individual
+                            .into_iter()
+                            .flatten()
+                            .map(resolve)
+                            .chain(motion.then_some(ComputedTransformFunction::OffsetPath))
+                            .chain(self.transform.iter().copied().map(resolve))
+                            .collect(),
+                    )
+                }
             },
+            offset_path: self.offset_path,
+            offset_distance: resolve_length_percentage_or_calc(
+                self.offset_distance,
+                font_size,
+                own_line_height,
+                ctx,
+            ),
+            offset_position: match self.offset_position {
+                OffsetPosition::Normal => ComputedOffsetPosition::Normal,
+                OffsetPosition::Auto => ComputedOffsetPosition::Auto,
+                OffsetPosition::Position(position) => ComputedOffsetPosition::Position(
+                    resolve_css_position(position, font_size, own_line_height, ctx),
+                ),
+            },
+            offset_anchor: match self.offset_anchor {
+                OffsetAnchor::Auto => ComputedOffsetAnchor::Auto,
+                OffsetAnchor::Position(position) => ComputedOffsetAnchor::Position(
+                    resolve_css_position(position, font_size, own_line_height, ctx),
+                ),
+            },
+            offset_rotate: self.offset_rotate,
+            translate: self
+                .translate
+                .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx)),
+            rotate: self
+                .rotate
+                .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx)),
+            scale: self
+                .scale
+                .map(|f| resolve_transform_function(f, font_size, own_line_height, ctx)),
             // CSS Filter Effects Level 1 §5: unlike transform above, its computed value is
             // plainly "as specified", so the spec requires no absolutization here (see the "Range
             // restriction is reject, not clamp" section of the FilterFunction docs for this same
             // "as specified" fact in another context). Pass through unchanged.
             filter: self.filter,
+            // As specified, like `filter` (Filter Effects 2 §3).
+            backdrop_filter: self.backdrop_filter,
             // The computed value is the specified keyword (see TableLayoutValue docs); no lengths
             // need resolution. Pass through this node's winner or the initial value used as its
             // non-inherited seed.
             table_layout: self.table_layout,
             text_overflow: self.text_overflow,
+            line_clamp: self.line_clamp,
+            webkit_box_orient: self.webkit_box_orient,
+            gap_rules: crate::computed::ComputedGapRules {
+                row_rule: resolve_gap_rule(
+                    gap_rule_width_basis(
+                        self.gap_rules.row_rule,
+                        self.gap_rules.lists.as_deref(),
+                        1,
+                    ),
+                    self.gap_rules.row_rule.style,
+                    font_size,
+                    own_line_height,
+                    self.gap_rules.width_is_computed[1],
+                    ctx,
+                ),
+                widths: [
+                    (self.column_rule, self.border_width_is_computed[4]),
+                    (self.gap_rules.row_rule, self.gap_rules.width_is_computed[1]),
+                ]
+                .map(|(rule, width_is_computed)| {
+                    resolve_gap_rule(
+                        Border {
+                            style: BorderStyle::Solid,
+                            ..rule
+                        },
+                        BorderStyle::Solid,
+                        font_size,
+                        own_line_height,
+                        width_is_computed,
+                        ctx,
+                    )
+                    .width
+                }),
+                column_break: self.gap_rules.column_break,
+                row_break: self.gap_rules.row_break,
+                insets: self.gap_rules.insets.map(|inset| {
+                    resolve_length_percentage_or_normal(inset, font_size, own_line_height, ctx)
+                }),
+                column_visibility: self.gap_rules.column_visibility,
+                row_visibility: self.gap_rules.row_visibility,
+                overlap: self.gap_rules.overlap,
+                lists: self.gap_rules.lists.as_deref().map(|lists| {
+                    Arc::new(resolve_gap_rule_lists(
+                        lists,
+                        self.gap_rules.width_is_computed,
+                        font_size,
+                        own_line_height,
+                        ctx,
+                    ))
+                }),
+            },
             // The computed value is the specified keyword (see BorderCollapseValue docs);
             // likewise, pass through this node's winner or the inherited parent value.
             border_collapse: self.border_collapse,
@@ -2997,27 +3328,14 @@ impl SpecifiedValues {
             text_group_align: self.text_group_align,
             column_span: self.column_span,
             aspect_ratio: self.aspect_ratio,
-            column_rule: {
-                let mut rule = resolve_border_with_width_provenance(
-                    self.column_rule,
-                    font_size,
-                    own_line_height,
-                    self.border_width_is_computed[4],
-                    ctx,
-                );
-                if ctx.border_width_device_scale.is_none() {
-                    // Preserve the output-neutral column-rule snap. Raster
-                    // contexts were already snapped to their device scale
-                    // by `resolve_border`.
-                    let width = rule.width.px();
-                    rule.width = ComputedLength(if width > 0.0 {
-                        width.floor().max(1.0)
-                    } else {
-                        0.0
-                    });
-                }
-                rule
-            },
+            column_rule: resolve_gap_rule(
+                gap_rule_width_basis(self.column_rule, self.gap_rules.lists.as_deref(), 0),
+                self.column_rule.style,
+                font_size,
+                own_line_height,
+                self.border_width_is_computed[4],
+                ctx,
+            ),
             column_width,
             column_height,
             column_wrap: self.column_wrap,
@@ -3215,20 +3533,6 @@ pub(crate) fn computed_background_layers(
             layer
         })
         .collect();
-    // A list outlives the layers made from it only when a node with another
-    // number of images would read it differently from the layers: not when it
-    // has one item per layer, one value throughout, or repeats evenly over
-    // the layers.
-    fn whole<T: Clone + PartialEq>(list: Option<&[T]>, count: usize) -> Option<Arc<[T]>> {
-        list.filter(|list| {
-            let len = list.len();
-            len != 0
-                && len != count
-                && !(len < count && count.is_multiple_of(len))
-                && list.windows(2).any(|pair| pair[0] != pair[1])
-        })
-        .map(Arc::from)
-    }
     let kept = ComputedBackgroundLists {
         position_x: whole(position_x.as_deref(), count),
         position_y: whole(position_y.as_deref(), count),
@@ -3241,6 +3545,123 @@ pub(crate) fn computed_background_layers(
     };
     let kept = (kept != ComputedBackgroundLists::default()).then(|| Arc::new(kept));
     let shared = initial_background_layers();
+    let layers = if *layers == *shared { shared } else { layers };
+    (layers, kept)
+}
+
+/// The whole of `list` when it outlives the `count` layers made from it: only
+/// when a node with another number of images would read it differently from
+/// the layers, not when it has one item per layer, one value throughout, or
+/// repeats evenly over the layers.
+fn whole<T: Clone + PartialEq>(list: Option<&[T]>, count: usize) -> Option<Arc<[T]>> {
+    list.filter(|list| {
+        let len = list.len();
+        len != 0
+            && len != count
+            && !(len < count && count.is_multiple_of(len))
+            && list.windows(2).any(|pair| pair[0] != pair[1])
+    })
+    .map(Arc::from)
+}
+
+/// Borrowed specified mask layer lists; `None` is a property's initial
+/// single-layer list.
+pub(crate) struct MaskLists<'a> {
+    pub(crate) image: Option<&'a [MaskImage]>,
+    pub(crate) position: Option<&'a [CssPosition]>,
+    pub(crate) size: Option<&'a [BackgroundSize]>,
+    pub(crate) repeat: Option<&'a [BackgroundRepeat]>,
+    pub(crate) origin: Option<&'a [MaskBox]>,
+    pub(crate) clip: Option<&'a [MaskBox]>,
+    pub(crate) composite: Option<&'a [MaskComposite]>,
+    pub(crate) mode: Option<&'a [MaskMode]>,
+}
+
+/// The computed mask layers of `lists` (CSS Masking 1 §7): one per
+/// `mask-image` item, every other list repeated from its start or cut to that
+/// number, as for background layers. The image, position, size and repeat of
+/// each layer are computed as a background layer's.
+pub(crate) fn computed_mask_layers(
+    lists: &MaskLists<'_>,
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> (Arc<[ComputedMaskLayer]>, Option<Arc<ComputedMaskLists>>) {
+    if lists.image.is_none()
+        && lists.position.is_none()
+        && lists.size.is_none()
+        && lists.repeat.is_none()
+        && lists.origin.is_none()
+        && lists.clip.is_none()
+        && lists.composite.is_none()
+        && lists.mode.is_none()
+    {
+        return (initial_mask_layers(), None);
+    }
+    let axis = |pick: fn(&CssPosition) -> CssPositionOffset| {
+        lists
+            .position
+            .map(|list| list.iter().map(pick).collect::<Vec<_>>())
+    };
+    let position_x = axis(|position| position.horizontal);
+    let position_y = axis(|position| position.vertical);
+    let (backgrounds, background_lists) = computed_background_layers(
+        &BackgroundLists {
+            image: lists.image,
+            position_x: position_x.as_deref(),
+            position_y: position_y.as_deref(),
+            size: lists.size,
+            repeat: lists.repeat,
+            attachment: None,
+            origin: None,
+            clip: None,
+            blend_mode: None,
+        },
+        font_size,
+        own_line_height,
+        ctx,
+    );
+    let initial = ComputedMaskLayer::initial();
+    fn item<T: Copy>(list: Option<&[T]>, index: usize, fallback: T) -> T {
+        match list {
+            Some(list) if !list.is_empty() => list[index % list.len()],
+            _ => fallback,
+        }
+    }
+    let layers: Arc<[ComputedMaskLayer]> = backgrounds
+        .iter()
+        .enumerate()
+        .map(|(index, background)| {
+            let mut layer = initial.clone();
+            layer.image = background.image.clone();
+            layer.position = background.position;
+            layer.size = background.size.clone();
+            layer.repeat = background.repeat;
+            layer.origin = item(lists.origin, index, initial.origin);
+            layer.clip = item(lists.clip, index, initial.clip);
+            layer.composite = item(lists.composite, index, initial.composite);
+            layer.mode = item(lists.mode, index, initial.mode);
+            layer
+        })
+        .collect();
+    let count = layers.len();
+    let position = lists.position.map(|list| {
+        list.iter()
+            .map(|position| resolve_css_position(*position, font_size, own_line_height, ctx))
+            .collect::<Vec<_>>()
+    });
+    let background_lists = background_lists.as_deref();
+    let kept = ComputedMaskLists {
+        position: whole(position.as_deref(), count),
+        size: background_lists.and_then(|lists| lists.size.clone()),
+        repeat: background_lists.and_then(|lists| lists.repeat.clone()),
+        origin: whole(lists.origin, count),
+        clip: whole(lists.clip, count),
+        composite: whole(lists.composite, count),
+        mode: whole(lists.mode, count),
+    };
+    let kept = (kept != ComputedMaskLists::default()).then(|| Arc::new(kept));
+    let shared = initial_mask_layers();
     let layers = if *layers == *shared { shared } else { layers };
     (layers, kept)
 }
@@ -3290,4 +3711,100 @@ pub(crate) fn orthogonal_multicol_root(
         && writing_mode.is_vertical()
         && !matches!(display, DisplayValue::Contents | DisplayValue::None)
         && !is_table_box(display)
+}
+
+/// The computed gap rule value lists: their widths absolutized and snapped
+/// like the single `column-rule-width`, and their styles and colors as
+/// specified.
+fn resolve_gap_rule_lists(
+    lists: &crate::property::GapRuleLists,
+    width_is_computed: [bool; 2],
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> crate::computed::ComputedGapRuleLists {
+    use crate::property::GapRuleListItem;
+    let width = |width: Length, computed: bool| {
+        let px = crate::resolve::resolve_border_width_with_provenance(
+            width,
+            font_size,
+            own_line_height,
+            computed,
+            ctx,
+        )
+        .px();
+        if ctx.border_width_device_scale.is_none() && px > 0.0 {
+            px.floor().max(1.0)
+        } else {
+            px
+        }
+    };
+    let widths = std::array::from_fn(|axis| {
+        lists.widths[axis].as_ref().map(|list| {
+            list.iter()
+                .map(|item| GapRuleListItem {
+                    repeat: item.repeat,
+                    values: item
+                        .values
+                        .iter()
+                        .map(|&value| width(value, width_is_computed[axis]))
+                        .collect(),
+                })
+                .collect()
+        })
+    });
+    crate::computed::ComputedGapRuleLists {
+        widths,
+        styles: lists.styles.clone(),
+        colors: lists.colors.clone(),
+    }
+}
+
+/// A column or row rule computed from `basis`, keeping `style` as
+/// specified. Outside raster contexts, which `resolve_border` already
+/// snapped to their device scale, a nonzero width is floored to whole
+/// pixels, at least one.
+fn resolve_gap_rule(
+    basis: Border,
+    style: BorderStyle,
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    width_is_computed: bool,
+    ctx: &ResolveContext,
+) -> crate::ComputedBorder {
+    let mut rule = resolve_border_with_width_provenance(
+        basis,
+        font_size,
+        own_line_height,
+        width_is_computed,
+        ctx,
+    );
+    rule.style = style;
+    if ctx.border_width_device_scale.is_none() {
+        let width = rule.width.px();
+        rule.width = ComputedLength(if width > 0.0 {
+            width.floor().max(1.0)
+        } else {
+            0.0
+        });
+    }
+    rule
+}
+
+/// The rule of axis `axis` (0 for columns, 1 for rows) whose width is
+/// computed: with a list of styles, each gap's style decides whether its
+/// rule shows, so the single width is not zeroed by the first style alone.
+fn gap_rule_width_basis(
+    rule: Border,
+    lists: Option<&crate::property::GapRuleLists>,
+    axis: usize,
+) -> Border {
+    if lists.is_some_and(|lists| lists.styles[axis].is_some()) {
+        Border {
+            style: BorderStyle::Solid,
+            ..rule
+        }
+    } else {
+        rule
+    }
 }

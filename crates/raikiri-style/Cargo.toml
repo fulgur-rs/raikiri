@@ -11,6 +11,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+rendering-diagnostics = []
 # Optional thread-local counters used by the external lookup benchmark.
 custom-property-diagnostics = []
 # Optional work counters for named grid-area parsing.

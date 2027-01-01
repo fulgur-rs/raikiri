@@ -4,16 +4,18 @@
 //! value fresh across however many raw reads/writes one logical operation
 //! needs.
 //!
-//! `ureq` 3.4.2's own timeout accounting (`Global`/`Connect`/etc.) is
-//! correctly based on an absolute deadline, recomputed each time a new
-//! logical operation starts (the TLS handshake; each logical read of the
-//! response). But its rustls integration snapshots that computed value
-//! once per operation and reuses it, unchanged, for every raw socket
-//! read/write `rustls`'s own internal retry loop performs to service that
-//! one operation — so a server that keeps a slow trickle of bytes arriving
-//! inside that frozen window can hold the operation open far past the
-//! configured deadline, on any part of the exchange, not only the
-//! handshake.
+//! `ureq`'s own timeout accounting (`Global`/`Connect`/etc.) is based on an
+//! absolute deadline, recomputed each time a new logical operation starts
+//! (the TLS handshake; each logical read of the response). Before 3.5 its
+//! rustls integration snapshotted that value once per operation and reused
+//! it, unchanged, for every raw socket read/write `rustls`'s own internal
+//! retry loop performs to service that one operation — so a server that
+//! keeps a slow trickle of bytes arriving inside that frozen window could
+//! hold the operation open far past the configured deadline. Later
+//! versions recompute the time left on each raw read/write themselves; this
+//! transport keeps that guarantee in the one place this crate controls, so
+//! it does not rest on `ureq`'s internals, and it also bounds each
+//! per-address connect attempt by the connect deadline.
 //!
 //! This transport closes that gap without touching `ureq` or `rustls`
 //! internals: it watches the `NextTimeout` value `ureq` passes to each raw
@@ -247,6 +249,8 @@ impl Transport for DeadlineTcpTransport {
     }
 
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), Error> {
+        // This transport performs the write, so it applies the per-write cap.
+        let timeout = timeout.for_write();
         let remaining = self.remaining(timeout)?;
         if self.applied_write_timeout != remaining {
             self.stream.set_write_timeout(remaining)?;
@@ -267,6 +271,8 @@ impl Transport for DeadlineTcpTransport {
     }
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, Error> {
+        // This transport performs the read, so it applies the per-read cap.
+        let timeout = timeout.for_read();
         let remaining = self.remaining(timeout)?;
         if self.applied_read_timeout != remaining {
             self.stream.set_read_timeout(remaining)?;

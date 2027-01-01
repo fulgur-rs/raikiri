@@ -1,5 +1,7 @@
 //! CSSOM serialization of computed values, keyed by property name.
 
+mod gap_rules;
+
 use cssparser::ToCss as _;
 
 use crate::computed::ComputedValues;
@@ -79,7 +81,14 @@ pub enum ComputedProperty {
     LetterSpacing,
     WordSpacing,
     ColumnSpan,
+    InitialLetter,
     AspectRatio,
+    TransformBox,
+    TextBoxTrim,
+    TextBoxEdge,
+    TextBox,
+    /// A gap decoration property (CSS Gaps 1), by its canonical name.
+    GapRule(&'static str),
 }
 
 impl ComputedProperty {
@@ -146,7 +155,12 @@ impl ComputedProperty {
         Self::LetterSpacing,
         Self::WordSpacing,
         Self::ColumnSpan,
+        Self::InitialLetter,
         Self::AspectRatio,
+        Self::TransformBox,
+        Self::TextBoxTrim,
+        Self::TextBoxEdge,
+        Self::TextBox,
     ];
 
     /// Looks up a property by name, ASCII case-insensitively. Legacy aliases
@@ -217,8 +231,13 @@ impl ComputedProperty {
             "letter-spacing" => Self::LetterSpacing,
             "word-spacing" => Self::WordSpacing,
             "column-span" => Self::ColumnSpan,
+            "initial-letter" => Self::InitialLetter,
             "aspect-ratio" => Self::AspectRatio,
-            _ => return None,
+            "transform-box" => Self::TransformBox,
+            "text-box-trim" => Self::TextBoxTrim,
+            "text-box-edge" => Self::TextBoxEdge,
+            "text-box" => Self::TextBox,
+            _ => return gap_rules::canonical_name(name).map(Self::GapRule),
         })
     }
 
@@ -228,7 +247,20 @@ impl ComputedProperty {
     ///
     pub fn serialize(self, computed: &ComputedValues) -> Option<String> {
         let value = match self {
+            ComputedProperty::GapRule(name) => return Some(gap_rules::serialize(name, computed)),
             ComputedProperty::Direction => computed.direction.as_css_str(),
+            ComputedProperty::TransformBox => computed.transform_box.as_css_str(),
+            ComputedProperty::TextBoxTrim => computed.text_box_trim.as_css_str(),
+            ComputedProperty::TextBoxEdge => return Some(computed.text_box_edge.to_css_string()),
+            ComputedProperty::TextBox => {
+                return Some(
+                    crate::property::TextBoxShorthand {
+                        trim: computed.text_box_trim,
+                        edge: computed.text_box_edge,
+                    }
+                    .to_css_string(),
+                );
+            }
             ComputedProperty::Font => return serialize_font_shorthand(computed),
             ComputedProperty::FontKerning => computed.font_kerning.as_css_str(),
             ComputedProperty::FontVariantCaps => computed.font_variant_caps.as_css_str(),
@@ -351,6 +383,9 @@ impl ComputedProperty {
             }
             ComputedProperty::TextSpacingTrim => computed.text_spacing_trim.as_css_str(),
             ComputedProperty::ColumnSpan => computed.column_span.as_css_str(),
+            ComputedProperty::InitialLetter => {
+                return Some(computed.initial_letter.to_css_string());
+            }
             ComputedProperty::AspectRatio => {
                 return serialize_value(&PropertyValue::AspectRatio(computed.aspect_ratio));
             }

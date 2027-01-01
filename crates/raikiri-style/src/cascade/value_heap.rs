@@ -18,14 +18,14 @@ use smol_str::SmolStr;
 
 use crate::ComputedValues;
 use crate::computed::{
-    ComputedBackgroundLayer, ComputedBackgroundLists, CustomPropertyEnvironment,
-    initial_background_layers,
+    ComputedBackgroundLayer, ComputedBackgroundLists, ComputedGapRuleLists, ComputedMaskLayer,
+    ComputedMaskLists, CustomPropertyEnvironment, initial_background_layers, initial_mask_layers,
 };
 use crate::property::{
-    BackgroundImage, BasicShape, ClipPath, ContentComponent, ContentList, CounterStyle,
-    FilterFunction, FontFeatureSettings, FontLanguageOverride, FontPaletteValue,
-    FontVariationSettings, Gradient, GridLineValue, GridTemplateAreasValue, HyphenateCharacter,
-    ListStyleType, PositionValue, TextEmphasisStyle,
+    BackgroundImage, BasicShape, BorderShape, BorderShapes, ClipPath, ContentComponent,
+    ContentList, CounterStyle, FilterFunction, FontFeatureSettings, FontLanguageOverride,
+    FontPaletteValue, FontVariationSettings, Gradient, GridLineValue, GridTemplateAreasValue,
+    HyphenateCharacter, ListStyleType, OffsetPath, PositionValue, ShapeOutside, TextEmphasisStyle,
 };
 use crate::resolve::{ComputedGridTemplateTracks, ComputedGridTrackListComponent};
 
@@ -190,6 +190,7 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         background_lists,
         border_image,
         object_fit: _,
+        image_rendering: _,
         object_position: _,
         opacity: _,
         isolation: _,
@@ -198,14 +199,35 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         contain: _,
         container_type: _,
         will_change: _,
-        mask_image,
+        mask_layers,
+        mask_lists,
         clip_path,
+        border_shape,
+        initial_letter: _,
         transform,
+        translate: _,
+        rotate: _,
+        scale: _,
         transform_origin: _,
         transform_origin_z: _,
+        transform_box: _,
+        shape_outside,
+        shape_margin: _,
+        shape_image_threshold: _,
+        text_box_trim: _,
+        text_box_edge: _,
+        offset_path,
+        offset_distance: _,
+        offset_position: _,
+        offset_anchor: _,
+        offset_rotate: _,
         filter,
+        backdrop_filter,
         table_layout: _,
         text_overflow: _,
+        line_clamp: _,
+        webkit_box_orient: _,
+        gap_rules,
         border_collapse: _,
         border_spacing: _,
         caption_side: _,
@@ -265,10 +287,48 @@ pub(crate) fn own_heap_bytes(values: &ComputedValues, parent: &ComputedValues) -
         + background_layers_heap(background_layers, &parent.background_layers)
         + background_lists_heap(background_lists, &parent.background_lists)
         + image(&border_image.source, &parent.border_image.source)
-        + image(mask_image, &parent.mask_image)
+        + mask_layers_heap(mask_layers, &parent.mask_layers)
+        + mask_lists_heap(mask_lists, &parent.mask_lists)
         + clip_path_heap(clip_path)
+        + border_shape_heap(border_shape)
+        + shape_outside_heap(shape_outside)
+        + offset_path_heap(offset_path)
         + list(transform, &parent.transform, |_| 0)
-        + list(filter, &parent.filter, |filter| match filter { FilterFunction::Url(url) => url.capacity() as u64, _ => 0 })
+        + list(filter, &parent.filter, filter_heap)
+        + list(backdrop_filter, &parent.backdrop_filter, filter_heap)
+        + gap_rule_lists_heap(gap_rules.lists.as_ref(), parent.gap_rules.lists.as_ref())
+}
+
+/// The heap of gap rule value lists not shared with the parent: the lists
+/// and the values of their items.
+fn gap_rule_lists_heap(
+    value: Option<&Arc<ComputedGapRuleLists>>,
+    parent: Option<&Arc<ComputedGapRuleLists>>,
+) -> u64 {
+    fn items<T>(list: &Option<crate::property::GapRuleValueList<T>>) -> u64 {
+        list.as_deref().map_or(0, |list| {
+            slice_heap(list, |item| {
+                (item.values.capacity() * size_of::<T>()) as u64
+            })
+        })
+    }
+    match value {
+        Some(value) if !parent.is_some_and(|parent| Arc::ptr_eq(value, parent)) => {
+            size_of::<ComputedGapRuleLists>() as u64
+                + value.widths.iter().map(items).sum::<u64>()
+                + value.styles.iter().map(items).sum::<u64>()
+                + value.colors.iter().map(items).sum::<u64>()
+        }
+        _ => 0,
+    }
+}
+
+/// The heap of one filter function: the text of a `url()`.
+fn filter_heap(filter: &FilterFunction) -> u64 {
+    match filter {
+        FilterFunction::Url(url) => url.capacity() as u64,
+        _ => 0,
+    }
 }
 
 /// The heap of a string, which a short one keeps inline.
@@ -345,22 +405,16 @@ fn content_component(component: &ContentComponent) -> u64 {
             str_heap(name) + fallback.as_ref().map_or(0, str_heap)
         }
         ContentComponent::TargetCounter { url, name, style } => {
-            url.capacity() as u64 + str_heap(name) + counter_style(style)
+            url.heap_bytes() + str_heap(name) + counter_style(style)
         }
         ContentComponent::TargetCounters {
             url,
             name,
             separator,
             style,
-        } => {
-            url.capacity() as u64
-                + str_heap(name)
-                + separator.capacity() as u64
-                + counter_style(style)
-        }
-        ContentComponent::TargetText { url, .. } | ContentComponent::Image { url, .. } => {
-            url.capacity() as u64
-        }
+        } => url.heap_bytes() + str_heap(name) + separator.capacity() as u64 + counter_style(style),
+        ContentComponent::TargetText { url, .. } => url.heap_bytes(),
+        ContentComponent::Image { url, .. } => url.capacity() as u64,
         _ => 0,
     }
 }
@@ -375,6 +429,51 @@ fn background_layers_heap(
         return 0;
     }
     slice_heap(value, |layer| image(&layer.image, &BackgroundImage::None))
+}
+
+/// The heap of a node's mask layer list, unless it is the parent's list or
+/// the shared initial one: the list itself and each layer's image.
+fn mask_layers_heap(value: &Arc<[ComputedMaskLayer]>, parent: &Arc<[ComputedMaskLayer]>) -> u64 {
+    if Arc::ptr_eq(value, parent) || Arc::ptr_eq(value, &initial_mask_layers()) {
+        return 0;
+    }
+    slice_heap(value, |layer| image(&layer.image, &BackgroundImage::None))
+}
+
+/// The heap of the mask lists a node keeps whole, unless they are the
+/// parent's: the lists hold no heap beyond their items.
+fn mask_lists_heap(
+    value: &Option<Arc<ComputedMaskLists>>,
+    parent: &Option<Arc<ComputedMaskLists>>,
+) -> u64 {
+    let Some(lists) = value else { return 0 };
+    if parent
+        .as_ref()
+        .is_some_and(|parent| Arc::ptr_eq(lists, parent))
+    {
+        return 0;
+    }
+    let ComputedMaskLists {
+        position,
+        size,
+        repeat,
+        origin,
+        clip,
+        composite,
+        mode,
+    } = &**lists;
+    fn kept<T>(list: &Option<Arc<[T]>>) -> u64 {
+        list.as_deref()
+            .map_or(0, |items| std::mem::size_of_val(items) as u64)
+    }
+    size_of::<ComputedMaskLists>() as u64
+        + kept(position)
+        + kept(size)
+        + kept(repeat)
+        + kept(origin)
+        + kept(clip)
+        + kept(composite)
+        + kept(mode)
 }
 
 /// The heap of the background lists a node keeps whole, unless they are the
@@ -505,16 +604,48 @@ fn areas(value: &GridTemplateAreasValue, parent: &GridTemplateAreasValue) -> u64
 fn clip_path_heap(value: &ClipPath) -> u64 {
     match value {
         ClipPath::Url(url) => url.capacity() as u64,
-        ClipPath::BasicShape { shape, .. } => {
-            size_of::<BasicShape>() as u64
-                + match &**shape {
-                    BasicShape::Polygon(polygon) => vec_heap(&polygon.points, |_| 0),
-                    BasicShape::Path(path) => path.path.capacity() as u64,
-                    _ => 0,
-                }
-        }
+        ClipPath::BasicShape { shape, .. } => basic_shape_heap(shape),
         _ => 0,
     }
+}
+
+/// `border-shape` is not inherited either; its shapes sit in one box.
+fn border_shape_heap(value: &BorderShape) -> u64 {
+    let BorderShape::Shapes(shapes) = value else {
+        return 0;
+    };
+    let shape = |shape: &BasicShape| basic_shape_heap(shape) - size_of::<BasicShape>() as u64;
+    size_of::<BorderShapes>() as u64
+        + shape(&shapes.outer.shape)
+        + shapes.inner.as_ref().map_or(0, |inner| shape(&inner.shape))
+}
+
+/// `shape-outside` is not inherited, and the node holds its own copy.
+fn shape_outside_heap(value: &ShapeOutside) -> u64 {
+    match value {
+        ShapeOutside::Shape { shape, .. } => basic_shape_heap(shape),
+        ShapeOutside::Image(source) => image(source, &BackgroundImage::None),
+        _ => 0,
+    }
+}
+
+/// `offset-path` is not inherited either.
+fn offset_path_heap(value: &OffsetPath) -> u64 {
+    match value {
+        OffsetPath::Url { url, .. } => url.capacity() as u64,
+        OffsetPath::Shape { shape, .. } => basic_shape_heap(shape),
+        _ => 0,
+    }
+}
+
+/// The heap a boxed `<basic-shape>` holds.
+fn basic_shape_heap(shape: &BasicShape) -> u64 {
+    size_of::<BasicShape>() as u64
+        + match shape {
+            BasicShape::Polygon(polygon) => vec_heap(&polygon.points, |_| 0),
+            BasicShape::Path(path) => path.path.capacity() as u64,
+            _ => 0,
+        }
 }
 
 fn environment(

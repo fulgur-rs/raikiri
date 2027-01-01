@@ -37,9 +37,9 @@ use shodo::font::FontCollection;
 use shodo::geometry::WritingMode;
 use shodo::limits::Limits;
 use shodo::node::{InlineEdges, NodeId, OutOfFlowKind, TextSource};
-use shodo::style::LineOptions;
+use shodo::style::{LineOptions, ParagraphStyle};
 use shodo::{LayoutContext, Paragraph, ParagraphBuilder};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// Tags of replaced elements the inline engine sizes as atomic inlines.
@@ -58,7 +58,7 @@ pub(crate) const REPLACED_BOX_TAGS: &[&str] = &[
 /// A paragraph's projection: the paragraph `P` together with the block's
 /// line options and the boxes around it.
 #[derive(Debug)]
-pub(crate) struct Projected<P> {
+pub(crate) struct Projected<P, B = P> {
     /// The paragraph: shaped in a [`ProjectedIfc`], not yet in a
     /// [`ProjectedBuilder`].
     pub(crate) paragraph: P,
@@ -67,7 +67,10 @@ pub(crate) struct Projected<P> {
     /// The paragraphs its intrinsic widths are measured from when block-level
     /// `::before` or `::after` boxes break its lines: see
     /// [`BlockIntrinsics`].
-    pub(crate) block_intrinsics: Option<Box<BlockIntrinsics<P>>>,
+    pub(crate) block_intrinsics: Option<Box<BlockIntrinsics<B>>>,
+    /// The letter this paragraph took out of its lines for the float of
+    /// its floated `::first-letter`, which projects it in turn.
+    pub(crate) floated_letter: Option<super::first_letter::FloatedLetter>,
 }
 
 /// The paragraphs a paragraph with block-level `::before` and `::after`
@@ -150,6 +153,8 @@ pub(crate) struct ProjectedMeta {
     pub(crate) fixed: bool,
     /// The root's lines end in an ellipsis where they overflow it.
     pub(crate) ellipsis: bool,
+    /// The root's `line-clamp`.
+    pub(crate) line_clamp: raikiri_style::property::LineClamp,
     /// The root's text does not wrap (`text-wrap-mode: nowrap`). It decides
     /// for lines without recorded content.
     pub(crate) nowrap: bool,
@@ -178,8 +183,18 @@ pub(super) fn styled(
     node: usize,
     fonts: &FontCollection,
 ) -> Result<shodo::style::InlineStyle, IfcError> {
+    styled_with_language(doc, cv, node, fonts, language_of(doc, node))
+}
+
+fn styled_with_language(
+    doc: &Document,
+    cv: &ComputedValues,
+    node: usize,
+    fonts: &FontCollection,
+    language: Option<String>,
+) -> Result<shodo::style::InlineStyle, IfcError> {
     let mut inline = style::inline_style(cv, node, fonts)?;
-    inline.lang = language_of(doc, node);
+    inline.lang = language;
     style::resolve_auto_emphasis_position(cv, &mut inline);
     if doc.nodes[node].under_vertical_writing {
         inline.text_autospace = shodo::style::TextAutospace::NoAutospace;
@@ -213,14 +228,18 @@ pub(super) fn anonymous_table_style(
     ))
 }
 
-/// The effective `lang` of `node`: the nearest ancestor-or-self `lang`
-/// attribute, trimmed and lowercased. An empty value means "unknown" and stops
-/// inheritance.
+/// The content language of `node` as raikiri-style resolves it for
+/// `:lang()` (`lang` and `xml:lang`, see
+/// [`raikiri_style::cascade::content_language`]), trimmed and lowercased for
+/// shaping. Only this text form differs from what `:lang()` reads, where a
+/// tag with surrounding spaces is ill-formed and matches nothing. `None`
+/// when the language is unknown.
 pub(crate) fn language_of(doc: &Document, node: usize) -> Option<String> {
-    let value = doc
-        .inclusive_ancestors(node)
-        .find_map(|id| doc.get_node(id).and_then(|n| n.attribute("lang")))?
-        .trim();
+    #[cfg(test)]
+    crate::layout::test_support::IFC_LANGUAGE_LOOKUPS.with(|count| count.set(count.get() + 1));
+    let lang =
+        raikiri_style::cascade::content_language(doc, raikiri_style::StyleNodeId::new(node as u64));
+    let value = lang.trim();
     (!value.is_empty()).then(|| value.to_ascii_lowercase())
 }
 
@@ -382,14 +401,18 @@ pub(super) struct GeneratedImages {
     /// The atomic inline boxes of `inline-block` `::before` and `::after`
     /// boxes with content in the paragraph, not yet among its boxes.
     atomic_boxes: Vec<usize>,
+    /// The boxes of absolutely positioned or fixed `::before` and `::after`
+    /// boxes in the paragraph, not yet among its boxes.
+    out_of_flow: Vec<usize>,
     /// The pseudo-element being pushed is a ruby base or annotation whose
     /// own box is the ruby box around the paragraph, so it opens no inline
     /// box in it.
     pub(super) ruby_part: bool,
 }
 
-/// Put the floats of floated `::before` and `::after` boxes that
-/// [`push_generated`] took into the paragraph among its boxes.
+/// Put the floats of floated `::before` and `::after` boxes, and the boxes
+/// of atomic and out-of-flow ones, that [`push_generated`] took into the
+/// paragraph among its boxes.
 fn take_generated_floats(images: &mut GeneratedImages, boxes: &mut Vec<IfcBox>) {
     boxes.extend(images.floats.drain(..).map(|node| IfcBox {
         node,
@@ -398,6 +421,10 @@ fn take_generated_floats(images: &mut GeneratedImages, boxes: &mut Vec<IfcBox>) 
     boxes.extend(images.atomic_boxes.drain(..).map(|node| IfcBox {
         node,
         kind: IfcBoxKind::Atomic,
+    }));
+    boxes.extend(images.out_of_flow.drain(..).map(|node| IfcBox {
+        node,
+        kind: IfcBoxKind::OutOfFlow,
     }));
 }
 
@@ -424,9 +451,10 @@ fn image_atomic_size(
 /// block box between the lines, marked by a start and an end token around its
 /// content (see [`super::generated_blocks`]); even an empty one keeps its
 /// height and edges. The float of a floated pseudo-element of a block
-/// container is a float of the paragraph (see [`take_generated_floats`]);
-/// other floated and out-of-flow pseudo-elements are not part of the
-/// paragraph, and the painter draws them as overlays.
+/// container is a float of the paragraph, and the box of an out-of-flow one
+/// an out-of-flow box of it (see [`take_generated_floats`]); other floated
+/// and out-of-flow pseudo-elements are not part of the paragraph, and the
+/// painter draws them as overlays.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_generated(
     builder: &mut ParagraphBuilder,
@@ -449,13 +477,24 @@ pub(super) fn push_generated(
     let item = doc.nodes[element].display().is_flex_or_grid_container() || images.float_box;
     // The paragraph of a block container that lays out lines holds the
     // float of its floated `::before` or `::after` as a float of its own.
+    // It holds the box of an absolutely positioned or fixed one as an
+    // out-of-flow box of its own, whose static position is where the
+    // pseudo-element would be on the lines (CSS 2.1 §10.3.7).
     if !item && let Some(float) = doc.generated_float(element, pseudo) {
-        builder.push_out_of_flow(NodeId(float as u64), OutOfFlowKind::Float);
-        images.floats.push(float);
+        if crate::generated_content::is_generated_out_of_flow(cascade, element, pseudo) {
+            builder.push_out_of_flow(NodeId(float as u64), OutOfFlowKind::Absolute);
+            images.out_of_flow.push(float);
+        } else {
+            builder.push_out_of_flow(NodeId(float as u64), OutOfFlowKind::Float);
+            images.floats.push(float);
+        }
         return Ok(());
     }
+    // The paragraph of the layout-only box of an out-of-flow pseudo-element
+    // holds the pseudo-element as its block-level box.
     if !(if item {
         crate::generated_content::is_generated_item(cascade, element, pseudo)
+            || crate::generated_content::is_generated_out_of_flow(cascade, element, pseudo)
     } else {
         is_in_flow_generated_text(cascade, element, pseudo)
     }) {
@@ -538,6 +577,10 @@ pub(super) fn push_generated(
     {
         Some(end) => {
             let (mut options, indent) = style::line_options(cv, element, fonts)?;
+            if !item {
+                options.text_box_trim =
+                    super::text_box_trim::generated_block_trim(doc, cascade, element, pseudo, cv);
+            }
             let rtl = cv.direction == Direction::Rtl;
             if rtl != images.rtl {
                 super::generated_blocks::align_physically(&mut options, rtl);
@@ -669,6 +712,22 @@ pub(super) fn push_generated(
     } else {
         None
     };
+    // A block-level box of the paragraph itself has the first line when it
+    // comes first and its content makes a line.
+    let block_first_values = if inline_level || block.is_none() {
+        None
+    } else {
+        first_letter.first_line.as_ref().and_then(|first_line| {
+            first_line.generated_block(cascade, element, pseudo, &text, has_images)
+        })
+    };
+    let mut block_first = match block_first_values {
+        Some(values) => {
+            let style = styled(doc, cascade, &values, element, fonts)?;
+            Some((values, style))
+        }
+        None => None,
+    };
     if let Some(block) = &block {
         // As in Chromium, a block-level box with no letter in it, empty or
         // only white space, takes the first formatted line, which then holds
@@ -683,8 +742,14 @@ pub(super) fn push_generated(
             first_letter.start_block();
         }
         // The lines of the box are its own: they take its strut (CSS 2.1
-        // §10.8.1), not the paragraph's, up to its end token.
-        builder.push_block_in_inline_with_strut(NodeId(block.start), &inline_style);
+        // §10.8.1), not the paragraph's, up to its end token. When the box
+        // comes first and its content makes a line, that line is the
+        // paragraph's first, with the box's values on its `::first-line`.
+        builder.push_block_with_lines(
+            NodeId(block.start),
+            &inline_style,
+            block_first.as_ref().map(|(_, style)| style),
+        );
         images.blocks.push(block.clone());
     }
     // A box whose content is measured apart keeps only its tokens here. Its
@@ -694,7 +759,9 @@ pub(super) fn push_generated(
         && block.content_apart
         && let Some((limits, contents)) = images.block_contents.as_mut()
     {
-        let paragraph_style = style::paragraph_style(cv, element, inline_style.clone())?;
+        let mut paragraph_style = style::paragraph_style(cv, element, inline_style.clone())?;
+        // Measured apart, the box's first line is the first line there.
+        paragraph_style.first_line = block_first.as_ref().map(|(_, style)| style.clone());
         let mut paragraph = ParagraphBuilder::new(&paragraph_style, limits);
         let mut has_images = false;
         // The paragraph has already taken the same content, so it fails here
@@ -739,9 +806,6 @@ pub(super) fn push_generated(
     // engine decides whether those edges make a line in the document's mode.
     let open_inline = !images.ruby_part && (!empty || (!atomic && has_edges));
     if open_inline {
-        if let Some(first_line) = first_letter.first_line.as_mut() {
-            first_line.note_margins(id.0 as usize, &edges, &edge_percents, comparison.as_ref());
-        }
         let first_line = if pseudo == PseudoElem::Marker {
             None
         } else if inline_level {
@@ -750,32 +814,52 @@ pub(super) fn push_generated(
                 .as_ref()
                 .and_then(|first_line| first_line.generated(doc, cascade, element, pseudo))
         } else {
-            // A block-level box of the paragraph itself has the first line
-            // when it comes first and its content makes a line.
-            first_letter.first_line.as_ref().and_then(|first_line| {
-                first_line.generated_block(cascade, element, pseudo, &text, has_images)
-            })
+            None
         };
+        // An inline box's lengths relative to its font, such as `em` edges,
+        // follow its font on the first line. A box without edges has none
+        // there either, and edges with comparison functions keep their
+        // ordinary values, since their resolver is built from those.
+        let first_edges = match &first_line {
+            Some(values)
+                if pseudo != PseudoElem::Marker
+                    && cv.display != DisplayValue::Contents
+                    && comparison.is_none() =>
+            {
+                Some(style::inline_edges(values, id.0 as usize, fonts)?.0)
+            }
+            _ => None,
+        };
+        if let Some(first_line) = first_letter.first_line.as_mut() {
+            let noted = first_edges.as_ref().unwrap_or(&edges);
+            first_line.note_margins(id.0 as usize, noted, &edge_percents, comparison.as_ref());
+        }
         match first_line {
-            Some(values) if inline_level => {
+            Some(values) => {
                 let first_style = styled(doc, cascade, &values, element, fonts)?;
                 if let Some(first_line) = first_letter.first_line.as_mut() {
                     first_line.note_generated(id.0 as usize, values);
                 }
-                builder.open_inline_with_first_line(id, &inline_style, &first_style, edges)
+                builder.open_inline_with_first_line(id, &inline_style, &first_style, edges);
             }
-            Some(values) => {
-                // The line of a block box starts after its start token, so
-                // shodo has no first line to style: only its paint takes the
-                // values, and only for the text, not the box around it.
-                if let Some(first_line) = first_letter.first_line.as_mut() {
-                    first_line.note_generated_block_text(cascade, id.0 as usize, values);
+            None => match block_first.take() {
+                Some((values, first_style)) => {
+                    // Only the text of the box is on the `::first-line`, not
+                    // the box around it.
+                    if let Some(first_line) = first_letter.first_line.as_mut() {
+                        first_line.note_generated_block_text(cascade, id.0 as usize, values);
+                    }
+                    builder.open_inline_with_first_line(id, &inline_style, &first_style, edges);
                 }
-                builder.open_inline(id, &inline_style, edges)
-            }
-            None => builder.open_inline(id, &inline_style, edges),
+                None => {
+                    builder.open_inline(id, &inline_style, edges);
+                }
+            },
         }
-        .set_inline_edge_percents(edge_percents);
+        if let Some(first_edges) = first_edges.filter(|first| *first != edges) {
+            builder.set_first_line_edges(first_edges);
+        }
+        builder.set_inline_edge_percents(edge_percents);
         if let Some(comparison) = &comparison {
             builder.set_inline_edge_resolver(comparison.resolver());
         }
@@ -1013,7 +1097,23 @@ enum Step {
     /// The `::after` of an element, after its content.
     After(usize),
     Before(usize),
+    /// The letter of a floated `::first-letter`, in the paragraph of its
+    /// float.
+    FirstLetter,
     Close,
+}
+
+impl<P, B> Projected<P, B> {
+    // Reuse is limited to whole paragraphs without separate block content.
+    pub(super) fn with_paragraph(self, paragraph: Paragraph) -> ProjectedIfc {
+        debug_assert!(self.block_intrinsics.is_none() && self.floated_letter.is_none());
+        ProjectedIfc {
+            paragraph,
+            meta: self.meta,
+            block_intrinsics: None,
+            floated_letter: None,
+        }
+    }
 }
 
 impl ProjectedBuilder {
@@ -1075,6 +1175,7 @@ impl ProjectedBuilder {
             paragraph,
             meta: self.meta,
             block_intrinsics,
+            floated_letter: self.floated_letter,
         })
     }
 }
@@ -1176,7 +1277,6 @@ pub(crate) fn project_ifc_text_run_builder(
     paragraph_style.line_height_quirk = line_height_quirk(doc);
     let writing_mode = paragraph_style.writing_mode;
     let mut builder = ParagraphBuilder::new(&paragraph_style, limits);
-    let cleared_breaks = Vec::new();
     let mut text_nowrap = HashMap::new();
     let mut reached_root = false;
     for (member, content, member_cv) in members {
@@ -1214,9 +1314,30 @@ pub(crate) fn project_ifc_text_run_builder(
     if let Some(error) = builder.error() {
         return Err(IfcError::Limit(error));
     }
+    // Anonymous items have no overflow or first-line style of their own.
+    let mut meta = ProjectedMeta::text(cv, writing_mode, options, indent, text_nowrap);
+    meta.run_tail = run
+        .iter()
+        .copied()
+        .filter(|&member| member != text)
+        .collect();
     Ok(Projected {
         paragraph: builder,
-        meta: ProjectedMeta {
+        meta,
+        block_intrinsics: None,
+        floated_letter: None,
+    })
+}
+
+impl ProjectedMeta {
+    fn text(
+        cv: &ComputedValues,
+        writing_mode: WritingMode,
+        options: LineOptions,
+        indent: ComputedTextIndent,
+        text_nowrap: HashMap<u64, bool>,
+    ) -> Self {
+        Self {
             ruby_containers: super::ruby::RubyContainers::none(),
             writing_mode,
             options,
@@ -1230,24 +1351,155 @@ pub(crate) fn project_ifc_text_run_builder(
             rtl: cv.direction == Direction::Rtl,
             offsets: Vec::new(),
             percent_insets: Vec::new(),
-            cleared_breaks,
-            run_tail: run
-                .iter()
-                .copied()
-                .filter(|&member| member != text)
-                .collect(),
+            cleared_breaks: Vec::new(),
+            run_tail: Vec::new(),
             fixed: false,
-            // An anonymous flex or grid item has no overflow of its own.
             ellipsis: false,
+            line_clamp: raikiri_style::property::LineClamp::None,
             nowrap: cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
             text_nowrap: Arc::new(text_nowrap),
             letter_styles: Vec::new(),
-            // An anonymous item has no first formatted line of an element.
             first_line_opacity: None,
             first_line_styles: FirstLineStyles::none(),
-        },
-        block_intrinsics: None,
-    })
+        }
+    }
+}
+
+pub(super) fn root_builder(style: &ParagraphStyle, limits: &Limits) -> ParagraphBuilder {
+    #[cfg(test)]
+    crate::layout::test_support::IFC_ROOT_BUILDERS.with(|count| count.set(count.get() + 1));
+    ParagraphBuilder::new(style, limits)
+}
+
+fn root_options(
+    doc: &Document,
+    cascade: &CascadeResult,
+    root: usize,
+    root_cv: &ComputedValues,
+    fonts: &FontCollection,
+    anonymous: bool,
+) -> Result<(LineOptions, ComputedTextIndent), IfcError> {
+    // The cascade has already resolved `inherit`, `match-parent`, and
+    // `-internal-center` in the computed `text-align` values.
+    let (mut options, indent) = style::line_options(root_cv, root, fonts)?;
+    // Anonymous boxes keep their own trim because they do not own the
+    // first or last formatted line of the element around them.
+    if !anonymous {
+        options.text_box_trim =
+            super::text_box_trim::effective_trim(doc, cascade, root, root_cv.text_box_trim);
+    }
+    Ok((options, indent))
+}
+
+fn root_paragraph(
+    doc: &Document,
+    root: usize,
+    root_cv: &ComputedValues,
+    fonts: &FontCollection,
+    language: Option<String>,
+) -> Result<ParagraphStyle, IfcError> {
+    #[cfg(test)]
+    crate::layout::test_support::IFC_ROOT_STYLES.with(|count| count.set(count.get() + 1));
+    let inline = styled_with_language(doc, root_cv, root, fonts, language)?;
+    let mut paragraph = style::paragraph_style(root_cv, root, inline)?;
+    // Apply the root quirk on every line, including those with inline boxes.
+    paragraph.line_height_quirk = line_height_quirk(doc);
+    Ok(paragraph)
+}
+
+// Local to one walk of an immutable document, cascade and font collection.
+// Retain only a few styles, even when every cell has different formatting.
+#[derive(Default)]
+pub(super) struct TextStyles {
+    recent: VecDeque<(usize, TextStyle)>,
+}
+
+pub(super) struct TextStyle {
+    pub(super) paragraph: ParagraphStyle,
+    prepared: Option<Arc<shodo::PreparedStyle>>,
+}
+
+impl TextStyle {
+    // Screen hits only need the projected style, so defer admission until
+    // the first miss. Limits are fixed throughout this collection pass.
+    pub(super) fn prepare(
+        &mut self,
+        limits: &Limits,
+    ) -> Result<Arc<shodo::PreparedStyle>, IfcError> {
+        if let Some(prepared) = &self.prepared {
+            return Ok(prepared.clone());
+        }
+        #[cfg(test)]
+        crate::layout::test_support::IFC_PREPARED_STYLES.with(|count| count.set(count.get() + 1));
+        let prepared =
+            shodo::PreparedStyle::new(&self.paragraph, limits).map_err(IfcError::Limit)?;
+        let prepared = Arc::new(prepared);
+        self.prepared = Some(prepared.clone());
+        Ok(prepared)
+    }
+}
+
+impl TextStyles {
+    fn paragraph(
+        &mut self,
+        doc: &Document,
+        cascade: &CascadeResult,
+        root: usize,
+        fonts: &FontCollection,
+    ) -> Result<&mut TextStyle, IfcError> {
+        let cv = &cascade.computed[root];
+        // The computed values do not include the two document inputs to
+        // `styled`. A miss can pass the same language to the new style.
+        let language = language_of(doc, root);
+        if let Some(index) = self.recent.iter().position(|(other, style)| {
+            std::ptr::eq(cv, &cascade.computed[*other])
+                && doc.nodes[root].under_vertical_writing
+                    == doc.nodes[*other].under_vertical_writing
+                && language == style.paragraph.root.lang
+        }) {
+            return Ok(&mut self.recent[index].1);
+        }
+        let paragraph = root_paragraph(doc, root, cv, fonts, language)?;
+        if self.recent.len() == 4 {
+            self.recent.pop_back();
+        }
+        self.recent.push_front((
+            root,
+            TextStyle {
+                paragraph,
+                prepared: None,
+            },
+        ));
+        Ok(&mut self.recent[0].1)
+    }
+
+    // The caller checked that the root contains one text node and no generated
+    // content, first-line style or first letter. Only its line metadata is new
+    // when the previous paragraph can be used again.
+    pub(super) fn text_block(
+        &mut self,
+        doc: &Document,
+        cascade: &CascadeResult,
+        root: usize,
+        child: usize,
+        fonts: &FontCollection,
+    ) -> Result<(&mut TextStyle, ProjectedMeta), IfcError> {
+        let cv = &cascade.computed[root];
+        let (options, indent) = root_options(doc, cascade, root, cv, fonts, false)?;
+        let style = self.paragraph(doc, cascade, root, fonts)?;
+        let nowrap = cv.effective_text_wrap_mode == TextWrapMode::Nowrap;
+        let mut meta = ProjectedMeta::text(
+            cv,
+            style.paragraph.writing_mode,
+            options,
+            indent,
+            HashMap::from([(child as u64, nowrap)]),
+        );
+        meta.fixed = super::super::fixed::is_page_fixed(doc, cascade, root);
+        meta.ellipsis = style::ends_in_ellipsis(cv);
+        meta.line_clamp = style::effective_line_clamp(cv);
+        Ok((style, meta))
+    }
 }
 
 /// [`project_ifc_builder_with`] with counters of its own.
@@ -1269,6 +1521,7 @@ pub(crate) fn project_ifc_builder(
         fonts,
         limits,
         &GeneratedCounters::default(),
+        None,
     )
 }
 
@@ -1289,21 +1542,35 @@ pub(crate) fn project_ifc_builder_with(
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
+    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<ProjectedBuilder, IfcError> {
-    project_children_builder(doc, cascade, root, None, fonts, limits, counters)
+    project_children_builder(doc, cascade, root, None, fonts, limits, counters, screen)
 }
 
-/// Project an anonymous cell's source children using its owner's inherited text style.
+/// Project an anonymous cell's source children using its owner's inherited
+/// text style; `letter` is the letter that the float of a floated
+/// `::first-letter` lays out.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn project_anonymous_cell_builder(
     doc: &Document,
     cascade: &CascadeResult,
     owner: usize,
     children: &[crate::layout::table::anonymous::Content],
+    letter: Option<&super::first_letter::FloatedLetter>,
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
 ) -> Result<ProjectedBuilder, IfcError> {
-    project_children_builder(doc, cascade, owner, Some(children), fonts, limits, counters)
+    project_children_builder(
+        doc,
+        cascade,
+        owner,
+        Some((children, letter)),
+        fonts,
+        limits,
+        counters,
+        None,
+    )
 }
 
 /// Project `root`'s content (see [`project_children_builder_as`]); a
@@ -1315,24 +1582,26 @@ fn project_children_builder(
     doc: &Document,
     cascade: &CascadeResult,
     root: usize,
-    anonymous_children: Option<&[crate::layout::table::anonymous::Content]>,
+    anonymous: Option<AnonymousChildren<'_>>,
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
+    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<ProjectedBuilder, IfcError> {
-    let project = |blocks_apart| {
+    let project = |blocks_apart, screen| {
         project_children_builder_as(
             doc,
             cascade,
             root,
-            anonymous_children,
+            anonymous,
             fonts,
             limits,
             counters,
             blocks_apart,
+            screen,
         )
     };
-    let (mut projected, _) = project(false)?;
+    let (mut projected, _) = project(false, screen)?;
     if projected.meta.writing_mode == WritingMode::HorizontalTb
         && projected
             .meta
@@ -1340,7 +1609,7 @@ fn project_children_builder(
             .iter()
             .any(|block| block.content_apart)
     {
-        let (apart, contents) = project(true)?;
+        let (apart, contents) = project(true, None)?;
         if !contents.is_empty() {
             projected.block_intrinsics = Some(Box::new(BlockIntrinsics {
                 paragraph: apart.paragraph,
@@ -1351,6 +1620,71 @@ fn project_children_builder(
     Ok(projected)
 }
 
+/// Push the floated `letter` into the paragraph of its float as the block
+/// box of its `::first-letter`, which fills the float (see
+/// `first_letter_floats` in the anonymous box layout). The float takes the
+/// letter's margins, and the block its padding and border, which thus
+/// resolve against the float's containing block, the one of the letter's
+/// paragraph, and count on both axes (CSS Pseudo-Elements 4 §2.2.3).
+fn push_floated_letter(
+    builder: &mut ParagraphBuilder,
+    doc: &Document,
+    cascade: &CascadeResult,
+    letter: &super::first_letter::FloatedLetter,
+    fonts: &FontCollection,
+    first_letter: &mut FirstLetter,
+    images: &mut GeneratedImages,
+) -> Result<(), IfcError> {
+    let style = letter
+        .styles
+        .last()
+        .ok_or(IfcError::InvalidNode(letter.node))?;
+    let cv = &style.computed;
+    let start = style.box_id as u64;
+    let end =
+        super::generated_blocks::end_token_id(start).ok_or(IfcError::InvalidNode(letter.node))?;
+    let mut block = GeneratedBlock::new(
+        start,
+        end,
+        cv,
+        style::line_options(cv, letter.context_node, fonts)?,
+        false,
+    )
+    .into_item(
+        cv,
+        crate::layout::box_style_data::recipes::takes_percent_padding(cv, false),
+    )
+    .on_root_axes(images.writing_mode, images.rtl);
+    block.content_apart = true;
+    let inline = styled(doc, cascade, cv, letter.context_node, fonts)?;
+    builder.push_block_in_inline_with_strut(NodeId(start), &inline);
+    images.blocks.push(block);
+    // The float is as wide as the letter's block box: its content is
+    // measured apart, inside the block's edges.
+    if let Some((limits, contents)) = images.block_contents.as_mut() {
+        let paragraph_style = style::paragraph_style(cv, letter.context_node, inline)?;
+        let mut paragraph = ParagraphBuilder::new(&paragraph_style, limits);
+        letter.push_into(&mut paragraph, doc, cascade, fonts)?;
+        contents.push(BlockContent {
+            start,
+            paragraph,
+            has_images: false,
+        });
+        first_letter.stop();
+    } else {
+        first_letter.push_floated(builder, doc, cascade, letter, fonts)?;
+    }
+    builder.push_block_in_inline(NodeId(end));
+    builder.error().map(IfcError::Limit).map_or(Ok(()), Err)
+}
+
+/// An anonymous cell's source children, with the letter its paragraph took
+/// out of its lines when the cell is the float of a floated `::first-letter`.
+type AnonymousChildren<'a> = (
+    &'a [crate::layout::table::anonymous::Content],
+    Option<&'a super::first_letter::FloatedLetter>,
+);
+
 /// Project `root`'s content. With `blocks_apart`, the content of its
 /// block-level `::before` and `::after` boxes is left out of the paragraph and
 /// kept in [`Projected::block_intrinsics`] with that paragraph.
@@ -1359,17 +1693,27 @@ fn project_children_builder_as(
     doc: &Document,
     cascade: &CascadeResult,
     root: usize,
-    anonymous_children: Option<&[crate::layout::table::anonymous::Content]>,
+    anonymous: Option<AnonymousChildren<'_>>,
     fonts: &FontCollection,
     limits: &Limits,
     counters: &GeneratedCounters,
     blocks_apart: bool,
+    screen: Option<&mut super::assign::ScreenPass>,
 ) -> Result<(ProjectedBuilder, Vec<BlockContent<ParagraphBuilder>>), IfcError> {
+    let anonymous_children = anonymous.map(|(children, _)| children);
     let root_node = doc.get_node(root).ok_or(IfcError::InvalidNode(root))?;
     let root_cv = cascade
         .computed
         .get(root)
         .ok_or(IfcError::InvalidNode(root))?;
+    // The float of a floated `::first-letter` holds the letter its
+    // paragraph took out of its lines, and it is the box of the
+    // `::first-letter`: its lines take the letter's style.
+    let floated_letter = anonymous.and_then(|(_, letter)| letter);
+    let root_cv = floated_letter
+        .as_ref()
+        .and_then(|letter| letter.styles.last())
+        .map_or(root_cv, |style| &style.computed);
     if !root_node.is_in_document()
         || root_node.kind() != NodeKind::Element
         || (anonymous_children.is_none() && !super::assign::can_be_ifc_root(doc, root))
@@ -1379,14 +1723,8 @@ fn project_children_builder_as(
             reason: "root must be a box that lays out its own inline content",
         });
     }
-    // The cascade has already resolved `inherit`, `match-parent`, and
-    // `-internal-center` in the computed `text-align` values.
-    let (options, indent) = style::line_options(root_cv, root, fonts)?;
-    let root_style = styled(doc, cascade, root_cv, root, fonts)?;
-    let mut paragraph_style = style::paragraph_style(root_cv, root, root_style)?;
-    // The engine applies the line height calculation quirk per line, to the
-    // root and to every inline box (Quirks Mode Standard, 3.3-3.4).
-    paragraph_style.line_height_quirk = line_height_quirk(doc);
+    let (options, indent) = root_options(doc, cascade, root, root_cv, fonts, anonymous.is_some())?;
+    let mut paragraph_style = root_paragraph(doc, root, root_cv, fonts, language_of(doc, root))?;
     let writing_mode = paragraph_style.writing_mode;
     let mut first_letter =
         FirstLetter::new_with_predecessors(doc, cascade, root, limits, &counters.predecessors);
@@ -1395,12 +1733,14 @@ fn project_children_builder_as(
     if anonymous_children.is_some() {
         first_letter.first_line = None;
     }
-    // The text of an atomic `inline-block` pseudo-element is no part of its
-    // element's first line, so the element's `::first-letter` takes none of
-    // it (CSS Pseudo-Elements 4 §2.3).
+    // The text of an atomic `inline-block` pseudo-element, or of a floated
+    // or positioned one, is no part of its element's first line, so the
+    // element's `::first-letter` takes none of it (CSS Pseudo-Elements 4
+    // §2.3).
     if let Some(&[content]) = anonymous_children
         && let Some(pseudo) = content.generated_pseudo(root)
-        && doc.generated_atomic(root, pseudo).is_some()
+        && (doc.generated_atomic(root, pseudo).is_some()
+            || doc.generated_float(root, pseudo).is_some())
     {
         first_letter.stop();
     }
@@ -1410,7 +1750,7 @@ fn project_children_builder_as(
         paragraph_style.first_line =
             Some(styled(doc, cascade, first_line.root_values(), root, fonts)?);
     }
-    let mut builder = ParagraphBuilder::new(&paragraph_style, limits);
+    let mut builder = root_builder(&paragraph_style, limits);
     let mut boxes = Vec::new();
     let mut ruby_containers = super::ruby::RubyContainers::default();
     let mut offsets = Vec::new();
@@ -1436,6 +1776,7 @@ fn project_children_builder_as(
         }) && !root_node.display().is_flex_or_grid_container(),
         floats: Vec::new(),
         atomic_boxes: Vec::new(),
+        out_of_flow: Vec::new(),
         ruby_part: false,
     };
     let marker_atomic = if anonymous_children.is_some() {
@@ -1563,6 +1904,7 @@ fn project_children_builder_as(
                 crate::layout::table::anonymous::Content::Node(id) => Step::Enter(*id),
                 crate::layout::table::anonymous::Content::Before(id) => Step::Before(*id),
                 crate::layout::table::anonymous::Content::After(id) => Step::After(*id),
+                crate::layout::table::anonymous::Content::FirstLetter(_) => Step::FirstLetter,
             })
             .collect(),
         None => {
@@ -1589,6 +1931,8 @@ fn project_children_builder_as(
                 .collect()
         }
     };
+    let mut inlines =
+        screen.and_then(|pass| pass.inline_sources(doc, cascade, root, &paragraph_style));
     while let Some(step) = stack.pop() {
         let id = match step {
             Step::Close => {
@@ -1627,8 +1971,35 @@ fn project_children_builder_as(
                 take_generated_floats(&mut generated_images, &mut boxes);
                 continue;
             }
+            Step::FirstLetter => {
+                // An element whose letter its paragraph did not take out of
+                // its lines leaves the float empty.
+                let Some(letter) = floated_letter else {
+                    continue;
+                };
+                let pushed = push_floated_letter(
+                    &mut builder,
+                    doc,
+                    cascade,
+                    letter,
+                    fonts,
+                    &mut first_letter,
+                    &mut generated_images,
+                );
+                pushed?;
+                text_nowrap.insert(
+                    letter.node as u64,
+                    root_cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
+                );
+                continue;
+            }
             Step::Enter(id) => id,
         };
+        if let Some(sources) = inlines.as_mut()
+            && !sources.enter()
+        {
+            inlines = None;
+        }
         let node = doc.get_node(id).ok_or(IfcError::InvalidNode(id))?;
         if !node.is_in_document() {
             continue;
@@ -1650,6 +2021,11 @@ fn project_children_builder_as(
                     id as u64,
                     parent_style.effective_text_wrap_mode == TextWrapMode::Nowrap,
                 );
+                if let Some(sources) = inlines.as_mut()
+                    && let crate::node::NodeData::Text(data) = &node.data
+                {
+                    sources.text(id, &data.text_content);
+                }
                 // A continuation break splits the text so the line after it
                 // starts at the requested byte, as it did on an earlier page.
                 let split = doc
@@ -1902,16 +2278,26 @@ fn project_children_builder_as(
                         id as u64,
                         cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
                     );
-                    if let Some(first_line) = first_letter.first_line.as_mut() {
-                        first_line.note_margins(id, &edges, &edge_percents, comparison.as_ref());
-                    }
                     // On the first line the element's values come from the
-                    // `::first-line` it sits in; its box geometry does not.
-                    match first_letter
+                    // `::first-line` it sits in, and so do lengths relative
+                    // to its font, such as `em` margins, borders and padding.
+                    let first_values = first_letter
                         .first_line
                         .as_ref()
-                        .and_then(|first_line| first_line.element(doc, cascade, id))
-                    {
+                        .and_then(|first_line| first_line.element(doc, cascade, id));
+                    // Edges with comparison functions keep their ordinary
+                    // values, since their resolver is built from those.
+                    let first_edges = match &first_values {
+                        Some(values) if comparison.is_none() => {
+                            Some(style::inline_edges(values, id, fonts)?.0)
+                        }
+                        _ => None,
+                    };
+                    if let Some(first_line) = first_letter.first_line.as_mut() {
+                        let noted = first_edges.as_ref().unwrap_or(&edges);
+                        first_line.note_margins(id, noted, &edge_percents, comparison.as_ref());
+                    }
+                    match first_values {
                         Some(values) => {
                             let first_style = styled(doc, cascade, &values, id, fonts)?;
                             if let Some(first_line) = first_letter.first_line.as_mut() {
@@ -1922,11 +2308,16 @@ fn project_children_builder_as(
                                 &inline_style,
                                 &first_style,
                                 edges,
-                            )
+                            );
                         }
-                        None => builder.open_inline(NodeId(id as u64), &inline_style, edges),
+                        None => {
+                            builder.open_inline(NodeId(id as u64), &inline_style, edges);
+                        }
                     }
-                    .set_inline_edge_percents(edge_percents);
+                    if let Some(first_edges) = first_edges.filter(|first| *first != edges) {
+                        builder.set_first_line_edges(first_edges);
+                    }
+                    builder.set_inline_edge_percents(edge_percents);
                     if let Some(comparison) = &comparison {
                         builder.set_inline_edge_resolver(comparison.resolver());
                     }
@@ -1943,6 +2334,13 @@ fn project_children_builder_as(
                         &mut generated_images,
                     )?;
                     take_generated_floats(&mut generated_images, &mut boxes);
+                    if tag != "wbr"
+                        && comparison.is_none()
+                        && let Some(sources) = inlines.as_mut()
+                        && !cascade.has_pseudo_style_on(raikiri_style::StyleNodeId::new(id as u64))
+                    {
+                        sources.open(id, node.children.len(), inline_style, edges, edge_percents);
+                    }
                     if tag == "wbr" {
                         builder.push_text(
                             TextSource::Generated {
@@ -1995,6 +2393,9 @@ fn project_children_builder_as(
     {
         builder.push_forced_break(NodeId(generated_node_id(root, PseudoElem::Marker) as u64));
     }
+    if let Some(sources) = inlines {
+        sources.finish(root, &paragraph_style);
+    }
     // The root's own `::before` and `::after` start and end the paragraph.
     for block in &mut generated_images.blocks {
         block.of_root = [PseudoElem::Before, PseudoElem::After]
@@ -2006,6 +2407,13 @@ fn project_children_builder_as(
         .take()
         .map(|(_, contents)| contents)
         .unwrap_or_default();
+    let floated_letter = first_letter.floated.take();
+    if let Some(letter) = &floated_letter {
+        boxes.push(IfcBox {
+            node: letter.key,
+            kind: IfcBoxKind::Float,
+        });
+    }
     Ok((
         Projected {
             paragraph: builder,
@@ -2016,12 +2424,15 @@ fn project_children_builder_as(
                 indent,
                 boxes,
                 marker_atomic,
-                outside_marker_height: super::outside_marker::height_in(
-                    doc,
-                    cascade,
-                    Some((fonts, limits)),
-                    root,
-                ),
+                outside_marker_height: [
+                    super::outside_marker::height_in(doc, cascade, Some((fonts, limits)), root),
+                    floated_letter
+                        .as_ref()
+                        .and_then(|letter| letter.first_baseline),
+                ]
+                .into_iter()
+                .flatten()
+                .reduce(f32::max),
                 generated_atomics: generated_images.atomics,
                 generated_blocks: generated_images.blocks,
                 generated_boxes: generated_images.boxes,
@@ -2046,6 +2457,11 @@ fn project_children_builder_as(
                 fixed: anonymous_children.is_none()
                     && super::super::fixed::is_page_fixed(doc, cascade, root),
                 ellipsis: anonymous_children.is_none() && style::ends_in_ellipsis(root_cv),
+                line_clamp: if anonymous_children.is_none() {
+                    style::effective_line_clamp(root_cv)
+                } else {
+                    raikiri_style::property::LineClamp::None
+                },
                 nowrap: root_cv.effective_text_wrap_mode == TextWrapMode::Nowrap,
                 text_nowrap: Arc::new(text_nowrap),
                 letter_styles: first_letter.styles,
@@ -2057,6 +2473,7 @@ fn project_children_builder_as(
                     }),
             },
             block_intrinsics: None,
+            floated_letter,
         },
         contents,
     ))

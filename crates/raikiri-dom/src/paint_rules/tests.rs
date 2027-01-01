@@ -12,7 +12,8 @@ fn cascaded(doc: &Document) -> CascadeResult {
 fn negative_levels_reject_missing_nodes_and_computed_values() {
     let mut doc = Document::new();
     // Keep the full walk active even after truncating the last style.
-    doc.append_element(Some(doc.root_index()), "div", Some("z-index:-1"));
+    let flex = doc.append_element(Some(doc.root_index()), "div", Some("display:flex"));
+    doc.append_element(Some(flex), "div", Some("z-index:-1"));
     let node = doc.append_element(Some(doc.root_index()), "div", Some("display:flex"));
     doc.mark_in_document_flags();
     let mut cascade = cascaded(&doc);
@@ -38,6 +39,23 @@ fn negative_levels_track_negative_items_after_style_changes() {
             Some((root, -2))
         );
     }
+}
+
+#[test]
+fn negative_levels_check_later_items_through_contents() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(doc.root_index()), "main", None::<&str>);
+    doc.append_element(Some(root), "div", Some("position:relative;z-index:-1"));
+    let grid = doc.append_element(Some(root), "div", Some("display:grid"));
+    let contents = doc.append_element(Some(grid), "div", Some("display:contents"));
+    let item = doc.append_element(Some(contents), "div", Some("z-index:-2"));
+    doc.mark_in_document_flags();
+    let mut cascade = cascaded(&doc);
+    let levels = NegativeLevels::new(&doc, &cascade, root, false);
+    assert!(levels.holds(root));
+    assert_eq!(levels.box_key(item).map(|(_, level, _)| level), Some(-2));
+    cascade.computed[grid].display = DisplayValue::Block;
+    assert!(NegativeLevels::new(&doc, &cascade, root, false).is_empty());
 }
 
 #[test]
@@ -542,11 +560,14 @@ fn only_typographic_pseudo_elements_laid_out_in_a_paragraph_form_opacity_groups(
         style,
         "p::before{content:'a';opacity:.5} p::after{content:'b';opacity:.5;float:left} \
          p::marker{opacity:.5} q::before{content:'c';opacity:.5;position:absolute} \
-         q::first-letter{opacity:.5;float:left}",
+         q::first-letter{opacity:.5;float:left} \
+         s::first-letter{opacity:.5;position:absolute}",
     );
     let body = doc.append_element(Some(html), "body", Some("display:block"));
     let p = doc.append_element(Some(body), "p", Some("display:list-item"));
     let q = doc.append_element(Some(body), "q", Some("display:block"));
+    let s = doc.append_element(Some(body), "s", Some("display:block"));
+    doc.append_text(s, "x");
     doc.mark_in_document_flags();
     let cascade = cascaded(&doc);
     let id = |element, pseudo| crate::generated_content::generated_node_id(element, pseudo);
@@ -564,13 +585,18 @@ fn only_typographic_pseudo_elements_laid_out_in_a_paragraph_form_opacity_groups(
         None
     );
     assert_eq!(pseudo_opacity_layer(&cascade, p), None);
-    // Positioned pseudo-elements and floated letters are not in a paragraph.
+    // An absolutely positioned `::before` is in the paragraph of its own
+    // box; a floated letter is not in a paragraph.
     assert_eq!(
         pseudo_opacity_layer(&cascade, id(q, PseudoElem::Before)),
-        None
+        Some(0.5)
     );
     assert_eq!(
         pseudo_opacity_layer(&cascade, id(q, PseudoElem::FirstLetter)),
+        None
+    );
+    assert_eq!(
+        pseudo_opacity_layer(&cascade, id(s, PseudoElem::FirstLetter)),
         None
     );
 }
@@ -1093,4 +1119,59 @@ pub(super) fn record_first_line_work(kind: usize) {
         counts[kind] += 1;
         work.set(counts);
     });
+}
+
+#[test]
+fn a_clip_carries_the_shapes_of_its_corners() {
+    let border_box = PaintRect::new(10.0, 20.0, 100.0, 50.0);
+    let no_border = PaintInsets::new(0.0, 0.0, 0.0, 0.0);
+    let clip_of = |css: &str, collapsed: bool| {
+        let mut doc = Document::new();
+        let node = doc.append_element(Some(doc.root_index()), "div", Some(css));
+        doc.mark_in_document_flags();
+        doc.nodes[node].clips_collapsed_table_span = collapsed;
+        let cascade = cascaded(&doc);
+        overflow_clip(&doc, &cascade, node, border_box, no_border).unwrap()
+    };
+    // Round corners need no shapes.
+    let round = clip_of("display:block;overflow:clip;border-radius:8px", false);
+    assert_eq!(round.corner_shapes, None);
+    // Other shapes keep the radii of the border box and how far inside it
+    // the clip edge lies; an outset edge lies outside it.
+    let css = "display:block;overflow:clip;border-radius:8px;\
+               corner-shape:bevel scoop notch square;overflow-clip-margin:4px";
+    let shaped = clip_of(css, false);
+    assert_eq!(shaped.corner_radii, Some([[12.0; 2]; 4]));
+    assert_eq!(
+        shaped.corner_shapes,
+        Some(PaintCornerShapes::new(
+            [0.0, -1.0, f32::NEG_INFINITY, f32::INFINITY],
+            [[8.0; 2]; 4],
+            PaintInsets::new(-4.0, -4.0, -4.0, -4.0),
+        ))
+    );
+    // A collapsed row span that trims the clip back to the border box takes
+    // square corners.
+    let trimmed = clip_of(css, true);
+    assert_eq!((trimmed.corner_radii, trimmed.corner_shapes), (None, None));
+    // A shaped box whose clip has square corners carries no shapes either.
+    let square = clip_of("display:block;overflow:clip;corner-shape:bevel", false);
+    assert_eq!(square.corner_shapes, None);
+    // Borders as wide as the radii leave the padding edge no conventional
+    // radii, but the offset bevel still cuts across its corners.
+    let mut doc = Document::new();
+    let node = doc.append_element(
+        Some(doc.root_index()),
+        "div",
+        Some("display:block;overflow:hidden;border-radius:20px;corner-shape:bevel"),
+    );
+    doc.mark_in_document_flags();
+    let cascade = cascaded(&doc);
+    let border = PaintInsets::new(20.0, 20.0, 20.0, 20.0);
+    let thick = overflow_clip(&doc, &cascade, node, border_box, border).unwrap();
+    assert_eq!(thick.corner_radii, None);
+    assert_eq!(
+        thick.corner_shapes,
+        Some(PaintCornerShapes::new([0.0; 4], [[20.0; 2]; 4], border))
+    );
 }

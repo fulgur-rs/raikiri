@@ -421,7 +421,7 @@ pub(super) struct PaginationState {
     /// margin above the block's edges further is in `margin_cuts`.
     pub(super) kept_margin_ends: HashMap<usize, f32>,
     /// For each block, the block size of the margins inside it that a page
-    /// edge may truncate (see [`super::truncatable_margin_rooms`]), which the pages
+    /// edge may truncate (see [`super::margin_rooms::collect`]), which the pages
     /// its run-on reaches leave out.
     pub(super) margin_rooms: HashMap<usize, f32>,
     pub(super) page_names: PageNames,
@@ -1693,6 +1693,32 @@ impl PaginationState {
                     local: local + f64::from(height),
                 });
             } // cov:ignore: Only descendants are collected as table rows; their document root contributes a layout offset even when inline ancestors are skipped.
+            // A page end in the border spacing below the last row of a table
+            // that nothing else closes cuts that spacing: the flow after the
+            // table follows the row's end.
+            let row_end = effective_y - page_break.relative_offset + height;
+            let row_page_end = page_origins.origin(page_origins.page_index_for_end(row_end) + 1);
+            if let Some((table, cut)) = super::row_spacing::truncated_spacing_below(
+                document,
+                cascade,
+                node_id,
+                row_end,
+                row_page_end,
+            ) {
+                let held = super::row_spacing::cut_spacing_below(
+                    document,
+                    cascade,
+                    table,
+                    cut,
+                    env.body_id,
+                );
+                self.flow_shift -= cut;
+                let page = self.current_page;
+                self.subtree_shifts.bounded.extend(
+                    held.into_iter()
+                        .map(|(ancestor, held)| (ancestor, held, page)),
+                );
+            }
             let page_end = page_origins.origin(self.current_page + 1);
             // Whether a break goes through a cell is decided where the row
             // sits in the flow; a relative offset only moves its paint.
@@ -2239,6 +2265,22 @@ impl PaginationState {
         // A truncated margin inside the box reaches no page of its own: the
         // content and the edges around it reach the pages the box runs on to.
         let reach_height = height - self.margin_rooms.get(&node_id).copied().unwrap_or(0.0);
+        // Nor does the border spacing that alone closes a table: a page edge
+        // in it cuts it (see `row_spacing::truncated_spacing_below`). A
+        // height read back from the table after the cut already lacks the
+        // part cut.
+        let reach_height = super::row_spacing::closing_spacing(document, cascade, node_id).map_or(
+            reach_height,
+            |closing| {
+                let cut = document
+                    .table_objects
+                    .cut_bottom_spacing
+                    .get(&node_id)
+                    .copied()
+                    .unwrap_or(0.0);
+                reach_height - (closing.gap - cut)
+            },
+        );
         // A clip around the box that keeps its place hides what the box
         // paints past it, also when pagination moved the box down inside it:
         // that part reaches no page.
@@ -4102,13 +4144,16 @@ impl PaginationState {
         // closes with a copy of the repeated footer (Chromium).
         // A box that moves down inside a cell because no break goes through
         // it, or it avoids one, continues the row on the page it lands on
-        // just the same.
+        // just the same. A row moving inside a nested table also continues
+        // the enclosing cell below its header.
+        let nested_row = overflow.table_row && super::nested_row_table(document, node_id).is_some();
         let moves_in_cell = !forced_transition
-            && (overflow.unbreakable
-                || overflow.moved_for_avoided_break
-                || overflow.leading_piece_with_holder
-                || overflow.leading_edges)
-            && super::moves_reach_cell_row(document, node_id);
+            && (nested_row
+                || (overflow.unbreakable
+                    || overflow.moved_for_avoided_break
+                    || overflow.leading_piece_with_holder
+                    || overflow.leading_edges)
+                    && super::moves_reach_cell_row(document, node_id));
         let copy_row = ((forced_transition && forced_holder.is_none() || moves_in_cell)
             && !candidate.context.is_float_descendant()
             && !candidate.context.is_out_of_flow_descendant())
@@ -4644,9 +4689,47 @@ impl PaginationState {
                     })
                     .flatten()
             });
+        // A page edge in the border spacing above a table row cuts that
+        // spacing, as it cuts a margin. The first row of a row group moves
+        // with its group.
+        let mut moved_box = node_id;
+        let truncation = truncation.or_else(|| {
+            if at.forced_before || !candidate.context.is_table_row() {
+                return None;
+            }
+            // The first row of a table takes the edges and spacing above it
+            // along instead, when the page edge falls in them.
+            if let Some(&lead) = avoided_breaks.row_leads.get(&node_id) {
+                let delta = super::row_spacing::kept_lead_below(
+                    document,
+                    cascade,
+                    page_origins,
+                    (node_id, lead),
+                    flow_y,
+                    natural_page,
+                )?;
+                return Some(MarginTruncation {
+                    delta,
+                    underflows: false,
+                });
+            }
+            let delta = super::row_spacing::truncated_spacing_above(
+                document,
+                cascade,
+                page_origins,
+                node_id,
+                flow_y,
+                natural_page,
+            )?;
+            moved_box = super::row_spacing::spacing_box(document, node_id);
+            Some(MarginTruncation {
+                delta,
+                underflows: false,
+            })
+        });
         if let Some(MarginTruncation { delta, underflows }) = truncation {
             self.sibling_margins.moved_boxes |= delta != 0.0;
-            let held = move_box_by_truncated_margin(document, cascade, node_id, delta, body_id);
+            let held = move_box_by_truncated_margin(document, cascade, moved_box, delta, body_id);
             self.flow_shift += delta;
             position.effective_y += delta;
             // A negative margin pulls the box back over a forced break, which
@@ -5097,7 +5180,7 @@ impl PaginationState {
                     widows,
                 )
             };
-            let (mut line_metrics, mut widows) = clipped(document, text.effective_y);
+            let (mut line_metrics, mut widows, mut clip_end) = clipped(document, text.effective_y);
             if line_metrics.is_empty() {
                 return Ok(());
             }
@@ -5290,6 +5373,23 @@ impl PaginationState {
             } else {
                 0.0
             };
+            let first_line_page =
+                page_origins.page_index_for_y(text.effective_y + line_metrics[0].0 + 0.001);
+            let cloned = super::cloned_block_insets(document, block_id);
+            // Forced breaks and closing ancestor edges have already been handled.
+            // A fitting lone line has no internal break to adjust. Cells still
+            // need to account for repeated headers and footers.
+            if !cell_paragraph
+                && own_closing_edges <= 0.0
+                && first_line_page == self.current_page
+                && let [(_, bottom)] = line_metrics.as_slice()
+            {
+                let page_end = page_origins.origin(first_line_page)
+                    + (page_origins.step_at(first_line_page) - cloned.1);
+                if text.effective_y + bottom <= page_end + 0.001 {
+                    return Ok(());
+                }
+            }
             // A paragraph whose `min-height` leaves room below its last line:
             // where its content box ends below its top, and the padding and
             // border below it. Once the lines move down past that end, the
@@ -5342,8 +5442,6 @@ impl PaginationState {
             // whole, which keeps its top where it is, and its first line need
             // not keep `orphans` with it, nor does `break-inside: avoid` take
             // the lines to the page after.
-            let first_line_page =
-                page_origins.page_index_for_y(text.effective_y + line_metrics[0].0 + 0.001);
             if lines_can_move
                 && float_lead > 0.0
                 && first_line_page > page_origins.page_index_for_y(content_top + 0.001)
@@ -5375,7 +5473,6 @@ impl PaginationState {
                 } else {
                     (0.0, 0.0)
                 };
-                let cloned = super::cloned_block_insets(document, block_id);
                 (cell.0 + cloned.0, cell.1 + cloned.1)
             };
             let cloned_bottom = super::cloned_own_insets(document, block_id).1;
@@ -5610,7 +5707,7 @@ impl PaginationState {
                     // A clip that stays where it was hides more of the
                     // moved lines.
                     if clip.is_some() {
-                        (line_metrics, widows) = clipped(document, text.effective_y);
+                        (line_metrics, widows, clip_end) = clipped(document, text.effective_y);
                     }
                     moved_whole = true;
                     continue;
@@ -5695,6 +5792,7 @@ impl PaginationState {
                 }
                 match fix {
                     LineBreakFix::MoveLines(moves) => {
+                        let moves = moves_before_clip(page_origins, clip_end, moves);
                         self.move_lines(
                             document, env, candidate, entry, blocks, text, block_id, moves,
                         )?;
@@ -5817,7 +5915,7 @@ impl PaginationState {
                         // A clip that stays where it was hides more of the
                         // moved lines.
                         if clip.is_some() {
-                            (line_metrics, widows) = clipped(document, text.effective_y);
+                            (line_metrics, widows, clip_end) = clipped(document, text.effective_y);
                         }
                     }
                     LineBreakFix::Keep => {
@@ -5950,8 +6048,8 @@ impl PaginationState {
             let cloned = super::cloned_block_insets(document, root);
             (cell.0 + cloned.0, cell.1 + cloned.1)
         };
-        // A clip of the paragraph hides the lines past its edge: they do not
-        // count, and do not move (see `clipped_line_metrics`).
+        // The clip limits which lines can move. Hidden lines can
+        // still satisfy the widow count at an earlier break.
         let clip = clip_edges.get(&root);
         let run_metrics = |document: &LayoutSession<'_>, effective_y: f32| {
             paragraph_line_bounds(document, node_id, text_lines)
@@ -5967,7 +6065,7 @@ impl PaginationState {
                         widows,
                     )
                 })
-                .filter(|(metrics, _)| !metrics.is_empty())
+                .filter(|(metrics, ..)| !metrics.is_empty())
         };
         // The first candidate on the run judges it for all of them.
         if !self
@@ -5977,8 +6075,8 @@ impl PaginationState {
         {
             return Ok(());
         }
-        let Some((mut metrics, mut widows)) =
-            run_metrics(document, text.effective_y).filter(|(metrics, _)| {
+        let Some((mut metrics, mut widows, mut clip_end)) = run_metrics(document, text.effective_y)
+            .filter(|(metrics, ..)| {
                 self.breaks_run_after_block(document, env, candidate, entry, root, metrics)
             })
         else {
@@ -6036,7 +6134,7 @@ impl PaginationState {
             );
             page = edge;
             if let Some(next) = run_metrics(document, text.effective_y) {
-                (metrics, widows) = next;
+                (metrics, widows, clip_end) = next;
             }
         }
         // The run opens the page right after the blocks inside an inline box
@@ -6065,7 +6163,7 @@ impl PaginationState {
             moved_paragraph?;
             paragraph_moved = true;
             if let Some(next) = run_metrics(document, text.effective_y) {
-                (metrics, widows) = next;
+                (metrics, widows, clip_end) = next;
                 page = page_origins.page_index_for_y(text.effective_y + metrics[0].0 + 0.001);
             }
         }
@@ -6187,7 +6285,7 @@ impl PaginationState {
                     // the lines that break again there.
                     paragraph_moved = true;
                     if let Some(next) = run_metrics(document, text.effective_y) {
-                        (metrics, widows) = next;
+                        (metrics, widows, clip_end) = next;
                         page =
                             page_origins.page_index_for_y(text.effective_y + metrics[0].0 + 0.001);
                     }
@@ -6241,7 +6339,7 @@ impl PaginationState {
             } else {
                 match fix {
                     LineBreakFix::MoveLines(moves) => (
-                        moves
+                        moves_before_clip(page_origins, clip_end, moves)
                             .into_iter()
                             .map(|(line, shift, move_page)| (line - lines_before, shift, move_page))
                             .collect(),
@@ -6312,7 +6410,7 @@ impl PaginationState {
             // went below the copy of a header still opens that page.
             moved |= !std::mem::take(&mut header_moved);
             if let Some(next) = run_metrics(document, text.effective_y) {
-                (metrics, widows) = next;
+                (metrics, widows, clip_end) = next;
             }
         }
         Ok(())
@@ -7256,10 +7354,17 @@ impl PaginationState {
         position: &mut BoxPosition,
     ) {
         let node_id = candidate.node_id;
-        if candidate.context.is_float_descendant()
-            || candidate.context.is_out_of_flow_descendant()
-            || candidate.context.is_table_row()
-            || !is_block_flow_box(document, env.cascade, candidate)
+        if candidate.context.is_float_descendant() || candidate.context.is_out_of_flow_descendant()
+        {
+            return;
+        }
+        // A nested row starting exactly at a page boundary did not need a
+        // page transition, but it still needs room for the outer header.
+        if candidate.context.is_table_row() {
+            if super::nested_row_table(document, node_id).is_none() {
+                return;
+            }
+        } else if !is_block_flow_box(document, env.cascade, candidate)
             || !(page_break.overflow.unbreakable
                 || super::box_is_unbreakable(
                     document,
@@ -8010,6 +8115,16 @@ impl PaginationState {
         }
         let overflow = last_line.and_then(|(top, bottom)| {
             let page = page_origins.page_index_in_flow(top)?;
+            // Reconstructing the line top from its bottom can put it one
+            // ulp before the page it moved to. Counting it as overflow
+            // from the previous page would consume the next forced break.
+            let page = if page < self.current_page
+                && top.next_up() >= page_origins.origin(self.current_page)
+            {
+                self.current_page
+            } else {
+                page
+            };
             (bottom > page_origins.page_end(page) + 0.001).then_some(LineOverflow {
                 top,
                 bottom,
@@ -8437,12 +8552,25 @@ fn inline_widows(
     }
 }
 
-/// The lines of `all_line_metrics`, relative to the text at `effective_y`,
-/// that pagination may move, with the widows they keep. A clip hides the lines past its edge: they never move, and a page
-/// that the box ends on, at or above the edge, has no break inside the box for
-/// a line running over it. Chromium keeps no widows once lines run past the
-/// clip. The edge moves with the box that clips, not with lines moved down
-/// inside that box.
+// Resolve the break before discarding any moves. Discarding a move
+// earlier can instead move the whole block, or change which lines stay
+// with cloned edges in an inline run. A break beyond the clip would
+// pull visible widows onto a page that hides them.
+fn moves_before_clip(
+    page_origins: &PageOrigins,
+    clip_end: Option<f32>,
+    mut moves: Vec<LineBreakMove>,
+) -> Vec<LineBreakMove> {
+    if let Some(end) = clip_end {
+        moves.retain(|&(_, _, page)| page_origins.origin(page) < end - 0.001);
+    }
+    moves
+}
+
+/// The lines that may move at this page break, relative to the text at
+/// `effective_y`, the number of widows they keep, and the end of their
+/// clip in the coordinates of the candidates. The clip follows
+/// the box that owns it, even when lines move inside that box.
 #[allow(clippy::too_many_arguments)]
 fn clipped_line_metrics(
     document: &LayoutSession<'_>,
@@ -8452,33 +8580,34 @@ fn clipped_line_metrics(
     effective_y: f32,
     all_line_metrics: &[(f32, f32)],
     widows: i32,
-) -> (Vec<(f32, f32)>, i32) {
+) -> (Vec<(f32, f32)>, i32, Option<f32>) {
     let mut line_metrics = all_line_metrics.to_vec();
     // Only boxes in the flow hold the lines that pagination moves here.
     let Some(end) = clip.and_then(|clip| moved_line_clip_end(document, clip, root_flow_offset))
     else {
-        return (line_metrics, widows);
+        return (line_metrics, widows, None);
     };
     let visible = end - effective_y;
-    let widows = if line_metrics
-        .last()
-        .is_some_and(|&(_, bottom)| bottom > visible + 0.001)
-    {
-        1
-    } else {
-        widows
-    };
     line_metrics.truncate(line_metrics.partition_point(|&(top, _)| top < visible - 0.001));
     if let Some(&(top, bottom)) = line_metrics.last()
         && bottom > visible + 0.001
     {
         let page = page_origins.page_index_for_y(effective_y + top);
         let page_end = page_origins.origin(page) + page_origins.step_at(page);
-        if effective_y + visible <= page_end + 0.001 {
+        // A partial line that fits on its page can move with earlier
+        // lines. A break just for its clipped bottom is unnecessary.
+        if effective_y + bottom > page_end + 0.001 && end <= page_end + 0.001 {
             line_metrics.pop();
         }
     }
-    (line_metrics, widows)
+    // Like positioned text, lines past the clip count toward the
+    // widows at any earlier break, but cannot cause a new break.
+    let hidden = i32::try_from(all_line_metrics.len() - line_metrics.len()).unwrap_or(i32::MAX);
+    (
+        line_metrics,
+        widows.saturating_sub(hidden).max(1),
+        Some(end),
+    )
 }
 
 /// Whether the block `block_id`, whose border box the flow puts at

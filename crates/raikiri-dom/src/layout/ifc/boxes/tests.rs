@@ -523,3 +523,13 @@ fn a_block_ahead_of_the_lines_keeps_its_baseline_across_fragmentainers() {
         whole.leading_block_baseline
     );
 }
+
+#[test]
+fn a_space_off_by_float_rounding_is_not_narrowed_by_floats() {
+    let space = |inline_size| LineSpace {
+        inline_start: 0.0,
+        inline_size,
+    };
+    assert!(!narrowed_by_floats(space(66.29999), None, 66.299995));
+    assert!(narrowed_by_floats(space(60.0), None, 66.3));
+}

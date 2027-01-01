@@ -22,7 +22,7 @@ fn raster_fragment_aliases_fetch_and_build_one_source_without_an_alias_index() {
         let source = resolver
             .load_source_with(&url, |bytes, data, svg, available| {
                 builds.fetch_add(1, Ordering::Relaxed);
-                resolver.build_source(bytes, data, svg, available)
+                resolver.build_source(bytes, data, svg, available, None)
             })
             .unwrap();
         assert!(Arc::ptr_eq(&source, &resolver.cached_source(&url).unwrap()));

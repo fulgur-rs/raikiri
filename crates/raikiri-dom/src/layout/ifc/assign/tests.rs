@@ -1594,6 +1594,10 @@ fn signature(mut fixture: Fixture, parallel: bool) -> Vec<(usize, Vec<String>)> 
         IfcBuildMode::Sequential
     };
     assert_eq!(fixture.doc.ifc_last_build(), Some(expected));
+    assigned_signature(&fixture)
+}
+
+fn assigned_signature(fixture: &Fixture) -> Vec<(usize, Vec<String>)> {
     let mut out = Vec::new();
     for idx in 0..fixture.doc.nodes.len() {
         if !fixture.doc.nodes[idx].is_ifc_root() {
@@ -1854,6 +1858,373 @@ fn a_counter_snapshot_error_during_build_preserves_its_limit() {
     ));
 }
 
+fn repeated_text_styles(styles: &[&str], repeats: usize) -> Fixture {
+    repeated_text_styles_in("text-box-trim:trim-both", styles, repeats)
+}
+
+fn repeated_text_styles_in(container: &str, styles: &[&str], repeats: usize) -> Fixture {
+    let mut f = block_fixture(container, |doc, root| {
+        for _ in 0..repeats {
+            for css in styles {
+                let p = doc.append_element(Some(root), "p", Some(&format!("display:block;{css}")));
+                doc.append_text(p, "i");
+            }
+        }
+    });
+    enable(&mut f);
+    // Make sharing explicit, independently of cascade optimizations.
+    let roots = &f.doc.nodes[f.root].children;
+    let mut ids = (0..f.doc.node_count()).collect::<Vec<_>>();
+    for (i, &root) in roots.iter().enumerate() {
+        ids[root] = roots[i % styles.len()];
+    }
+    f.cascade = f.cascade.extract(&ids);
+    f
+}
+
+#[test]
+fn single_text_shares_a_prepared_style_and_keeps_each_owner() {
+    use crate::layout::test_support::{IFC_PREPARED_STYLES, IFC_ROOT_BUILDERS, IFC_ROOT_STYLES};
+
+    for parallel in [false, true] {
+        // The two outer paragraphs can take the container's trim without
+        // requiring a separate shaping style.
+        for container in ["", "text-box-trim:trim-both"] {
+            let mut f =
+                repeated_text_styles_in(container, &["font-size:12px", "font-size:14px"], 16);
+            f.doc.set_ifc_parallel_build(parallel);
+            f.doc.set_ifc_parallel_threshold(2);
+            IFC_ROOT_STYLES.set(0);
+            IFC_PREPARED_STYLES.set(0);
+            IFC_ROOT_BUILDERS.set(0);
+            assign(&mut f);
+            assert_eq!(IFC_ROOT_BUILDERS.get(), 0);
+            assert_eq!(IFC_ROOT_STYLES.get(), 2);
+            assert_eq!(IFC_PREPARED_STYLES.get(), 2);
+            let roots = &f.doc.nodes[f.root].children;
+            assert_eq!(roots.len(), 32);
+            for &root in roots.iter() {
+                let child = f.doc.nodes[root].children[0];
+                let paragraph = &f.doc.nodes[root].ifc.as_ref().unwrap().paragraph;
+                assert_eq!(paragraph.text(), "i");
+                let mut seen = false;
+                let rebound = paragraph.try_rebind_nodes(|id| {
+                    assert_eq!(id, shodo::node::NodeId(child as u64));
+                    seen = true;
+                    Some(id)
+                });
+                assert!(seen && rebound.is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn single_text_reports_input_limits_before_shaping_an_earlier_root() {
+    for parallel in [false, true] {
+        let mut f = many_paragraphs(4);
+        let body = f.doc.parent_of(f.root).unwrap();
+        let later = f.doc.nodes[body].children[3];
+        let child = f.doc.nodes[later].children[0];
+        f.doc.set_character_data(child, &"é".repeat(16)).unwrap();
+        f.doc.set_font_collection_with_limits(
+            ahem_fonts(),
+            Limits {
+                max_shaped_glyphs: Some(1),
+                max_text_bytes: Some(31),
+                ..Limits::default()
+            },
+        );
+        f.doc.set_ifc_parallel_build(parallel);
+        f.doc.set_ifc_parallel_threshold(2);
+        let error = assign_ifc_roots(&mut f.doc, &f.cascade).unwrap_err();
+        assert!(
+            matches!(error, LayoutError::IfcLimitExceeded { node, ref limit }
+                if node == later && limit.contains("TextBytes") && limit.contains("actual 32")),
+            "{error:?}"
+        );
+        assert!(!is_root(&f, f.root));
+        assert!(!is_root(&f, later));
+    }
+}
+
+#[test]
+fn single_text_preserves_the_public_style_of_forced_breaks() {
+    for (space, text) in [
+        ("pre", "aa\nbb"),
+        ("pre-line", "aa\nbb"),
+        ("pre-wrap", "aa\nbb"),
+        ("break-spaces", "aa\nbb"),
+        ("normal", "aa\u{85}bb"),
+        ("normal", "aa\u{2028}bb"),
+        ("normal", "aa\u{2029}bb"),
+    ] {
+        let mut f = block_fixture("", |doc, root| {
+            doc.append_text(root, text);
+        });
+        enable(&mut f);
+        let mut first = None;
+        for line in ["", "text-align:center", "text-indent:10px", ""] {
+            let css = format!("display:block;font:10px Ahem;white-space:{space};{line}");
+            f.doc.set_element_inline_style(f.root, Some(css.into()));
+            screen_layout(&mut f.doc, 600.0).unwrap();
+            let id = shape_id(&f.doc, f.root);
+            assert_eq!(*first.get_or_insert(id), id);
+            let lines = f.doc.nodes[f.root].ifc_lines().unwrap();
+            let br = lines[0].forced_break().expect("preserved newline");
+            assert_eq!(
+                br.style.hanging_punctuation,
+                Some(Default::default()),
+                "{space} {text:?} {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn single_text_shares_the_style_with_unicode_breaks() {
+    use crate::layout::test_support::IFC_PREPARED_STYLES;
+
+    let mut f = repeated_text_styles_in("", &[""], 4);
+    let roots = f.doc.nodes[f.root].children.clone();
+    for (i, value) in ["a\u{85}b", "a\u{2028}b", "a\u{2029}b"]
+        .into_iter()
+        .enumerate()
+    {
+        let text = f.doc.nodes[roots[i]].children[0];
+        f.doc.set_character_data(text, value).unwrap();
+    }
+    IFC_PREPARED_STYLES.set(0);
+    assign(&mut f);
+    assert_eq!(IFC_PREPARED_STYLES.get(), 1);
+}
+
+#[test]
+fn single_text_reuses_shaping_but_recomputes_alignment_and_overflow() {
+    let mut f = block_fixture("", |doc, root| {
+        doc.append_text(root, "aa");
+    });
+    enable(&mut f);
+    let mut first = None;
+    for (align, width, expected) in [
+        ("start", 200, 0.0),
+        ("center", 200, 90.0),
+        ("right", 200, 180.0),
+        ("left", 200, 0.0),
+        ("end", 160, 140.0),
+        ("center", 10, 0.0),
+        ("right", 10, 0.0),
+        ("center", 100, 40.0),
+    ] {
+        let css = format!("display:block;font:10px Ahem;width:{width}px;text-align:{align}");
+        f.doc.set_element_inline_style(f.root, Some(css.into()));
+        screen_layout(&mut f.doc, 600.0).unwrap();
+        let id = shape_id(&f.doc, f.root);
+        assert_eq!(*first.get_or_insert(id), id);
+        let lines = f.doc.nodes[f.root].ifc_lines().unwrap();
+        assert_eq!(lines.len(), 1);
+        let start = lines[0].fragments().find_map(|f| match f {
+            shodo::Fragment::GlyphRun(run) => Some(run.inline_start()),
+            _ => None,
+        });
+        assert_eq!(start, Some(expected), "{align} {width}");
+    }
+}
+
+#[test]
+fn single_text_reports_the_root_style_and_item_limits() {
+    for (limits, expected) in [
+        (
+            Limits {
+                max_styles: Some(0),
+                ..Limits::default()
+            },
+            "Styles",
+        ),
+        (
+            Limits {
+                max_items: Some(0),
+                ..Limits::default()
+            },
+            "Items",
+        ),
+    ] {
+        let mut f = many_paragraphs(1);
+        f.doc.set_font_collection_with_limits(ahem_fonts(), limits);
+        let error = assign_ifc_roots(&mut f.doc, &f.cascade).unwrap_err();
+        assert!(
+            matches!(error, LayoutError::IfcLimitExceeded { node, ref limit }
+                if node == f.root && limit.contains(expected)),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn plain_text_styles_are_projected_once_per_shared_style_in_a_pass() {
+    use crate::layout::test_support::IFC_ROOT_STYLES;
+
+    let mut f = repeated_text_styles(
+        &[
+            "text-transform:uppercase",
+            "text-indent:2px",
+            "font-size:14px",
+        ],
+        4,
+    );
+    for _ in 0..2 {
+        IFC_ROOT_STYLES.set(0);
+        assign(&mut f);
+        assert_eq!(IFC_ROOT_STYLES.get(), 3);
+        let texts = line_texts(&f.doc);
+        assert_eq!(texts.len(), 12);
+        let trim = |i: usize| {
+            f.doc.nodes[texts[i].0]
+                .ifc
+                .as_ref()
+                .unwrap()
+                .options
+                .text_box_trim
+        };
+        use shodo::style::TextBoxTrim;
+        assert_eq!(trim(0), TextBoxTrim::TrimStart);
+        assert_eq!(trim(3), TextBoxTrim::None);
+        assert_eq!(trim(11), TextBoxTrim::TrimEnd);
+        for (i, (_, lines)) in texts.iter().enumerate() {
+            assert_eq!(lines, &[if i % 3 == 0 { "I" } else { "i" }]);
+        }
+    }
+}
+
+#[test]
+fn plain_text_styles_require_matching_language_and_vertical_context() {
+    use crate::layout::test_support::IFC_ROOT_STYLES;
+
+    let mut f = repeated_text_styles(&["text-transform:uppercase"], 6);
+    let roots = f.doc.nodes[f.root].children.clone();
+    for (&root, lang) in roots.iter().zip(["en", "tr", "TR", "en", "tr", "en"]) {
+        f.doc.set_element_attribute(root, "lang", lang).unwrap();
+    }
+    f.doc.nodes[roots[3]].under_vertical_writing = true;
+    f.doc.nodes[roots[5]].under_vertical_writing = true;
+    IFC_ROOT_STYLES.set(0);
+    assign(&mut f);
+    let texts = line_texts(&f.doc);
+    assert_eq!(texts.len(), 6);
+    for ((_, lines), expected) in texts.iter().zip(["I", "İ", "İ", "I", "İ", "I"]) {
+        assert_eq!(lines, &[expected]);
+    }
+    assert_eq!(IFC_ROOT_STYLES.get(), 3);
+}
+
+#[test]
+fn plain_text_styles_resolve_language_once_on_a_miss() {
+    use crate::layout::test_support::IFC_LANGUAGE_LOOKUPS;
+
+    let mut f = repeated_text_styles(&["text-transform:uppercase"], 10);
+    let roots = f.doc.nodes[f.root].children.clone();
+    for (i, &root) in roots.iter().enumerate() {
+        let lang = ["tr", "de", "en", "ja", "fr"][i % 5];
+        f.doc.set_element_attribute(root, "lang", lang).unwrap();
+    }
+    IFC_LANGUAGE_LOOKUPS.set(0);
+    assign(&mut f);
+    assert_eq!(IFC_LANGUAGE_LOOKUPS.get(), roots.len());
+    let texts = line_texts(&f.doc);
+    for (i, (_, lines)) in texts.iter().enumerate() {
+        assert_eq!(lines, &[if i % 5 == 0 { "İ" } else { "I" }]);
+    }
+}
+
+#[test]
+fn plain_text_styles_can_be_evicted_and_rebuilt() {
+    use crate::layout::test_support::IFC_ROOT_STYLES;
+
+    let mut f = repeated_text_styles(
+        &[
+            "text-transform:uppercase",
+            "font-size:11px",
+            "font-size:12px",
+            "font-size:13px",
+            "font-size:14px",
+        ],
+        2,
+    );
+    IFC_ROOT_STYLES.set(0);
+    assign(&mut f);
+    let texts = line_texts(&f.doc);
+    assert_eq!(texts.len(), 10);
+    assert_eq!(texts[5].1, ["I"]);
+    assert!(IFC_ROOT_STYLES.get() > 5);
+}
+
+#[test]
+fn plain_blocks_and_cells_skip_the_descendant_walk() {
+    use crate::layout::test_support::IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS;
+
+    let mut roots = Vec::new();
+    let mut f = block_fixture("", |doc, root| {
+        let block = doc.append_element(Some(root), "p", Some("display:block"));
+        doc.append_text(block, "block");
+        roots.push(block);
+        let table = doc.append_element(Some(root), "table", Some("display:table"));
+        let row = doc.append_element(Some(table), "tr", Some("display:table-row"));
+        for (space, text) in [("pre", "  "), ("nowrap", "one two"), ("normal", "one two")] {
+            let style = format!("display:table-cell;white-space:{space}");
+            let cell = doc.append_element(Some(row), "td", Some(&style));
+            doc.append_text(cell, text);
+            roots.push(cell);
+        }
+    });
+    enable(&mut f);
+    IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.set(0);
+    assign(&mut f);
+    assert_eq!(IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.get(), 0);
+    for (&root, text) in roots.iter().zip(["block", "  ", "one two", "one two"]) {
+        let expected = super::super::projection::project_ifc_builder(
+            &f.doc,
+            &f.cascade,
+            root,
+            f.doc.font_collection().unwrap(),
+            &Limits::default(),
+        )
+        .unwrap()
+        .meta;
+        let actual = f.doc.nodes[root].ifc.as_ref().unwrap();
+        assert_eq!(actual.paragraph.text(), text);
+        assert_eq!(actual.text_nowrap, expected.text_nowrap);
+        assert_eq!(actual.nowrap, expected.nowrap);
+    }
+}
+
+#[test]
+fn split_text_keeps_its_projection_without_affecting_other_blocks() {
+    use crate::layout::test_support::IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS;
+
+    let mut f = block_fixture("", |doc, root| {
+        for _ in 0..3 {
+            let block = doc.append_element(Some(root), "p", Some("display:block"));
+            doc.append_text(block, "abc def");
+        }
+    });
+    enable(&mut f);
+    let middle = f.doc.nodes[f.root].children[1];
+    let split = f.doc.nodes[middle].children[0];
+    f.doc.set_continuation_break(Some((split, 4)));
+    IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.set(0);
+    assign(&mut f);
+    let mut cx = LayoutContext::new();
+    for &root in &f.doc.nodes[f.root].children {
+        let actual = f.doc.nodes[root].ifc.as_ref().unwrap();
+        let lines =
+            actual
+                .paragraph
+                .break_all(&mut cx, &actual.options, 600.0, &shodo::AtomicSizes::EMPTY);
+        assert_eq!(lines.len(), if root == middle { 2 } else { 1 });
+    }
+    assert_eq!(IFC_CANDIDATE_BOX_MEMBERSHIP_STEPS.get(), 1);
+}
+
 #[test]
 fn only_white_space_that_white_space_keeps_makes_a_root() {
     // CSS Text 3, 4.1 and CSS 2.1, 9.4.2: preserved white space forms a line
@@ -1951,6 +2322,961 @@ fn paragraphs_are_not_kept_by_default() {
     assert_ne!(fixture.doc.ifc_last_build(), Some(IfcBuildMode::Retained));
 }
 
+fn screen_layout(doc: &mut Document, width: f32) -> Result<(), LayoutError> {
+    doc.mark_in_document_flags();
+    let rules = raikiri_style::build_rule_tree(doc);
+    let cascade = raikiri_style::cascade(doc, &rules).unwrap();
+    let mut page = raikiri_traits::PageBox::new();
+    page.width = width;
+    crate::layout_single_page(doc, &cascade, page)
+}
+
+fn shape_id(doc: &Document, root: usize) -> u64 {
+    doc.nodes[root].ifc.as_ref().unwrap().paragraph.id()
+}
+
+#[test]
+fn screen_inline_edits_keep_unrelated_runs_and_follow_style_changes() {
+    let mut blocks = Vec::new();
+    let mut fixture = block_fixture("", |doc, root| {
+        for _ in 0..3 {
+            let p = doc.append_element(Some(root), "p", Some("display:block"));
+            doc.append_text(p, "prefix ");
+            let span = doc.append_element(Some(p), "span", Some("letter-spacing:1px"));
+            let inner = doc.append_element(Some(span), "i", Some("font-size:12px"));
+            let text = doc.append_text(inner, "body");
+            doc.append_text(p, " tail");
+            blocks.push((p, span, text));
+        }
+    });
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let ids = |doc: &mut Document, width| {
+        screen_layout(doc, width).unwrap();
+        blocks
+            .iter()
+            .map(|&(p, _, _)| shape_id(doc, p))
+            .collect::<Vec<_>>()
+    };
+    let original = ids(doc, 600.0);
+    assert_eq!(ids(doc, 60.0), original);
+    let (p, span, text) = blocks[1];
+    doc.set_character_data(text, "changed").unwrap();
+    let changed = ids(doc, 600.0);
+    assert_eq!(original[0], changed[0]);
+    assert_ne!(original[1], changed[1]);
+    assert_eq!(original[2], changed[2]);
+    assert_eq!(
+        doc.nodes[p].ifc.as_ref().unwrap().paragraph.text(),
+        "prefix changed tail"
+    );
+    doc.set_element_inline_style(span, Some("letter-spacing:2px".into()));
+    let styled = ids(doc, 600.0);
+    assert_ne!(styled[1], changed[1]);
+    assert_eq!(styled[0], changed[0]);
+    assert_eq!(styled, ids(doc, 600.0));
+}
+
+#[test]
+fn screen_inline_hits_follow_font_changes_and_do_not_survive_a_sibling_failure() {
+    let mut f = many_paragraphs(2);
+    let doc = &mut f.doc;
+    let root = f.root;
+    let span = doc.append_element(Some(root), "span", None::<&str>);
+    doc.append_text(span, "tail");
+    let sibling = doc.nodes[doc.parent_of(root).unwrap()].children[1];
+    let text = doc.nodes[sibling].children[0];
+    let fonts = ahem_fonts();
+    doc.set_font_collection_with_limits(
+        fonts.clone(),
+        Limits {
+            max_shaped_glyphs: Some(32),
+            ..Limits::default()
+        },
+    );
+    screen_layout(doc, 600.0).unwrap();
+    let original = shape_id(doc, root);
+    screen_layout(doc, 200.0).unwrap();
+    assert_eq!(shape_id(doc, root), original);
+
+    fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let updated = shape_id(doc, root);
+    assert_ne!(updated, original);
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(shape_id(doc, root), updated);
+
+    doc.set_character_data(text, &"x".repeat(64)).unwrap();
+    assert!(matches!(
+        screen_layout(doc, 600.0),
+        Err(LayoutError::IfcLimitExceeded { node, .. }) if node == sibling
+    ));
+    assert!(doc.nodes[root].ifc.is_none());
+    doc.set_character_data(text, "fixed").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), updated);
+    let recovered = shape_id(doc, root);
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(shape_id(doc, root), recovered);
+
+    doc.set_font_collection_with_limits(
+        fonts,
+        Limits {
+            max_shaped_glyphs: Some(8),
+            ..Limits::default()
+        },
+    );
+    assert!(matches!(
+        screen_layout(doc, 600.0),
+        Err(LayoutError::IfcLimitExceeded { node, .. }) if node == root
+    ));
+}
+
+#[test]
+fn screen_inline_skips_only_paragraphs_that_have_generated_content() {
+    let mut blocks = Vec::new();
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        ".front::before {content:'front '} .back::after {content:' back'}",
+        "",
+        |doc, root| {
+            for _ in 0..3 {
+                let p = doc.append_element(Some(root), "p", Some("display:block"));
+                let span = doc.append_element(Some(p), "span", Some("display:inline"));
+                doc.append_text(span, "item");
+                blocks.push((p, span));
+            }
+        },
+    );
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let ids = |doc: &mut Document| {
+        screen_layout(doc, 600.0).unwrap();
+        blocks
+            .iter()
+            .map(|&(p, _)| shape_id(doc, p))
+            .collect::<Vec<_>>()
+    };
+    let text = |doc: &Document, i: usize| {
+        doc.nodes[blocks[i].0]
+            .ifc
+            .as_ref()
+            .unwrap()
+            .paragraph
+            .text()
+            .to_owned()
+    };
+    let initial = ids(doc);
+    doc.set_element_attribute(blocks[0].0, "class", "front")
+        .unwrap();
+    doc.set_element_attribute(blocks[2].1, "class", "back")
+        .unwrap();
+    let generated = ids(doc);
+    assert_eq!(text(doc, 0), "front item");
+    assert_eq!(text(doc, 2), "item back");
+    assert_ne!(generated[0], initial[0]);
+    assert_ne!(generated[2], initial[2]);
+    assert_eq!(generated[1], initial[1]);
+    let same = ids(doc);
+    assert_ne!(same[0], generated[0]);
+    assert_ne!(same[2], generated[2]);
+    assert_eq!(same[1], initial[1]);
+    doc.set_element_attribute(blocks[0].0, "class", "").unwrap();
+    doc.set_element_attribute(blocks[2].1, "class", "").unwrap();
+    let cleared = ids(doc);
+    assert_eq!(text(doc, 0), "item");
+    assert_eq!(text(doc, 2), "item");
+    assert_eq!(cleared[1], initial[1]);
+    assert_eq!(ids(doc), cleared);
+}
+
+#[test]
+fn screen_inline_recomputes_relative_offsets_and_breaks_on_a_hit() {
+    let mut fixture = block_fixture("", |doc, root| {
+        let span = doc.append_element(Some(root), "span", Some("position:relative;left:7px"));
+        doc.append_text(span, "one two three four five six seven eight nine");
+    });
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let span = doc.nodes[root].children[0];
+    screen_layout(doc, 700.0).unwrap();
+    let before = doc.nodes[root].ifc.as_ref().unwrap();
+    assert_eq!(before.relative_offset(span), Some((7.0, 0.0)));
+    let old_lines = before.lines.as_ref().unwrap().lines.clone();
+    let id = before.paragraph.id();
+
+    doc.set_element_inline_style(span, Some("position:relative;left:25%".into()));
+    screen_layout(doc, 100.0).unwrap();
+    let after = doc.nodes[root].ifc.as_ref().unwrap();
+    assert_eq!(after.paragraph.id(), id);
+    let width = after.containing_width.unwrap();
+    assert_eq!(after.relative_offset(span), Some((width * 0.25, 0.0)));
+    assert!(after.lines.as_ref().unwrap().lines.len() > old_lines.len());
+}
+
+#[test]
+fn screen_inline_boundaries_matter_even_with_identical_text_and_preorder() {
+    let mut fixture = block_fixture("", |doc, root| {
+        let span = doc.append_element(Some(root), "span", Some("letter-spacing:1px"));
+        doc.append_text(span, "left");
+        doc.append_text(root, "right");
+    });
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let span = doc.nodes[root].children[0];
+    let right = doc.nodes[root].children[1];
+    let shape = |doc: &mut Document| {
+        screen_layout(doc, 100.0).unwrap();
+        assert_eq!(
+            doc.nodes[root].ifc.as_ref().unwrap().paragraph.text(),
+            "leftright"
+        );
+        shape_id(doc, root)
+    };
+    let first = shape(doc);
+    assert_eq!(first, shape(doc));
+    doc.append_child(span, right).unwrap();
+    let nested = shape(doc);
+    assert_ne!(first, nested);
+    assert_eq!(nested, shape(doc));
+    doc.set_element_text_content(span, "leftright").unwrap();
+    let replaced = shape(doc);
+    assert_ne!(nested, replaced);
+    assert_eq!(replaced, shape(doc));
+}
+
+#[test]
+fn screen_inline_skips_non_text_inputs_and_variable_edges() {
+    for (tag, css) in [
+        ("span", "padding-left:3px"),
+        ("span", "margin-right:10%"),
+        ("span", "margin-left:max(0px, 1%)"),
+        ("span", "display:inline-block"),
+        ("span", "display:contents"),
+        ("span", "float:left"),
+        ("span", "position:absolute"),
+        ("span", "font-variation-settings:'wght' -0"),
+        ("br", ""),
+        ("wbr", ""),
+    ] {
+        let mut fixture = block_fixture("", |doc, root| {
+            doc.append_text(root, "before");
+            let element = doc.append_element(Some(root), tag, Some(css));
+            if tag == "span" {
+                doc.append_text(element, "span");
+            }
+            doc.append_text(root, "after");
+        });
+        enable(&mut fixture);
+        let doc = &mut fixture.doc;
+        let root = fixture.root;
+        screen_layout(doc, 600.0).unwrap();
+        let initial = shape_id(doc, root);
+        screen_layout(doc, 300.0).unwrap();
+        assert_ne!(initial, shape_id(doc, root), "{tag} {css}");
+    }
+}
+
+#[test]
+fn editing_one_block_only_shapes_its_changed_text_again() {
+    let mut fixture = many_paragraphs(3);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(fixture.root).unwrap();
+    let roots = doc.nodes[body].children.clone();
+    let shape_ids = |doc: &mut Document| {
+        screen_layout(doc, 600.0).unwrap();
+        roots
+            .iter()
+            .map(|&id| shape_id(doc, id))
+            .collect::<Vec<_>>()
+    };
+    let original = shape_ids(doc);
+    let changed = doc.nodes[roots[1]].children[0];
+    doc.set_character_data(changed, "changed").unwrap();
+    let after = shape_ids(doc);
+    assert_eq!(
+        doc.nodes[roots[1]].ifc.as_ref().unwrap().paragraph.text(),
+        "changed"
+    );
+    assert_ne!(after[1], original[1]);
+    assert_eq!(after[0], original[0]);
+    assert_eq!(after[2], original[2]);
+}
+
+#[test]
+fn screen_table_edits_preserve_other_paragraphs_and_reflow_their_lines() {
+    use crate::layout::test_support::IFC_PREPARED_INPUTS;
+
+    for layout in ["auto", "fixed"] {
+        let table = format!("display:table;width:100%;table-layout:{layout};border-spacing:0");
+        let mut cells = Vec::new();
+        let mut f = block_fixture(&table, |doc, root| {
+            for _ in 0..3 {
+                let row = doc.append_element(Some(root), "tr", Some("display:table-row"));
+                for text in ["aa bb cc dd", "xx"] {
+                    let cell = doc.append_element(Some(row), "td", Some("display:table-cell"));
+                    doc.append_text(cell, text);
+                    cells.push(cell);
+                }
+            }
+        });
+        enable(&mut f);
+        let doc = &mut f.doc;
+        doc.set_ifc_parallel_threshold(2);
+        let render = |doc: &mut Document, width, count| {
+            IFC_PREPARED_INPUTS.set(0);
+            screen_layout(doc, width).unwrap();
+            assert_eq!(IFC_PREPARED_INPUTS.get(), count, "{layout}");
+            cells
+                .iter()
+                .map(|&id| shape_id(doc, id))
+                .collect::<Vec<_>>()
+        };
+        let initial = render(doc, 400.0, 6);
+        let first = cells[0];
+        let wide = doc.nodes[first].ifc_lines().unwrap().to_vec();
+        assert_eq!(wide.len(), 1);
+        assert_eq!(render(doc, 80.0, 0), initial);
+        assert!(doc.nodes[first].ifc_lines().unwrap().len() > wide.len());
+        assert_eq!(render(doc, 400.0, 0), initial);
+        assert_eq!(doc.nodes[first].ifc_lines().unwrap().len(), wide.len());
+        let last = cells[5];
+        let text = doc.nodes[last].children[0];
+        doc.set_character_data(text, &"x".repeat(32)).unwrap();
+        let edited = render(doc, 400.0, 1);
+        assert_eq!(&edited[..5], &initial[..5]);
+        assert_ne!(edited[5], initial[5]);
+        let lines = doc.nodes[first].ifc_lines().unwrap();
+        assert_eq!(lines.len() > 1, layout == "auto");
+        assert_eq!(wide[0].text(), "aa bb cc dd");
+        doc.set_element_text_content(last, "x".repeat(32)).unwrap();
+        assert_ne!(text, doc.nodes[last].children[0]);
+        let replaced = render(doc, 400.0, 1);
+        assert_eq!(&replaced[..5], &edited[..5]);
+        assert_ne!(replaced[5], edited[5]);
+    }
+}
+
+#[test]
+fn collapsed_cell_borders_reflow_retained_text_across_an_anonymous_cell() {
+    let (mut first, mut between, mut last) = (0, 0, 0);
+    let mut f = block_fixture(
+        "display:table;table-layout:fixed;width:100%;border-collapse:collapse",
+        |doc, root| {
+            let row = doc.append_element(Some(root), "tr", Some("display:table-row"));
+            first = doc.append_element(Some(row), "td", Some("display:table-cell"));
+            doc.append_text(first, "aa bb cc dd");
+            between = doc.append_text(row, "xx");
+            last = doc.append_element(Some(row), "td", Some("display:table-cell"));
+            doc.append_text(last, "yy");
+        },
+    );
+    enable(&mut f);
+    let doc = &mut f.doc;
+    let render = |doc: &mut Document| {
+        screen_layout(doc, 360.0).unwrap();
+        assert!(doc.anonymous_cell_of(between).is_some());
+        (shape_id(doc, first), shape_id(doc, last))
+    };
+    let original = render(doc);
+    assert_eq!(doc.nodes[first].ifc_lines().unwrap().len(), 1);
+    doc.set_element_inline_style(
+        first,
+        Some("display:table-cell;border-right:36px solid".into()),
+    );
+    doc.set_element_inline_style(last, Some("display:table-cell;font-size:16px".into()));
+    let edited = render(doc);
+    assert_eq!(edited.0, original.0);
+    assert_ne!(edited.1, original.1);
+    assert!(doc.nodes[first].ifc_lines().unwrap().len() > 1);
+    doc.set_element_inline_style(first, Some("display:table-cell".into()));
+    assert_eq!(render(doc), edited);
+    assert_eq!(doc.nodes[first].ifc_lines().unwrap().len(), 1);
+}
+
+#[test]
+fn screen_reuse_only_queues_new_text_inputs() {
+    use crate::layout::test_support::{
+        IFC_PREPARED_INPUTS, IFC_PREPARED_STYLES, IFC_ROOT_BUILDERS,
+    };
+
+    let mut fixture = many_paragraphs(64);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(root).unwrap();
+    let changed = doc.nodes[body].children[31];
+    let text = doc.nodes[changed].children[0];
+    let count = |doc: &mut Document| {
+        IFC_PREPARED_INPUTS.set(0);
+        IFC_PREPARED_STYLES.set(0);
+        IFC_ROOT_BUILDERS.set(0);
+        screen_layout(doc, 600.0).unwrap();
+        assert_eq!(IFC_ROOT_BUILDERS.get(), 0);
+        assert_eq!(
+            IFC_PREPARED_STYLES.get() == 0,
+            IFC_PREPARED_INPUTS.get() == 0
+        );
+        IFC_PREPARED_INPUTS.get()
+    };
+    assert_eq!(count(doc), 64);
+    let old = shape_id(doc, changed);
+    doc.set_character_data(text, "edited").unwrap();
+    assert_eq!(count(doc), 1);
+    assert_ne!(shape_id(doc, changed), old);
+    let edited = shape_id(doc, changed);
+    doc.set_element_inline_style(
+        changed,
+        Some("display:block;font:10px Ahem;line-height:10px;text-indent:17px".into()),
+    );
+    assert_eq!(count(doc), 0);
+    assert_eq!(shape_id(doc, changed), edited);
+}
+
+#[test]
+fn screen_reuse_observes_first_line_opacity_in_the_public_pseudo_map() {
+    use raikiri_style::{ComputedValues, PseudoElem, PseudoValueArc, StyleNodeId};
+
+    let mut f = block_fixture("", |doc, root| {
+        let block = doc.append_element(Some(root), "p", Some("display:block"));
+        doc.append_text(block, "line");
+    });
+    enable(&mut f);
+    let block = f.doc.nodes[f.root].children[0];
+    let mut style = ComputedValues::initial();
+    style.opacity = 0.5;
+    f.cascade.pseudo.insert(
+        (StyleNodeId::new(f.root as u64), PseudoElem::FirstLine),
+        PseudoValueArc::new(style),
+    );
+    assert!(!f.cascade.has_first_line_styles());
+    crate::layout_single_page(&mut f.doc, &f.cascade, raikiri_traits::PageBox::new()).unwrap();
+    assert_eq!(
+        f.doc.nodes[block].ifc.as_ref().unwrap().first_line_opacity,
+        Some(0.5)
+    );
+}
+
+#[test]
+fn screen_reuse_respects_descendants_of_low_level_text_nodes() {
+    let mut f = block_fixture("", |doc, root| {
+        let text = doc.append_text(root, "outer");
+        let block = doc.append_element(Some(text), "p", Some("display:block"));
+        doc.append_text(block, "inner");
+    });
+    enable(&mut f);
+    let text = f.doc.nodes[f.root].children[0];
+    let block = f.doc.nodes[text].children[0];
+    screen_layout(&mut f.doc, 600.0).unwrap();
+    assert!(is_root(&f, f.root));
+    assert!(!is_root(&f, block));
+}
+
+#[test]
+fn screen_reuse_matches_the_full_projection_for_text_block_metadata() {
+    for css in [
+        "text-align:right;text-indent:10%;white-space:pre-wrap",
+        "overflow:hidden;white-space:nowrap;text-overflow:ellipsis;width:10px",
+        "line-clamp:1;overflow:hidden;position:fixed",
+        "writing-mode:vertical-rl;height:40px;direction:rtl",
+    ] {
+        let mut f = block_fixture(css, |doc, root| {
+            doc.append_text(root, "one two three");
+        });
+        enable(&mut f);
+        let root = f.root;
+        let expected = super::super::projection::project_ifc_builder(
+            &f.doc,
+            &f.cascade,
+            root,
+            f.doc.font_collection().unwrap(),
+            &Limits::default(),
+        )
+        .unwrap()
+        .meta;
+        let mut id = None;
+        for width in [600.0, 100.0] {
+            screen_layout(&mut f.doc, width).unwrap();
+            let actual = f.doc.nodes[root].ifc.as_ref().unwrap();
+            assert_eq!(
+                *id.get_or_insert(actual.paragraph.id()),
+                actual.paragraph.id()
+            );
+            assert_eq!(actual.options, expected.options);
+            assert_eq!(actual.indent, expected.indent);
+            assert_eq!(actual.writing_mode, expected.writing_mode);
+            assert_eq!(actual.rtl, expected.rtl);
+            assert_eq!(actual.fixed, expected.fixed);
+            assert_eq!(actual.ellipsis, expected.ellipsis);
+            assert_eq!(actual.line_clamp, expected.line_clamp);
+            assert_eq!(actual.nowrap, expected.nowrap);
+            assert_eq!(actual.text_nowrap, expected.text_nowrap);
+        }
+    }
+}
+
+#[test]
+fn screen_reuse_tracks_a_moved_block_when_most_of_its_siblings_change() {
+    let mut fixture = many_paragraphs(5);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(fixture.root).unwrap();
+    let roots = doc.nodes[body].children.clone();
+    doc.set_element_inline_style(
+        roots[2],
+        Some("display:block;font:10px Ahem;vertical-align:3px".into()),
+    );
+    screen_layout(doc, 600.0).unwrap();
+    let original = roots
+        .iter()
+        .map(|&idx| shape_id(doc, idx))
+        .collect::<Vec<_>>();
+
+    // The one hit moves before all the misses in document order and
+    // remains between misses in node order. New data must follow each node.
+    doc.pre_insert(body, roots[2], Some(roots[0])).unwrap();
+    for i in [4, 3, 1, 0] {
+        let text = doc.nodes[roots[i]].children[0];
+        doc.set_character_data(text, &format!("edited {i}"))
+            .unwrap();
+    }
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(doc.nodes[body].children[0], roots[2]);
+    assert_eq!(shape_id(doc, roots[2]), original[2]);
+    let moved = doc.nodes[roots[2]].layout.location.y;
+    let mut updated = Vec::new();
+    for (i, &root) in roots.iter().enumerate() {
+        let id = shape_id(doc, root);
+        updated.push(id);
+        if i != 2 {
+            assert_ne!(id, original[i]);
+            assert_eq!(
+                doc.nodes[root].ifc.as_ref().unwrap().paragraph.text(),
+                format!("edited {i}")
+            );
+            assert!(doc.nodes[root].layout.location.y > moved);
+        }
+    }
+    screen_layout(doc, 100.0).unwrap();
+    for (&root, id) in roots.iter().zip(updated) {
+        assert_eq!(shape_id(doc, root), id);
+    }
+}
+
+#[test]
+fn screen_reuse_keeps_the_source_identity_and_recomputes_lines() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    screen_layout(doc, 600.0).unwrap();
+    let id = shape_id(doc, root);
+    let wide = doc.nodes[root].ifc_lines().unwrap().to_vec();
+    screen_layout(doc, 60.0).unwrap();
+    assert_eq!(id, shape_id(doc, root));
+    assert!(doc.nodes[root].ifc_lines().unwrap().len() > wide.len());
+    let child = doc.nodes[root].children[0];
+    doc.set_character_data(child, "aa  bb cc dd ee ff").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let collapsed = shape_id(doc, root);
+    assert_ne!(collapsed, id);
+    doc.set_element_text_content(root, "aa  bb cc dd ee ff")
+        .unwrap();
+    assert_ne!(doc.nodes[root].children[0], child);
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(collapsed, shape_id(doc, root));
+    assert_eq!(wide[0].text(), "aa bb cc dd ee ff");
+}
+
+#[test]
+fn screen_reuse_preserves_the_authored_variation_bits() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let axis = |doc: &Document| {
+        doc.nodes[root].ifc_lines().unwrap()[0]
+            .fragments()
+            .find_map(|f| match f {
+                shodo::Fragment::GlyphRun(run) => Some(run.variations()[0].value.to_bits()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    for value in ["0", "-0", "0"] {
+        doc.set_element_inline_style(
+            root,
+            Some(
+                format!("display:block;font:10px Ahem;font-variation-settings:'TEST' {value}")
+                    .into(),
+            ),
+        );
+        screen_layout(doc, 600.0).unwrap();
+        assert_eq!(axis(doc), value.parse::<f32>().unwrap().to_bits());
+    }
+}
+
+#[test]
+fn screen_reuse_is_dropped_with_explicit_retention_and_excludes_windows() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    doc.set_ifc_retain_paragraphs(true);
+    screen_layout(doc, 600.0).unwrap();
+    let first = shape_id(doc, root);
+    doc.set_ifc_retain_paragraphs(false);
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), first);
+    let mut window = doc
+        .extract_continuation((0..doc.node_count()).collect())
+        .unwrap();
+    screen_layout(&mut window, 600.0).unwrap();
+    let id = shape_id(&window, root);
+    screen_layout(&mut window, 600.0).unwrap();
+    assert_ne!(id, shape_id(&window, root));
+}
+
+#[test]
+fn screen_reuse_does_not_cross_a_paged_layout() {
+    let mut fixture = many_paragraphs(2);
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    screen_layout(doc, 600.0).unwrap();
+    let screen = shape_id(doc, root);
+    let first_line = doc.nodes[root].ifc_lines().unwrap()[0].clone();
+    let rules = raikiri_style::build_rule_tree(doc);
+    let cascade = raikiri_style::cascade(doc, &rules).unwrap();
+    let page = crate::layout::test_support::page_box_800x600();
+    crate::layout_pages(doc, &cascade, page).unwrap();
+    let paged = shape_id(doc, root);
+    assert_ne!(screen, paged);
+    assert!(doc.ifc.as_ref().unwrap().screen.is_none());
+    screen_layout(doc, 600.0).unwrap();
+    let current = shape_id(doc, root);
+    assert_ne!(screen, current);
+    assert_ne!(paged, current);
+    screen_layout(doc, 220.0).unwrap();
+    assert_eq!(current, shape_id(doc, root));
+    assert_eq!(first_line.text(), "aa bb cc dd ee ff");
+}
+
+#[test]
+fn screen_reuse_applies_the_current_indent() {
+    let mut fixture = many_paragraphs(1);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let root = fixture.root;
+    let mut initial = None;
+    for indent in [0, 30, 0] {
+        doc.set_element_inline_style(
+            root,
+            Some(format!("display:block;font:10px Ahem;text-indent:{indent}px").into()),
+        );
+        screen_layout(doc, 600.0).unwrap();
+        let id = shape_id(doc, root);
+        assert_eq!(*initial.get_or_insert(id), id);
+        let start = doc.nodes[root].ifc_lines().unwrap()[0]
+            .fragments()
+            .find_map(|f| match f {
+                shodo::Fragment::GlyphRun(run) => Some(run.inline_start()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(start, indent as f32);
+    }
+}
+
+#[test]
+fn screen_reuse_reports_the_first_failed_shape_without_publishing_hits() {
+    for parallel in [false, true] {
+        let mut fixture = many_paragraphs(40);
+        let doc = &mut fixture.doc;
+        let body = doc.parent_of(fixture.root).unwrap();
+        let roots = doc.nodes[body].children.clone();
+        doc.set_font_collection_with_limits(
+            ahem_fonts(),
+            Limits {
+                max_shaped_glyphs: Some(32),
+                ..Limits::default()
+            },
+        );
+        doc.set_ifc_parallel_build(parallel);
+        doc.set_ifc_parallel_threshold(2);
+        screen_layout(doc, 600.0).unwrap();
+        let original = shape_id(doc, roots[0]);
+        for index in [29, 7] {
+            let child = doc.nodes[roots[index]].children[0];
+            doc.set_character_data(child, &"a".repeat(64)).unwrap();
+        }
+        let failure = screen_layout(doc, 600.0);
+        assert!(
+            matches!(failure, Err(LayoutError::IfcLimitExceeded { node, .. }) if node == roots[7])
+        );
+        assert!(roots.iter().all(|&id| doc.nodes[id].ifc.is_none()));
+        for index in [7, 29] {
+            let child = doc.nodes[roots[index]].children[0];
+            doc.set_character_data(child, "fixed").unwrap();
+        }
+        screen_layout(doc, 600.0).unwrap();
+        assert_ne!(original, shape_id(doc, roots[0]));
+    }
+}
+
+#[test]
+fn screen_reuse_does_not_publish_a_pass_that_crossed_a_font_update() {
+    let mut fixture = many_paragraphs(1);
+    enable(&mut fixture);
+    let fonts = fixture.doc.font_collection().unwrap().clone();
+    let mut saved = ScreenParagraphs::default();
+    let mut cx = LayoutContext::new();
+    for pass_number in 0..3 {
+        let mut pass = saved.begin(&fonts, true).unwrap();
+        if pass_number == 0 {
+            // The paragraph itself will be tagged with the new generation.
+            fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+        }
+        let source = SingleText::find(&fixture.doc, &fixture.cascade, fixture.root).unwrap();
+        let projected = source
+            .project(
+                &fixture.doc,
+                &fixture.cascade,
+                &fonts,
+                &Limits::default(),
+                &mut TextStyles::default(),
+                Some(&mut pass),
+            )
+            .unwrap();
+        assert_eq!(projected.is_none(), pass_number == 2);
+        if let Some(projected) = projected {
+            let built = projected.build(&mut cx, &fonts).unwrap();
+            assert!(!built.paragraph.font_is_stale());
+            saved = pass.inputs.finish(&mut vec![(fixture.root, built)], &fonts);
+        }
+    }
+}
+
+#[test]
+fn screen_reuse_scopes_generated_content_to_its_owner() {
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        ".label::before {content:attr(title)} .label::after {content:'!'}",
+        "",
+        |doc, root| {
+            for text in ["a", "b", "c"] {
+                let p = doc.append_element(Some(root), "p", Some("display:block"));
+                doc.append_text(p, text);
+            }
+        },
+    );
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let roots = doc.nodes[fixture.root].children.clone();
+    let ids = |doc: &mut Document| {
+        screen_layout(doc, 600.0).unwrap();
+        roots.iter().map(|&i| shape_id(doc, i)).collect::<Vec<_>>()
+    };
+    let original = ids(doc);
+    doc.set_element_attribute(roots[0], "title", "first")
+        .unwrap();
+    doc.set_element_attribute(roots[0], "class", "label")
+        .unwrap();
+    let first = ids(doc);
+    assert_eq!(first[1..], original[1..]);
+    assert_ne!(first[0], original[0]);
+    assert_eq!(
+        doc.nodes[roots[0]].ifc.as_ref().unwrap().paragraph.text(),
+        "firsta!"
+    );
+    doc.set_element_attribute(roots[0], "title", "next")
+        .unwrap();
+    let text = doc.nodes[roots[1]].children[0];
+    doc.set_character_data(text, "edit").unwrap();
+    let second = ids(doc);
+    assert_ne!(first[0], second[0]);
+    assert_ne!(first[1], second[1]);
+    assert_eq!(first[2], second[2]);
+    assert_eq!(
+        doc.nodes[roots[0]].ifc.as_ref().unwrap().paragraph.text(),
+        "nexta!"
+    );
+    doc.set_element_attribute(roots[0], "class", "").unwrap();
+    doc.set_element_attribute(roots[2], "class", "label")
+        .unwrap();
+    let third = ids(doc);
+    assert_eq!(third[1], second[1]);
+    assert_ne!(third[2], second[2]);
+    assert_eq!(
+        doc.nodes[roots[0]].ifc.as_ref().unwrap().paragraph.text(),
+        "a"
+    );
+    assert_eq!(
+        doc.nodes[roots[2]].ifc.as_ref().unwrap().paragraph.text(),
+        "c!"
+    );
+    let fourth = ids(doc);
+    assert_eq!(third[..2], fourth[..2]);
+    assert_ne!(third[2], fourth[2]);
+}
+
+#[test]
+fn screen_reuse_updates_a_counter_read_on_a_later_sibling() {
+    let mut source = 0;
+    let mut label = 0;
+    let mut other = 0;
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        "h2::before {content:counter(n)}",
+        "counter-reset:n 2",
+        |doc, root| {
+            source = doc.append_element(Some(root), "p", Some("display:block;counter-increment:n"));
+            doc.append_text(source, "start");
+            label = doc.append_element(Some(root), "h2", Some("display:block"));
+            doc.append_text(label, "heading");
+            other = doc.append_element(Some(root), "p", Some("display:block"));
+            doc.append_text(other, "body");
+        },
+    );
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let layout = |doc: &mut Document, heading| {
+        screen_layout(doc, 600.0).unwrap();
+        assert_eq!(
+            doc.nodes[label].ifc.as_ref().unwrap().paragraph.text(),
+            heading
+        );
+        [source, label, other].map(|node| shape_id(doc, node))
+    };
+    let before = layout(doc, "3heading");
+    doc.set_element_inline_style(source, Some("display:block;counter-increment:n 5".into()));
+    let after = layout(doc, "7heading");
+    assert_eq!(before[0], after[0]);
+    assert_ne!(before[1], after[1]);
+    assert_eq!(before[2], after[2]);
+}
+
+#[test]
+fn screen_reuse_excludes_inherited_first_line_and_letter() {
+    for selector in ["::first-letter", "::first-line"] {
+        let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+            &format!("div{selector} {{font-size:20px}}"),
+            "",
+            |doc, root| {
+                let p = doc.append_element(Some(root), "p", Some("display:block"));
+                doc.append_text(p, "alpha");
+            },
+        );
+        enable(&mut fixture);
+        let doc = &mut fixture.doc;
+        let p = doc.nodes[fixture.root].children[0];
+        screen_layout(doc, 600.0).unwrap();
+        let first = shape_id(doc, p);
+        screen_layout(doc, 600.0).unwrap();
+        assert_ne!(first, shape_id(doc, p));
+    }
+}
+
+#[test]
+fn screen_reuse_stops_when_a_pseudo_element_supplies_text() {
+    let mut fixture = crate::layout::ifc::test_support::sheet_fixture(
+        ".label::before {content:'new '}",
+        "",
+        |doc, root| {
+            doc.append_text(root, "label");
+        },
+    );
+    enable(&mut fixture);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    screen_layout(doc, 600.0).unwrap();
+    let original = shape_id(doc, root);
+    doc.set_element_attribute(root, "class", "label").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, root), original);
+    assert!(
+        doc.nodes[root]
+            .ifc
+            .as_ref()
+            .unwrap()
+            .paragraph
+            .text()
+            .starts_with("new ")
+    );
+}
+
+#[test]
+fn screen_reuse_tracks_font_layers_generations_and_limits() {
+    let mut fixture = many_paragraphs(1);
+    let root = fixture.root;
+    let doc = &mut fixture.doc;
+    let fonts = ahem_fonts();
+    doc.set_font_collection(fonts.clone());
+    screen_layout(doc, 600.0).unwrap();
+    let id = shape_id(doc, root);
+    doc.set_font_collection(fonts.clone());
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(id, shape_id(doc, root));
+    fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let updated = shape_id(doc, root);
+    assert_ne!(updated, id);
+    let other = ahem_fonts();
+    doc.set_font_collection(other.clone());
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(updated, shape_id(doc, root));
+    doc.set_font_collection_with_limits(
+        other,
+        Limits {
+            max_text_bytes: Some(1),
+            ..Limits::default()
+        },
+    );
+    assert!(matches!(
+        screen_layout(doc, 600.0),
+        Err(LayoutError::IfcLimitExceeded { .. })
+    ));
+}
+
+#[test]
+fn screen_reuse_checks_inherited_language_styles_and_structure() {
+    let mut fixture = many_paragraphs(3);
+    enable(&mut fixture);
+    let doc = &mut fixture.doc;
+    let body = doc.parent_of(fixture.root).unwrap();
+    let roots = doc.nodes[body].children.clone();
+    let middle = roots[1];
+    let last = roots[2];
+    screen_layout(doc, 600.0).unwrap();
+    let id = shape_id(doc, middle);
+    doc.set_element_attribute(body, "lang", "tr").unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    let changed = shape_id(doc, middle);
+    assert_ne!(changed, id);
+    let unchanged = shape_id(doc, last);
+    doc.set_element_inline_style(middle, Some("display:block;font:20px Ahem".into()));
+    screen_layout(doc, 600.0).unwrap();
+    let styled = shape_id(doc, middle);
+    assert_ne!(styled, changed);
+    assert_eq!(shape_id(doc, last), unchanged);
+    doc.append_text(middle, " more");
+    screen_layout(doc, 600.0).unwrap();
+    assert_ne!(shape_id(doc, middle), styled);
+    assert_eq!(shape_id(doc, last), unchanged);
+    assert!(
+        doc.nodes[middle]
+            .ifc
+            .as_ref()
+            .unwrap()
+            .paragraph
+            .text()
+            .ends_with(" more")
+    );
+    doc.pre_remove(body, middle).unwrap();
+    screen_layout(doc, 600.0).unwrap();
+    assert_eq!(shape_id(doc, last), unchanged);
+}
+
 #[test]
 fn turning_retention_off_drops_the_kept_paragraphs() {
     let mut fixture = many_paragraphs(8);
@@ -1981,6 +3307,55 @@ fn a_mutation_of_the_document_drops_the_kept_paragraphs() {
         .find(|(idx, _)| *idx == fixture.root)
         .expect("root");
     assert_eq!(lines.first().map(String::as_str), Some("zz yy"));
+}
+
+#[test]
+fn retained_paragraphs_follow_the_values_of_target_counters() {
+    use crate::layout::ifc::test_support::sheet_fixture;
+
+    let make = || {
+        let mut fixture = sheet_fixture(
+            "div::after {content:target-counter('#ref', page)} \
+             p::after {content:target-counters('#ref', part, '.')}",
+            "",
+            |doc, root| {
+                doc.append_text(root, "page");
+                let body = doc.parent_of(root).unwrap();
+                let p = doc.append_element(Some(body), "p", Some("display:block"));
+                doc.append_text(p, "part");
+            },
+        );
+        enable(&mut fixture);
+        fixture
+    };
+    let mut fixture = make();
+    fixture.doc.set_ifc_retain_paragraphs(true);
+    for (page, expected, retained) in [
+        (None, "page", false),
+        (Some(2), "page2", false),
+        (Some(2), "page2", true),
+        (Some(13), "page13", false),
+        (None, "page", false),
+    ] {
+        let values = page.map(|n| {
+            let mut values = crate::TargetValues::new();
+            values.insert("ref", "page", vec![n]);
+            values.insert("ref", "part", vec![1, n]);
+            std::sync::Arc::new(values)
+        });
+        fixture.doc.set_target_values(values.clone());
+        assign(&mut fixture);
+        let root = fixture.doc.nodes[fixture.root].ifc.as_ref().unwrap();
+        assert_eq!(root.paragraph.text(), expected);
+        assert_eq!(
+            fixture.doc.ifc_last_build() == Some(IfcBuildMode::Retained),
+            retained
+        );
+        let mut fresh = make();
+        fresh.doc.set_target_values(values);
+        assign(&mut fresh);
+        assert_eq!(assigned_signature(&fixture), assigned_signature(&fresh));
+    }
 }
 
 #[test]
@@ -2016,4 +3391,380 @@ fn a_clone_does_not_keep_the_paragraphs() {
     let mut clone = fixture.doc.clone();
     assign_ifc_roots(&mut clone, &fixture.cascade).expect("assign");
     assert_ne!(clone.ifc_last_build(), Some(IfcBuildMode::Retained));
+}
+
+#[test]
+fn retained_paragraphs_follow_both_font_generations() {
+    for document_face in [false, true] {
+        let make = || {
+            block_fixture("font-family:'Noto Sans Test',Ahem", |doc, root| {
+                doc.append_text(root, "aa \u{0e70} bb");
+            })
+        };
+        let mut f = make();
+        let shared = ahem_fonts();
+        let fonts = shodo::font::FontCollection::for_document(&shared, &Limits::default());
+        f.doc.set_font_collection(fonts.clone());
+        f.doc.set_ifc_retain_paragraphs(true);
+        assign(&mut f);
+        let old = assigned_signature(&f);
+        assign(&mut f);
+        assert_eq!(f.doc.ifc_last_build(), Some(IfcBuildMode::Retained));
+
+        let changed = if document_face { &fonts } else { &shared };
+        changed.register(NOTO_SANS_TEST.to_vec()).unwrap();
+        let mut fresh = make();
+        fresh.doc.set_font_collection(fonts);
+        let expected = signature(fresh, false);
+        assert_ne!(old, expected);
+        assign(&mut f);
+        assert_eq!(assigned_signature(&f), expected);
+        assert_ne!(f.doc.ifc_last_build(), Some(IfcBuildMode::Retained));
+        assign(&mut f);
+        assert_eq!(f.doc.ifc_last_build(), Some(IfcBuildMode::Retained));
+    }
+}
+
+#[test]
+fn transferred_paragraphs_require_the_original_font_layer() {
+    let mut f = many_paragraphs(1);
+    enable(&mut f);
+    f.doc.set_ifc_retain_paragraphs(true);
+    assign(&mut f);
+    // A page placement probe hands its paragraphs to the first layout.
+    let state = f.doc.ifc.as_mut().unwrap();
+    let saved = state.retained.take().unwrap();
+    let generation = state.fonts.generations();
+    let replacement = ahem_fonts();
+    assert_eq!(replacement.generations(), generation);
+    f.doc.set_font_collection(replacement);
+    f.doc.ifc.as_mut().unwrap().retained = Some(saved);
+    assign(&mut f);
+    assert_ne!(f.doc.ifc_last_build(), Some(IfcBuildMode::Retained));
+}
+
+#[test]
+fn inheriting_paragraphs_without_fonts_does_nothing() {
+    let f = many_paragraphs(1);
+    let ids = (0..f.doc.node_count()).collect::<Vec<_>>();
+    let mut next = f.doc.extract_continuation(ids.clone()).unwrap();
+    let styles = f.cascade.extract(&ids);
+    next.inherit_continuation_paragraphs(&styles, &f.doc, &f.cascade);
+    next.inherit_continuation_spans(&styles, &f.doc, &f.cascade);
+    assert!(next.ifc.is_none());
+    next.set_font_collection(ahem_fonts());
+    next.inherit_continuation_paragraphs(&styles, &f.doc, &f.cascade);
+    next.inherit_continuation_spans(&styles, &f.doc, &f.cascade);
+    assert!(next.ifc.as_ref().unwrap().window_paragraphs.is_none());
+}
+
+#[test]
+fn continuation_requires_matching_source_fonts_and_limits() {
+    let mut f = many_paragraphs(1);
+    let fonts = ahem_fonts();
+    f.doc.set_font_collection(fonts.clone());
+    assign(&mut f);
+    let ids = (0..f.doc.node_count()).collect::<Vec<_>>();
+    let styles = f.cascade.extract(&ids);
+    for spans in [false, true] {
+        let shares = |source: &Document, target, limits| {
+            let mut next = source.extract_continuation(ids.clone()).unwrap();
+            next.set_font_collection_with_limits(target, limits);
+            if spans {
+                next.inherit_continuation_spans(&styles, source, &f.cascade);
+            } else {
+                next.inherit_continuation_paragraphs(&styles, source, &f.cascade);
+            }
+            next.ifc.as_ref().unwrap().window_paragraphs.is_some()
+        };
+        let source = f.doc.clone();
+        assert!(shares(&source, fonts.clone(), Limits::default()));
+        let other = ahem_fonts();
+        assert_eq!(other.generations(), fonts.generations());
+        assert!(!shares(&source, other, Limits::default()));
+        let limits = Limits {
+            max_text_bytes: Some(1),
+            ..Limits::default()
+        };
+        assert!(!shares(&source, fonts.clone(), limits));
+        let mut replaced = source;
+        replaced.set_font_collection(fonts.clone());
+        assert!(!shares(&replaced, fonts.clone(), Limits::default()));
+    }
+}
+
+#[test]
+fn continuation_rejects_a_pass_that_crossed_a_font_update() {
+    let mut f = many_paragraphs(1);
+    let fonts = ahem_fonts();
+    f.doc.set_font_collection(fonts.clone());
+    assign(&mut f);
+    let mut source = f.doc.clone();
+    fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+    assign(&mut f);
+    // Model a paragraph stamped after registration in a pass that began
+    // before it. Its own generation check alone would permit reuse.
+    let root = source.nodes[f.root].ifc.as_mut().unwrap();
+    root.paragraph = f.doc.nodes[f.root].ifc.as_ref().unwrap().paragraph.clone();
+    assert!(!root.paragraph.font_is_stale());
+    let ids = (0..source.node_count()).collect::<Vec<_>>();
+    let styles = f.cascade.extract(&ids);
+    let mut next = source.extract_continuation(ids).unwrap();
+    next.inherit_continuation_paragraphs(&styles, &source, &f.cascade);
+    next.inherit_continuation_spans(&styles, &source, &f.cascade);
+    assert!(next.ifc.as_ref().unwrap().window_paragraphs.is_none());
+}
+
+#[test]
+fn inherited_paragraphs_recheck_fonts_between_transfer_and_layout() {
+    for spans in [false, true] {
+        let mut f = many_paragraphs(1);
+        let fonts = ahem_fonts();
+        f.doc.set_font_collection(fonts.clone());
+        assign(&mut f);
+        let ids = (0..f.doc.node_count()).collect::<Vec<_>>();
+        let styles = f.cascade.extract(&ids);
+        let mut next = f.doc.extract_continuation(ids).unwrap();
+        if spans {
+            next.inherit_continuation_spans(&styles, &f.doc, &f.cascade);
+        } else {
+            next.inherit_continuation_paragraphs(&styles, &f.doc, &f.cascade);
+        }
+        let state = next.ifc.as_ref().unwrap();
+        let shared = &state.window_paragraphs.as_ref().unwrap().paragraphs;
+        let id = shared[f.root].as_ref().unwrap().id();
+        fonts.register(NOTO_SANS_TEST.to_vec()).unwrap();
+        crate::layout::apply_computed_to_style(&mut next, &styles).unwrap();
+        let actual = &next.nodes[f.root].ifc.as_ref().unwrap().paragraph;
+        assert!(!actual.font_is_stale());
+        assert_ne!(actual.id(), id);
+    }
+}
+
+#[test]
+fn continuation_paragraphs_share_only_matching_text_sources() {
+    let mut fixture = block_fixture("", |doc, root| {
+        doc.append_text(root, "aa bb cc");
+    });
+    enable(&mut fixture);
+    let ids = (0..fixture.doc.node_count()).collect::<Vec<_>>();
+    let mut first = fixture.doc.extract_continuation(ids.clone()).unwrap();
+    let cascade = fixture.cascade.extract(&ids);
+    crate::layout::apply_computed_to_style(&mut first, &cascade).unwrap();
+    let root = fixture.root;
+    let paragraph = |doc: &Document| doc.nodes[root].ifc.as_ref().unwrap().paragraph.id();
+    let mut next = fixture.doc.extract_continuation(ids.clone()).unwrap();
+    let next_style = fixture.cascade.extract(&ids);
+    next.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    #[cfg(feature = "rendering-diagnostics")]
+    let previous = crate::rendering_diagnostics::replace(Some(Default::default()));
+    crate::layout::apply_computed_to_style(&mut next, &next_style).unwrap();
+    #[cfg(feature = "rendering-diagnostics")]
+    {
+        let work = crate::rendering_diagnostics::replace(previous).unwrap();
+        assert_eq!((work.paragraphs, work.shaped_chars), (0, 0));
+    }
+    assert_eq!(paragraph(&first), paragraph(&next));
+
+    let mut rtl = fixture.cascade.extract(&ids);
+    rtl.computed[root].direction = raikiri_style::property::Direction::Rtl;
+    for seed in [&rtl, &next_style] {
+        let mut restyled = fixture.doc.extract_continuation(ids.clone()).unwrap();
+        restyled.inherit_continuation_paragraphs(seed, &first, &cascade);
+        crate::layout::apply_computed_to_style(&mut restyled, &rtl).unwrap();
+        assert_ne!(paragraph(&first), paragraph(&restyled));
+    }
+
+    let mut translated = fixture.doc.extract_continuation(ids.clone()).unwrap();
+    translated
+        .set_element_attribute(root, "lang", "ja")
+        .unwrap();
+    translated.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    crate::layout::apply_computed_to_style(&mut translated, &next_style).unwrap();
+    assert_ne!(paragraph(&first), paragraph(&translated));
+
+    let mut changed = fixture.doc.extract_continuation(ids.clone()).unwrap();
+    let text = changed.nodes[root].children[0];
+    changed.nodes[text].data = crate::node::Node::new_text("different".into()).data;
+    changed.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    crate::layout::apply_computed_to_style(&mut changed, &next_style).unwrap();
+    assert_eq!(
+        changed.nodes[root].ifc.as_ref().unwrap().paragraph.text(),
+        "different"
+    );
+
+    let mut split = fixture.doc.extract_continuation(ids).unwrap();
+    split.set_continuation_break(Some((split.nodes[root].children[0], 3)));
+    split.inherit_continuation_paragraphs(&next_style, &first, &cascade);
+    crate::layout::apply_computed_to_style(&mut split, &next_style).unwrap();
+    assert_ne!(paragraph(&first), paragraph(&split));
+}
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_each_parallel_paragraph_once() {
+    use crate::rendering_diagnostics::{LayoutWork, replace};
+    let run = |parallel| {
+        let mut fixture = many_paragraphs(64);
+        enable(&mut fixture);
+        let previous = replace(Some(LayoutWork::default()));
+        let output = signature(fixture, parallel);
+        (output, replace(previous).unwrap())
+    };
+    let sequential = run(false);
+    let parallel = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| run(true));
+    assert_eq!(parallel, sequential);
+    assert_eq!(parallel.1.paragraphs, 64);
+    assert_eq!(parallel.1.shaped_chars, 17 * 64 + 9 * 2 + 54 * 3);
+}
+
+#[cfg(feature = "rendering-diagnostics")]
+#[test]
+fn rendering_diagnostics_counts_block_pseudo_intrinsic_paragraphs() {
+    use crate::layout::ifc::test_support::sheet_fixture;
+    use crate::rendering_diagnostics::{LayoutWork, replace};
+
+    for parallel in [false, true] {
+        let mut fixture = sheet_fixture(
+            "div::before { display:block; content:'前' } div::after { display:block; content:'end' }",
+            "",
+            |doc, root| {
+                doc.append_text(root, "body");
+            },
+        );
+        enable(&mut fixture);
+        fixture.doc.set_ifc_parallel_build(parallel);
+        fixture.doc.set_ifc_parallel_threshold(0);
+        let previous = replace(Some(LayoutWork::default()));
+        assign(&mut fixture);
+        let work = replace(previous).unwrap();
+
+        let root = fixture.doc.nodes[fixture.root].ifc.as_ref().unwrap();
+        let apart = root.block_intrinsics.as_ref().unwrap();
+        assert_eq!(apart.contents.len(), 2);
+        assert_eq!(work.paragraphs, 4);
+        let chars = root.paragraph.text().chars().count()
+            + apart.paragraph.text().chars().count()
+            + "前end".chars().count();
+        assert_eq!(work.shaped_chars, chars as u64);
+    }
+}
+
+#[test]
+fn continuation_spans_require_the_complete_original_inline_input() {
+    for tag in [Some("span"), Some("strong"), None] {
+        check_complete_inline_input(tag);
+    }
+}
+
+fn check_complete_inline_input(tag: Option<&str>) {
+    let mut target = 0;
+    let mut child = 0;
+    let mut text = 0;
+    let mut skipped = 0;
+    let mut fixture = block_fixture("", |doc, root| {
+        skipped = doc.append_element(Some(root), "p", Some("display:block"));
+        target = doc.append_element(Some(root), "p", Some("display:block"));
+        if let Some(tag) = tag {
+            doc.append_text(target, "before ");
+            child = doc.append_element(Some(target), tag, Some("color:red"));
+            text = doc.append_text(child, "word");
+            doc.append_text(target, " after");
+        } else {
+            child = target;
+            text = doc.append_text(target, "before word after");
+        }
+    });
+    enable(&mut fixture);
+    assign(&mut fixture);
+    let first = &fixture.doc;
+    let original = &fixture.cascade;
+    let ids: Vec<_> = (0..first.node_count())
+        .filter(|&id| id != skipped)
+        .collect();
+    let window = || first.extract_continuation(ids.clone()).unwrap();
+    let local = window().local_node_index(target).unwrap();
+    let owner = window().local_node_index(text).unwrap();
+    assert_ne!(owner, text);
+    let seed = |doc: &mut Document, styles: &CascadeResult| {
+        doc.inherit_continuation_spans(styles, first, original);
+        doc.ifc.as_ref()?.window_paragraphs.as_ref()?.paragraphs[local].clone()
+    };
+    let styles = original.extract(&ids);
+    let mut next = window();
+    let shared = seed(&mut next, &styles).expect("complete inline block");
+    let previous = &first.nodes[target].ifc.as_ref().unwrap().paragraph;
+    assert_ne!(shared.id(), previous.id());
+    assert_eq!(shared.text(), previous.text());
+    crate::layout::apply_computed_to_style(&mut next, &styles).unwrap();
+    let paragraph = &next.nodes[local].ifc.as_ref().unwrap().paragraph;
+    assert_eq!(paragraph.id(), shared.id());
+    let lines = paragraph.break_all(
+        &mut shodo::LayoutContext::new(),
+        &Default::default(),
+        45.,
+        &shodo::AtomicSizes::EMPTY,
+    );
+    assert!(lines.len() > 1);
+    assert!(lines.iter().flat_map(|line| line.fragments()).any(|fragment| {
+        matches!(fragment, shodo::Fragment::GlyphRun(run) if run.node() == Some(shodo::node::NodeId(owner as u64)))
+    }));
+
+    let mut split = window();
+    split.set_continuation_break(Some((owner, 2)));
+    assert!(seed(&mut split, &styles).is_none());
+    let mut changed = window();
+    changed.nodes[owner].data = crate::node::Node::new_text("else".into()).data;
+    assert!(seed(&mut changed, &styles).is_none());
+    let mut translated = window();
+    let inline = translated.local_node_index(child).unwrap();
+    translated
+        .set_element_attribute(inline, "lang", "ja")
+        .unwrap();
+    assert!(seed(&mut translated, &styles).is_none());
+    let mut restyled = original.extract(&ids);
+    restyled.computed[inline].direction = raikiri_style::property::Direction::Rtl;
+    assert!(seed(&mut window(), &restyled).is_none());
+    let mut partial = ids.clone();
+    partial.pop();
+    let mut truncated = first.extract_continuation(partial.clone()).unwrap();
+    assert!(seed(&mut truncated, &original.extract(&partial)).is_none());
+}
+
+#[test]
+fn continuation_spans_require_a_window_and_a_mapped_block() {
+    let append_block = |doc: &mut Document, root| {
+        let block = doc.append_element(Some(root), "p", Some("display:block"));
+        doc.append_text(block, "before ");
+        let child = span(doc, block, "color:red");
+        doc.append_text(child, "word");
+        block
+    };
+    let mut mapped = 0;
+    let mut omitted = 0;
+    let mut fixture = block_fixture("", |doc, root| {
+        mapped = append_block(doc, root);
+        omitted = append_block(doc, root);
+    });
+    enable(&mut fixture);
+    assign(&mut fixture);
+    let first = &fixture.doc;
+    let styles = &fixture.cascade;
+    let mut copy = first.extract_nodes(&(0..first.node_count()).collect::<Vec<_>>());
+    copy.inherit_continuation_spans(styles, first, styles);
+    assert!(copy.ifc.as_ref().unwrap().window_paragraphs.is_none());
+
+    // Recreating the omitted block at the same index gives it no source mapping.
+    let mut window = first.extract_continuation((0..omitted).collect()).unwrap();
+    let added = append_block(&mut window, fixture.root);
+    assert_eq!(added, omitted);
+    window.inherit_continuation_spans(styles, first, styles);
+    let state = window.ifc.as_ref().unwrap();
+    let shared = &state.window_paragraphs.as_ref().unwrap().paragraphs;
+    assert!(shared[mapped].is_some());
+    assert!(shared[added].is_none());
 }

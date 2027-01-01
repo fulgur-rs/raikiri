@@ -298,14 +298,8 @@ fn supports_inline_static_position(tree: &LayoutSession<'_>, parent: NodeId) -> 
 }
 
 pub(super) fn is_non_atomic_inline(tree: &LayoutSession<'_>, child: NodeId) -> bool {
-    use crate::layout::ifc::projection::{ATOMIC_TAGS, REPLACED_BOX_TAGS};
-
     let node = &tree.nodes[usize::from(child)];
-    let tag = node.tag_name().unwrap_or("");
-    node.display() == DisplayValue::Inline
-        && !node.is_inline_svg_root()
-        && !ATOMIC_TAGS.contains(&tag)
-        && !REPLACED_BOX_TAGS.contains(&tag)
+    node.display() == DisplayValue::Inline && node.is_non_atomic_inline_element()
 }
 
 /// Where the static position of an inline-level absolutely positioned box
@@ -797,22 +791,26 @@ pub(super) fn layout(
         if Some(child) == legend {
             continue;
         }
-        let mut style = child_style(tree, child);
-        if style.box_generation_mode() == BoxGenerationMode::None {
-            // A box that layout never wrote to has nothing laid out to clear.
-            if inputs.run_mode == RunMode::PerformLayout
-                && tree.nodes[usize::from(child)].written_state().is_some()
-            {
-                tree.compute_child_layout_with_block_ctx(child, LayoutInput::HIDDEN, None);
+        let Some(mut style) = super::style_input::visible_child(tree, usize::from(child)) else {
+            if inputs.run_mode == RunMode::PerformLayout {
+                let idx = usize::from(child);
+                if tree.nodes[idx].written_state().is_some() {
+                    tree.compute_child_layout_with_block_ctx(child, LayoutInput::HIDDEN, None);
+                }
+                // Geometry lives on the node independently of its optional box state.
+                let empty = raikiri_layout_geometry::BoxLayout::default();
+                if tree.nodes[idx].layout != empty {
+                    tree.set_unrounded_layout(child, &empty);
+                }
             }
             continue;
-        }
+        };
         let mut margin = margins(&style, content_width);
         if style.position == Position::Absolute {
             if inputs.run_mode == RunMode::PerformLayout {
                 let static_y = flow.end + pending.resolve();
                 let child_index = usize::from(child);
-                let node_inline = tree.nodes[child_index].display().is_inline_level();
+                let node_inline = tree.has_inline_static_position(child_index);
                 let resolve_inline = node_inline && supports_inline_static_position(tree, node);
                 let static_position = if resolve_inline {
                     let paragraph = paragraph_cache
@@ -1006,6 +1004,42 @@ pub(super) fn layout(
                     },
                     extent,
                 );
+            }
+            let margin_box = output.size + margin.sum_axes();
+            // A vertical container lays its floats out on swapped axes,
+            // unless it is left to the horizontal block path.
+            let axes = if crate::layout::dispatch::used_writing_mode(tree, usize::from(node))
+                .is_vertical()
+            {
+                crate::layout::dispatch::block_right_to_left(tree, usize::from(node)).map(
+                    |right_to_left| crate::layout::float_shape::FlowAxes::Swapped {
+                        right_to_left,
+                        from_bottom: false,
+                    },
+                )
+            } else {
+                Some(crate::layout::float_shape::FlowAxes::Physical)
+            };
+            if let Some(axes) = axes
+                && let Some(shape) = crate::layout::float_shape::FloatShape::in_flow(
+                    tree.style_views.cascade(),
+                    &*tree.document,
+                    usize::from(child),
+                    &crate::layout::float_shape::FloatBoxes::physical(
+                        (margin_box.width, margin_box.height),
+                        Edges {
+                            top: margin.top,
+                            right: margin.right,
+                            bottom: margin.bottom,
+                            left: margin.left,
+                        },
+                        content_width,
+                        axes,
+                    ),
+                    axes,
+                )
+            {
+                ctx.shape_last_float(std::sync::Arc::new(shape));
             }
             if track_margin_floats {
                 margin_float_tops.push((usize::from(child), position.y));

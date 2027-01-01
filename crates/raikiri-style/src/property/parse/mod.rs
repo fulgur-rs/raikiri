@@ -10,7 +10,9 @@ mod box_model;
 mod color;
 mod common;
 mod content;
+mod gap_rules;
 mod layout;
+mod motion;
 mod percent_comparison;
 mod svg;
 mod text;
@@ -23,6 +25,11 @@ pub use color::*;
 pub(crate) use common::*;
 pub use content::parse_consumer_text_value;
 pub(crate) use content::*;
+pub(crate) use gap_rules::{
+    GAP_RULE_PROPERTY_NAMES, gap_rule_longhand_keys, gap_rule_property_name,
+    gap_rule_shorthand_longhands, parse_column_rule_shorthand, parse_gap_rule_longhand,
+    parse_gap_rule_property,
+};
 pub(crate) use layout::*;
 pub use text::*;
 pub use visual::*;
@@ -1209,10 +1216,13 @@ pub(crate) fn parse_property_grammar(
         "column-wrap" => ColumnWrapValue::from_css_ident(input.expect_ident().ok()?)
             .map(PropertyValue::ColumnWrap),
         "columns" => parse_columns_shorthand(input).map(PropertyValue::Columns),
-        "column-rule" => parse_border_top_shorthand(input).map(PropertyValue::ColumnRule),
-        "column-rule-width" => parse_border_width_side(input).map(PropertyValue::ColumnRuleWidth),
-        "column-rule-style" => parse_border_style_side(input).map(PropertyValue::ColumnRuleStyle),
-        "column-rule-color" => parse_border_color(input).map(PropertyValue::ColumnRuleColor),
+        "column-rule" => parse_column_rule_shorthand(input),
+        "column-rule-width" => parse_gap_rule_longhand(false, 0, input),
+        "column-rule-style" => parse_gap_rule_longhand(false, 1, input),
+        "column-rule-color" => parse_gap_rule_longhand(false, 2, input),
+        // CSS Gaps 1 row rules, rule breaks, insets, visibility, overlap and
+        // their shorthands.
+        name if GAP_RULE_PROPERTY_NAMES.contains(&name) => parse_gap_rule_property(name, input),
         // CSS Box Alignment Module Level 3 §5.2
         // <https://www.w3.org/TR/css-align-3/#propdef-place-content>.
         "place-content" => parse_place_content_shorthand(input).map(PropertyValue::PlaceContent),
@@ -1258,6 +1268,12 @@ pub(crate) fn parse_property_grammar(
         // CSS Overflow 3 §5.1 text-overflow. grammar: `clip | ellipsis`
         // (initial `clip`, not inherited).
         "text-overflow" => parse_text_overflow(input).map(PropertyValue::TextOverflow),
+        // CSS Overflow 4 §4.1 line-clamp. grammar:
+        // `none | auto | <integer [1,∞]> || <'block-ellipsis'>`.
+        "line-clamp" => parse_line_clamp(input).map(PropertyValue::LineClamp),
+        // CSS Overflow 4 §4.3 -webkit-line-clamp. grammar: `none | <integer [1,∞]>`.
+        "-webkit-line-clamp" => parse_webkit_line_clamp(input).map(PropertyValue::LineClamp),
+        "-webkit-box-orient" => parse_webkit_box_orient(input).map(PropertyValue::WebkitBoxOrient),
         // CSS Tables 3 §6 border-collapse. grammar: `collapse | separate`
         // <https://www.w3.org/TR/css-tables-3/#border-collapse-property>
         // (initial `separate`, inherited). Uses the same matching rules
@@ -1509,6 +1525,8 @@ pub(crate) fn parse_property_grammar(
         // CSS Images Module Level 3 §5.1
         // <https://www.w3.org/TR/css-images-3/#the-object-fit>.
         "object-fit" => parse_object_fit(input).map(PropertyValue::ObjectFit),
+        "image-rendering" => ImageRendering::from_css_ident(input.expect_ident().ok()?)
+            .map(PropertyValue::ImageRendering),
         // CSS Images Module Level 3 §5.2
         // <https://www.w3.org/TR/css-images-3/#the-object-position>. Value:
         // `<position>` (CSS Values 4 §8.3), not `<bg-position>` —
@@ -1544,6 +1562,41 @@ pub(crate) fn parse_property_grammar(
         // <https://www.w3.org/TR/compositing-1/#isolation>. Grammar:
         // `auto | isolate`.
         "isolation" => parse_isolation(input).map(PropertyValue::Isolation),
+        // CSS Borders 4 §5.1 <https://drafts.csswg.org/css-borders-4/#corner-shaping>.
+        "corner-shape" => parse_corner_shapes(input).map(PropertyValue::CornerShape),
+        "corner-top-left-shape" => {
+            parse_entire_corner_shape(input).map(PropertyValue::CornerTopLeftShape)
+        }
+        "corner-top-right-shape" => {
+            parse_entire_corner_shape(input).map(PropertyValue::CornerTopRightShape)
+        }
+        "corner-bottom-right-shape" => {
+            parse_entire_corner_shape(input).map(PropertyValue::CornerBottomRightShape)
+        }
+        "corner-bottom-left-shape" => {
+            parse_entire_corner_shape(input).map(PropertyValue::CornerBottomLeftShape)
+        }
+        // CSS Inline 3 §4.1-§4.3 <https://drafts.csswg.org/css-inline-3/#text-box-trim>.
+        "text-box-trim" => {
+            TextBoxTrim::from_css_ident(input.expect_ident().ok()?).map(PropertyValue::TextBoxTrim)
+        }
+        "text-box-edge" => parse_text_box_edge(input).map(PropertyValue::TextBoxEdge),
+        "text-box" => parse_text_box_shorthand(input).map(PropertyValue::TextBox),
+        // CSS Transforms 1 §6 <https://www.w3.org/TR/css-transforms-1/#transform-box>.
+        "transform-box" => TransformBox::from_css_ident(input.expect_ident().ok()?)
+            .map(PropertyValue::TransformBox),
+        // CSS Motion Path 1 §2 <https://www.w3.org/TR/motion-1/#motion-paths-overview>.
+        "offset-path" => motion::parse_offset_path(input).map(PropertyValue::OffsetPath),
+        "offset-distance" => {
+            motion::parse_offset_distance(input).map(PropertyValue::OffsetDistance)
+        }
+        "offset-position" => {
+            motion::parse_offset_position(input).map(PropertyValue::OffsetPosition)
+        }
+        "offset-anchor" => motion::parse_offset_anchor(input).map(PropertyValue::OffsetAnchor),
+        "offset-rotate" => motion::parse_offset_rotate(input).map(PropertyValue::OffsetRotate),
+        // CSS Inline 3 §7.2 <https://drafts.csswg.org/css-inline-3/#sizing-drop-initials>.
+        "initial-letter" => text::parse_initial_letter(input).map(PropertyValue::InitialLetter),
         // CSS Fragmentation 3 §5.4. Grammar: `slice | clone`.
         "box-decoration-break" => {
             parse_box_decoration_break(input).map(PropertyValue::BoxDecorationBreak)
@@ -1565,11 +1618,47 @@ pub(crate) fn parse_property_grammar(
         // CSS Masking Level 1 §7.1 <https://www.w3.org/TR/css-masking-1/#the-mask-image>.
         // Grammar (single-layer subset — see `MaskImage` doc's scope
         // carving note): `none | <image> | <mask-source>`.
-        "mask-image" => parse_mask_image(input).map(PropertyValue::MaskImage),
+        "mask-image" => parse_layer_list(input, parse_mask_image).map(PropertyValue::MaskImage),
+        // CSS Masking 1 §7.2-§7.9: the other per-layer longhands, with the
+        // grammars of the matching background longhands where they share one.
+        "mask-position" => {
+            // `<position>#`, which has no three-value form, unlike
+            // `background-position`'s `<bg-position>`.
+            parse_layer_list(input, parse_position_strict).map(PropertyValue::MaskPosition)
+        }
+        "mask-size" => parse_layer_list(input, parse_background_size).map(PropertyValue::MaskSize),
+        "mask-repeat" => {
+            parse_layer_list(input, parse_background_repeat).map(PropertyValue::MaskRepeat)
+        }
+        "mask-origin" => parse_layer_list(input, |i| {
+            MaskBox::from_css_ident(i.expect_ident().ok()?).filter(|b| *b != MaskBox::NoClip)
+        })
+        .map(PropertyValue::MaskOrigin),
+        "mask-clip" => parse_layer_list(input, |i| MaskBox::from_css_ident(i.expect_ident().ok()?))
+            .map(PropertyValue::MaskClip),
+        "mask-composite" => parse_layer_list(input, |i| {
+            MaskComposite::from_css_ident(i.expect_ident().ok()?)
+        })
+        .map(PropertyValue::MaskComposite),
+        "mask-mode" => {
+            parse_layer_list(input, |i| MaskMode::from_css_ident(i.expect_ident().ok()?))
+                .map(PropertyValue::MaskMode)
+        }
+        // CSS Masking 1 §7.10: `<mask-layer>#`.
+        "mask" => parse_mask_shorthand(input).map(|v| PropertyValue::Mask(Box::new(v))),
         // CSS Masking Level 1 §5.1 <https://www.w3.org/TR/css-masking-1/#the-clip-path>.
         // Grammar (`<basic-shape>`-free subset — see `ClipPath` doc's
         // scope carving note): `<clip-source> | <geometry-box> | none`.
         "clip-path" => parse_clip_path(input).map(PropertyValue::ClipPath),
+        "border-shape" => parse_border_shape(input).map(PropertyValue::BorderShape),
+        // CSS Shapes 1 §4.
+        "shape-outside" => parse_shape_outside(input).map(PropertyValue::ShapeOutside),
+        "shape-margin" => {
+            let length = parse_length_value(input, true)?;
+            (length.payload() >= 0.0).then_some(PropertyValue::ShapeMargin(length))
+        }
+        "shape-image-threshold" => parse_opacity_value(input)
+            .map(|value| PropertyValue::ShapeImageThreshold(value.clamp(0.0, 1.0))),
         // CSS Transforms Level 1 §4 <https://www.w3.org/TR/css-transforms-1/#transform-property>.
         // `none` empty list convention — see `PropertyValue::Transform` doc.
         "transform" => parse_transform(input).map(|v| {
@@ -1579,6 +1668,10 @@ pub(crate) fn parse_property_grammar(
                 PropertyValue::Transform(Arc::new(v))
             }
         }),
+        // CSS Transforms Level 2 §5.1 <https://www.w3.org/TR/css-transforms-2/#individual-transforms>.
+        "translate" => parse_translate(input).map(PropertyValue::Translate),
+        "rotate" => parse_rotate(input).map(PropertyValue::Rotate),
+        "scale" => parse_scale(input).map(PropertyValue::Scale),
         // CSS Filter Effects Level 1 §5 <https://www.w3.org/TR/filter-effects-1/#FilterProperty>.
         // Same empty-list-means-none convention as `transform` above.
         "filter" => parse_filter(input).map(|v| {
@@ -1587,6 +1680,15 @@ pub(crate) fn parse_property_grammar(
             } else {
                 PropertyValue::Filter(Arc::new(v))
             }
+        }),
+        // Filter Effects 2 §3 <https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty>:
+        // the grammar of `filter`.
+        "backdrop-filter" => parse_filter(input).map(|v| {
+            PropertyValue::BackdropFilter(if v.is_empty() {
+                empty_filter_list()
+            } else {
+                Arc::new(v)
+            })
         }),
         _ => None,
     }
@@ -1683,4 +1785,72 @@ pub(crate) fn contains_function_in_source(input: &str, wanted: &str) -> bool {
     let mut parser_input = ParserInput::new(input);
     let mut parser = Parser::new(&mut parser_input);
     scan(&mut parser, wanted)
+}
+
+/// One `<corner-shape-value>`: `round | scoop | bevel | notch | square |
+/// squircle | superellipse(<number> | infinity | -infinity)` (CSS Borders 4
+/// §5.1).
+fn parse_corner_shape(input: &mut Parser<'_, '_>) -> Option<CornerShape> {
+    let location = input.current_source_location();
+    match input.next().ok()?.clone() {
+        Token::Ident(name) => cssparser::match_ignore_ascii_case! { &name,
+            "round" => Some(CornerShape::Round),
+            "scoop" => Some(CornerShape::Scoop),
+            "bevel" => Some(CornerShape::Bevel),
+            "notch" => Some(CornerShape::Notch),
+            "square" => Some(CornerShape::Square),
+            "squircle" => Some(CornerShape::Squircle),
+            _ => None,
+        },
+        Token::Function(name) if name.eq_ignore_ascii_case("superellipse") => input
+            .parse_nested_block(|input| {
+                let parameter = match input.try_parse(expect_number_stable) {
+                    // A number that is not one has no shape.
+                    Ok(number) => Some(number)
+                        .filter(|number| !number.is_nan())
+                        .ok_or(location.new_custom_error(()))?,
+                    Err(_) => {
+                        let ident = input.expect_ident()?.clone();
+                        cssparser::match_ignore_ascii_case! { &ident,
+                            "infinity" => f32::INFINITY,
+                            "-infinity" => f32::NEG_INFINITY,
+                            _ => return Err(location.new_custom_error(())),
+                        }
+                    }
+                };
+                input.expect_exhausted()?;
+                Ok::<_, ParseError<'_, ()>>(CornerShape::Superellipse(parameter))
+            })
+            .ok(),
+        _ => None,
+    }
+}
+
+/// A `corner-*-shape` longhand: one shape and nothing after it.
+fn parse_entire_corner_shape(input: &mut Parser<'_, '_>) -> Option<CornerShape> {
+    let shape = parse_corner_shape(input)?;
+    input.expect_exhausted().ok()?;
+    Some(shape)
+}
+
+/// `corner-shape`: one to four shapes, for the top left, top right, bottom
+/// right and bottom left corners, the missing ones copied from the opposite
+/// corner as `border-radius` does (CSS Borders 4 §5.1).
+fn parse_corner_shapes(input: &mut Parser<'_, '_>) -> Option<[CornerShape; 4]> {
+    let mut shapes = Vec::with_capacity(4);
+    while !input.is_exhausted() {
+        if shapes.len() == 4 {
+            return None;
+        }
+        shapes.push(parse_corner_shape(input)?);
+    }
+    Some(match shapes[..] {
+        [all] => [all; 4],
+        [diagonal, other] => [diagonal, other, diagonal, other],
+        [top_left, other, bottom_right] => [top_left, other, bottom_right, other],
+        [top_left, top_right, bottom_right, bottom_left] => {
+            [top_left, top_right, bottom_right, bottom_left]
+        }
+        _ => return None,
+    })
 }

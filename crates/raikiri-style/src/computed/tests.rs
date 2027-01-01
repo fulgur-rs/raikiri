@@ -344,6 +344,7 @@ fn non_initial_parent() -> ComputedValues {
             top_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(2.0).into(),
             bottom_right: crate::resolve::ComputedLengthPercentageOrCalc::Px(3.0).into(),
             bottom_left: crate::resolve::ComputedLengthPercentageOrCalc::Px(4.0).into(),
+            shape: [crate::property::CornerShape::Round; 4],
         },
         box_shadow: Arc::new(vec![ComputedBoxShadowItem {
             offset_x: ComputedLength(1.0),
@@ -476,6 +477,7 @@ fn non_initial_parent() -> ComputedValues {
         // CSS Display 3 §4: `Hidden` differs from the initial `Visible`
         // (as required for every field of non_initial_parent).
         visibility: Visibility::Hidden,
+        image_rendering: ImageRendering::Pixelated,
         // CSS2 §9.9.1: `Integer(3)` differs from the initial `Auto`
         // (as required for every field of non_initial_parent).
         z_index: ZIndexValue::Integer(3),
@@ -683,22 +685,85 @@ fn non_initial_parent() -> ComputedValues {
         // CSS Masking Level 1 §7.1/§5.1: both are non-inherited,
         // so use values different from the initial `none`
         // (as required for non_initial_parent).
-        mask_image: MaskImage::Url("mask.svg".into()),
+        mask_layers: std::sync::Arc::from([crate::computed::ComputedMaskLayer {
+            image: MaskImage::Url("mask.svg".into()),
+            ..crate::computed::ComputedMaskLayer::initial()
+        }]),
+        mask_lists: None,
         clip_path: ClipPath::GeometryBox(GeometryBox::PaddingBox),
+        border_shape: crate::property::BorderShape::Shapes(Box::new(
+            crate::property::BorderShapes {
+                outer: crate::property::BorderShapeItem {
+                    shape: crate::property::BasicShape::Circle(crate::property::CircleShape {
+                        radius: None,
+                        position: None,
+                    }),
+                    reference: None,
+                },
+                inner: None,
+            },
+        )),
+        // CSS Shapes 1 §6: all three are non-inherited.
+        shape_outside: crate::property::ShapeOutside::Box(crate::property::ShapeBox::BorderBox),
+        shape_margin: crate::Length::Px(4.0),
+        shape_image_threshold: 0.5,
         // The transform-origin fields use their initial values in this fixture.
         transform_origin: ComputedValues::initial().transform_origin,
         transform_origin_z: crate::resolve::ComputedLength(0.0),
+        transform_box: crate::property::TransformBox::ViewBox,
+        text_box_trim: crate::property::TextBoxTrim::None,
+        text_box_edge: crate::property::TextBoxEdge::Auto,
+        // CSS Motion Path 1 §2: every offset property is non-inherited;
+        // values other than the initial ones.
+        offset_path: crate::property::OffsetPath::CoordBox(GeometryBox::ContentBox),
+        offset_distance: ComputedLengthPercentageOrCalc::Percent(25.0),
+        offset_position: crate::resolve::ComputedOffsetPosition::Auto,
+        offset_anchor: crate::resolve::ComputedOffsetAnchor::Position(
+            ComputedValues::initial().transform_origin,
+        ),
+        offset_rotate: crate::property::OffsetRotate {
+            mode: crate::property::OffsetRotateMode::Reverse,
+            angle: crate::property::Angle(10.0),
+        },
+        initial_letter: crate::property::InitialLetter::Letter {
+            size: 3.0,
+            sink: crate::property::InitialLetterSink::Lines(2),
+        },
         // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5:
         // transform and filter are non-inherited, so use values different
         // from their initial `none` (empty lists) in non_initial_parent.
-        transform: Arc::new(vec![ComputedTransformFunction::TranslateX(
-            ComputedLengthPercentageOrCalc::Px(32.0),
-        )]),
+        // The used list leads with the individual transforms below.
+        transform: Arc::new(vec![
+            ComputedTransformFunction::Translate(
+                ComputedLengthPercentageOrCalc::Px(1.0),
+                ComputedLengthPercentageOrCalc::Px(2.0),
+            ),
+            ComputedTransformFunction::Rotate(crate::property::Angle(30.0)),
+            ComputedTransformFunction::Scale(2.0, 3.0),
+            ComputedTransformFunction::OffsetPath,
+            ComputedTransformFunction::TranslateX(ComputedLengthPercentageOrCalc::Px(32.0)),
+        ]),
+        // CSS Transforms Level 2 §5.1: non-inherited; values other than `none`.
+        translate: Some(ComputedTransformFunction::Translate(
+            ComputedLengthPercentageOrCalc::Px(1.0),
+            ComputedLengthPercentageOrCalc::Px(2.0),
+        )),
+        rotate: Some(ComputedTransformFunction::Rotate(crate::property::Angle(
+            30.0,
+        ))),
+        scale: Some(ComputedTransformFunction::Scale(2.0, 3.0)),
         filter: Arc::new(vec![FilterFunction::Blur(Length::Px(3.0))]),
+        backdrop_filter: Arc::new(vec![FilterFunction::Invert(1.0)]),
         // CSS Tables 3 §4: table-layout is non-inherited, so use a value
         // different from the initial `auto` (as required for non_initial_parent).
         table_layout: TableLayoutValue::Fixed,
         text_overflow: crate::property::TextOverflowValue::Ellipsis,
+        line_clamp: crate::property::LineClamp::Lines {
+            count: 2,
+            ellipsis: true,
+        },
+        webkit_box_orient: crate::property::WebkitBoxOrient::Vertical,
+        gap_rules: crate::computed::ComputedGapRules::INITIAL,
         // CSS Tables 3 §6: border-collapse is inherited, so use a value
         // different from the initial `separate` (as above).
         border_collapse: BorderCollapseValue::Collapse,
@@ -817,6 +882,7 @@ fn inherit_from_copies_inherited_and_resets_non_inherited() {
     assert_eq!(child.unicode_bidi, UnicodeBidi::Normal);
     // CSS Display 3 §4: visibility is inherited.
     assert_eq!(child.visibility, parent.visibility);
+    assert_eq!(child.image_rendering, ImageRendering::Pixelated);
     // CSS Text 3 §8.1: text-indent is inherited.
     assert_eq!(child.text_indent, parent.text_indent);
     // CSS Text 3 §5.1: word-break is inherited.
@@ -1016,7 +1082,7 @@ fn inherit_from_copies_inherited_and_resets_non_inherited() {
     assert_eq!(child.container_type, initial.container_type);
     assert_eq!(child.will_change, initial.will_change);
     // CSS Masking Level 1 §7.1/§5.1: both are non-inherited.
-    assert_eq!(child.mask_image, initial.mask_image);
+    assert_eq!(child.mask_layers, initial.mask_layers);
     assert_eq!(child.clip_path, initial.clip_path);
     // CSS Transforms Level 1 §4/CSS Filter Effects Level 1 §5: both are
     // non-inherited.

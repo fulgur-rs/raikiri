@@ -3,6 +3,7 @@
 use super::clear_breaks::ClearBreakIndex;
 use super::flow::{
     FloatSnapshots, FlowGeometry, LineSpace, MAX_SPACE_RETRIES, line_space, resolve_indent,
+    space_beside_floats,
 };
 use super::generated_atomics::logical_box;
 use super::generated_blocks;
@@ -21,6 +22,7 @@ use crate::layout::dispatch::{
     fit_content_room, measure_against_parent_height, pads_by_percentage_on_physical_axes,
     with_orthogonal_fit_content,
 };
+use crate::layout::float_shape::FlowAxes;
 use crate::layout::protocol::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, CollapsibleMarginSet, FloatDirection,
     LayoutInput, LayoutOutput, NodeId, OofCandidate, OofCandidates, OofPosition,
@@ -80,6 +82,9 @@ pub(crate) struct TentativeFloat {
     pub(crate) margin: Edges<f32>,
     /// What `perform_child_layout` returned for the float.
     pub(crate) output: LayoutOutput,
+    /// The float area that `shape-outside` gives the float, in the
+    /// coordinates of its margin box, in a horizontal root.
+    shape: Option<std::sync::Arc<crate::layout::float_shape::FloatShape>>,
     /// Content of the line comes before the float.
     late: bool,
 }
@@ -204,6 +209,7 @@ pub(crate) fn layout_with_boxes_in(
             first_block_start: None,
             block_starts: Vec::new(),
             flow_end: 0.0,
+            clamp_height_cap: None,
             block_ends: Vec::new(),
             block_boxes: Vec::new(),
             shifts: super::root::LineShifts::default(), // cov:ignore: empty IFC fallback has no runtime placement to measure.
@@ -433,6 +439,7 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
             first_block_start: None,
             block_starts: Vec::new(),
             flow_end: 0.0,
+            clamp_height_cap: None,
             block_ends: Vec::new(),
             block_boxes: Vec::new(),
             shifts: super::root::LineShifts::default(),
@@ -643,6 +650,7 @@ pub(crate) fn layout_with_boxes_in_fragmentainers(
         first_block_start: None,
         block_starts: Vec::new(),
         flow_end: 0.0,
+        clamp_height_cap: None,
         block_ends: Vec::new(),
         block_boxes: Vec::new(),
         shifts,
@@ -804,6 +812,18 @@ fn run_boxes(
         None,
         LineStart::PARAGRAPH,
     );
+    if root.line_clamp.is_clamped() {
+        with_state(tree, |state| {
+            super::flow::clamp_lines(
+                root,
+                &mut outcome.lines,
+                &mut state.layout_cx,
+                geometry.width,
+                geometry.height_cap,
+                perform,
+            );
+        });
+    }
     if perform {
         truncate_for_text_overflow(tree, root, &mut outcome.lines.lines, geometry.width);
         let mut atomic_candidates = place_atomics(
@@ -846,6 +866,7 @@ fn run_boxes_segment(
     mut open_block: Option<generated_blocks::OpenBlock>,
     start: LineStart,
 ) -> RunBoxesOutcome {
+    layout_phase!(lines);
     // The rendered legend of a fieldset is laid out in the content box of the
     // fieldset; the part of it below the border takes room off the height
     // the percentages of the other boxes resolve against.
@@ -998,9 +1019,7 @@ fn run_boxes_segment(
     // The floats kept for the lines that the paragraph's inline-level
     // out-of-flow boxes may sit on alone.
     let mut float_views = if fragmentainer.is_none() {
-        FloatSnapshots::new(&root.boxes, |node| {
-            tree.nodes[node].display().is_inline_level()
-        })
+        FloatSnapshots::new(&root.boxes, |node| tree.has_inline_static_position(node))
     } else {
         None
     };
@@ -1063,18 +1082,44 @@ fn run_boxes_segment(
             floats_from_bottom,
             width,
         );
+        // The room that the placed floats take from the line by their margin
+        // boxes, which is where a float of the line goes.
+        let box_base = box_space_base(
+            ctx,
+            base,
+            (inline_insets.0, top_edge, width),
+            line_y,
+            assumed_height,
+            floats_from_bottom,
+        );
         let space = narrow_to_block(
-            shorten(base, &tentative, floats_from_bottom),
+            shorten(
+                base,
+                box_base,
+                &tentative,
+                floats_from_bottom,
+                Some(assumed_height),
+            ),
             open_block.as_ref(),
             width,
         );
+        let box_space = if ctx.has_float_shapes() || tentative.iter().any(|f| f.shape.is_some()) {
+            narrow_to_block(
+                shorten(box_base, box_base, &tentative, floats_from_bottom, None),
+                open_block.as_ref(),
+                width,
+            )
+        } else {
+            space
+        };
         // The lines of a generated block take its own alignment and indent.
         // Its content is part of the paragraph's text, so its lines keep the
         // paragraph's base direction.
-        let (line_options, first_line) = open_block.as_ref().map_or_else(
-            || (options, start.first && lines.is_empty()),
-            |open| open.line_options(lines.len()),
-        );
+        let (line_options, first_line) = open_block
+            .as_ref()
+            .map_or((options, start.first && lines.is_empty()), |open| {
+                open.line_options(lines.len())
+            });
         let mut constraint = line_constraint(root, width, space, open_block.is_some());
         let held = match held_offset.take() {
             Some(offset) if offset != constraint.inline_start_offset => {
@@ -1107,6 +1152,8 @@ fn run_boxes_segment(
             .map(super::prebreak::Prepared::into_result)
             .or_else(|| {
                 with_state(tree, |state| {
+                    #[cfg(feature = "rendering-diagnostics")]
+                    crate::rendering_diagnostics::record(|work| work.line_calls += 1);
                     root.line_paragraph.next_line(
                         &mut state.layout_cx,
                         token,
@@ -1152,16 +1199,17 @@ fn run_boxes_segment(
                 // `space` already has the tentative floats taken off. A float
                 // with no other float beside it is placed where it is even
                 // when it is wider than the line.
-                let narrowed =
-                    !tentative.is_empty() || narrowed_by_floats(space, open_block.as_ref(), width);
-                let fits = float.margin_box.width <= space.inline_size || !narrowed;
+                let narrowed = !tentative.is_empty()
+                    || narrowed_by_floats(box_space, open_block.as_ref(), width);
+                let fits = float.margin_box.width <= box_space.inline_size || !narrowed;
                 // A float that only fits below an earlier float may be
                 // moved into the next fragmentainer. Do not commit its
                 // intermediate position past this fragmentainer's bottom.
                 if has_next_fragmentainer
                     && !fits
                     && let Some(height) = fragmentainer_height
-                    && next_float_edge(ctx, top_edge, line_y).is_some_and(|edge| edge >= height)
+                    && next_float_edge(ctx, top_edge, line_y, None)
+                        .is_some_and(|edge| edge >= height)
                 {
                     continuation = Some(token);
                     break;
@@ -1276,6 +1324,8 @@ fn run_boxes_segment(
                         return None;
                     }
                     let next = with_state(tree, |state| {
+                        #[cfg(feature = "rendering-diagnostics")]
+                        crate::rendering_diagnostics::record(|work| work.line_calls += 1);
                         root.line_paragraph.next_line(
                             &mut state.layout_cx,
                             line.break_token(),
@@ -1357,8 +1407,22 @@ fn run_boxes_segment(
                     floats_from_bottom,
                     width,
                 );
+                let real_boxes = box_space_base(
+                    ctx,
+                    real_base,
+                    (inline_insets.0, top_edge, width),
+                    line_y,
+                    height,
+                    floats_from_bottom,
+                );
                 let real = narrow_to_block(
-                    shorten(real_base, &tentative, floats_from_bottom),
+                    shorten(
+                        real_base,
+                        real_boxes,
+                        &tentative,
+                        floats_from_bottom,
+                        Some(height),
+                    ),
                     open_block.as_ref(),
                     width,
                 );
@@ -1382,7 +1446,7 @@ fn run_boxes_segment(
                             .cleared_threshold(float.clear)
                             .is_some_and(|bottom| bottom > top_edge + line_y)
                         || pushed_below_line(tree, node, top_edge + line_y);
-                    if !below && content + float.margin_box.width <= space.inline_size + 0.01 {
+                    if !below && content + float.margin_box.width <= box_space.inline_size + 0.01 {
                         float.late = true;
                         first_late =
                             Some(first_late.map_or(float_cursor, |first| first.min(float_cursor)));
@@ -1473,7 +1537,13 @@ fn run_boxes_segment(
                         ));
                     }
                 }
-                if overflows && let Some(next) = next_float_edge(ctx, top_edge, line_y) {
+                let fit = LineFit {
+                    inline_start: inline_insets.0,
+                    width,
+                    height,
+                    size: line.inline_size() + indent,
+                };
+                if overflows && let Some(next) = next_float_edge(ctx, top_edge, line_y, Some(fit)) {
                     // Reconsider the uncommitted suffix in the new space,
                     // retaining explicit withdrawals and the fixed prefix.
                     if let Some(first) = first_late {
@@ -1647,6 +1717,19 @@ fn run_boxes_segment(
                     let (generated_blocks::Token::Start(block)
                     | generated_blocks::Token::End(block)) = edge;
                     if horizontal || block.on_root_axes {
+                        // The last line of a box whose `text-box-trim` trims
+                        // its end is its last formatted line (CSS Inline 3
+                        // §4.1), though more of the paragraph follows.
+                        if let generated_blocks::Token::End(_) = edge
+                            && open_block
+                                .as_ref()
+                                .is_some_and(|open| open.trims_end_of(lines.len()))
+                            && let Some(last) = lines.last_mut()
+                        {
+                            let end = last.block_offset() + last.block_size();
+                            last.trim_text_box_end();
+                            y -= end - (last.block_offset() + last.block_size());
+                        }
                         let at_start = leading_margin_open
                             && lines.is_empty()
                             && y == 0.0
@@ -1973,6 +2056,7 @@ fn run_boxes_segment(
             first_block_start: first_block_start.filter(|_| !leading_unordered),
             block_starts,
             flow_end,
+            clamp_height_cap: None,
             block_ends,
             block_boxes,
             shifts: super::root::LineShifts::default(),
@@ -2136,9 +2220,23 @@ pub(crate) fn positioned_inline_ancestor(
         })
 }
 
+/// A line that looks for room below the floats: the start and width of the
+/// content box it goes in, its height, and the inline size it needs.
+#[derive(Clone, Copy)]
+struct LineFit {
+    inline_start: f32,
+    width: f32,
+    height: f32,
+    size: f32,
+}
+
 /// How many times one line is moved down past floats before it is accepted
 /// where it is.
 const MAX_LINE_MOVES: usize = 64;
+
+/// The most pixels a line steps down beside shaped floats, looking for room,
+/// before it moves to the next float edge instead.
+const MAX_SHAPE_STEPS: usize = 4096;
 
 /// How many floats of a line are met in the space each one narrows, before
 /// the engine is asked about the space from the same offset for the floats
@@ -2160,7 +2258,12 @@ fn clears(clear: Clear, side: FloatDirection) -> bool {
 /// floats beside a line change: the start of the next float segment, else the
 /// bottom of the floats, or the end of a band below a float that lines are
 /// broken against when that comes first. `None` when neither is beside `y`.
-fn next_float_edge(ctx: &BlockContext<'_>, top_edge: f32, y: f32) -> Option<f32> {
+fn next_float_edge(
+    ctx: &BlockContext<'_>,
+    top_edge: f32,
+    y: f32,
+    line: Option<LineFit>,
+) -> Option<f32> {
     let at = top_edge + y;
     let float_edge = ctx
         .find_content_slot(at, Clear::None, None)
@@ -2173,9 +2276,41 @@ fn next_float_edge(ctx: &BlockContext<'_>, top_edge: f32, y: f32) -> Option<f32>
                 ctx.cleared_threshold(Clear::Both)
             }
         });
+    // Beside a float with a shape the room changes along its float area, so
+    // a line that does not fit moves down a pixel at a time, to where it
+    // fits or the shapes end. Floats fit against margin boxes, so a float
+    // (no `line`) moves to the next float edge only. The search is bounded:
+    // past `MAX_SHAPE_STEPS` pixels, or where a pixel no longer moves an
+    // `f32`, the line moves to the next float edge instead.
+    let shaped = line.and_then(|line| {
+        ctx.shaped_line_edges(at, 0.0)?;
+        let limit = float_edge.unwrap_or(f32::INFINITY);
+        let mut next = at + 1.0;
+        let mut steps = 0;
+        while next < limit
+            && ctx.shaped_line_edges(next, line.height).is_some()
+            && line_space(
+                ctx,
+                line.inline_start,
+                top_edge,
+                line.width,
+                next - top_edge,
+                line.height,
+            )
+            .inline_size
+                < line.size
+        {
+            steps += 1;
+            if steps == MAX_SHAPE_STEPS || next + 1.0 == next {
+                return None;
+            }
+            next += 1.0;
+        }
+        Some(next)
+    });
     // The bands below floats that lines are broken against end where those
     // floats end on the page after; a line moves past them as well.
-    [float_edge, ctx.next_line_extension_end(at)]
+    [float_edge, shaped, ctx.next_line_extension_end(at)]
         .into_iter()
         .flatten()
         .filter(|&edge| edge > at)
@@ -2209,8 +2344,14 @@ fn narrowed_by_floats(
         open,
         width,
     );
-    space.inline_size < room.inline_size
+    // A space that differs from the room only by float rounding of the
+    // same width is not narrowed.
+    space.inline_size < room.inline_size - NARROWING_SLACK
 }
+
+/// The least amount, in CSS pixels, by which floats must narrow a line for
+/// [`narrowed_by_floats`] to count it.
+const NARROWING_SLACK: f32 = 0.001;
 
 /// The most lines the lines of a generated block are measured over: more than
 /// any paragraph has, so that only an engine that stops advancing reaches it.
@@ -2246,6 +2387,8 @@ fn generated_block_lines_height(
             let (options, _) = open.line_options(count);
             let options = with_group_align(options, &root.options);
             let result = with_state(tree, |state| {
+                #[cfg(feature = "rendering-diagnostics")]
+                crate::rendering_diagnostics::record(|work| work.line_calls += 1);
                 root.line_paragraph.next_line(
                     &mut state.layout_cx,
                     token,
@@ -2422,22 +2565,86 @@ fn pushed_below_line(tree: &LayoutSession<'_>, node: usize, line_top: f32) -> bo
         .is_some_and(|top| top > line_top + 0.01)
 }
 
-/// Take the tentative floats' margin boxes off the space of a line: the float
-/// at the start of the space (a left float, or a right float when the floats
-/// are placed `from_bottom`) moves the start on and takes its width off; the
-/// other only takes its width off.
-fn shorten(base: LineSpace, tentative: &[TentativeFloat], from_bottom: bool) -> LineSpace {
-    let mut space = base;
+/// Take the tentative floats off the space of a line. `base` is the space
+/// the placed floats leave a line, `boxes` the space their margin boxes
+/// leave, where the tentative floats go: each goes to the start of the
+/// space (a left float, or a right float when the floats are placed
+/// `from_bottom`) or to its end, beside the ones before it, and the line
+/// starts or ends no closer to it than its float area reaches.
+fn shorten(
+    base: LineSpace,
+    boxes: LineSpace,
+    tentative: &[TentativeFloat],
+    from_bottom: bool,
+    height: Option<f32>,
+) -> LineSpace {
+    let mut start = base.inline_start;
+    let mut end = base.inline_start + base.inline_size;
+    let mut box_start = boxes.inline_start;
+    let mut box_end = boxes.inline_start + boxes.inline_size;
     for float in tentative {
+        let width = float.margin_box.width;
+        let at_start = (float.direction == FloatDirection::Left) != from_bottom;
+        // How far into its margin box, from its outer side, the float takes
+        // room: its float area beside a line of `height`, which starts at
+        // the float's top (CSS Shapes 1 §3), or its margin box without a
+        // height. A shape that misses the line takes none of it.
+        let shape = float.shape.as_ref().zip(height);
+        let taken = match shape {
+            None => Some(width),
+            Some((shape, height)) => {
+                // Rounded away from the float to whole pixels, as the edges
+                // of placed floats are.
+                let slack = crate::layout::taffy_adapter::SNAP_SLACK;
+                shape
+                    .inline_edge(0.0, height, float.direction)
+                    .map(|edge| match float.direction {
+                        FloatDirection::Left => (edge - slack).ceil(),
+                        FloatDirection::Right => width - (edge + slack).floor(),
+                    })
+            }
+        };
         // Line spaces run from the top of a vertical root, and the line-left
         // edge a left float goes to is the bottom when `from_bottom`.
-        if (float.direction == FloatDirection::Left) != from_bottom {
-            space.inline_start += float.margin_box.width;
+        if at_start {
+            if let Some(taken) = taken {
+                start = start.max(box_start + taken);
+            }
+            box_start += width;
+        } else {
+            if let Some(taken) = taken {
+                end = end.min(box_end - taken);
+            }
+            box_end -= width;
         }
-        space.inline_size -= float.margin_box.width;
     }
-    space.inline_size = space.inline_size.max(0.0);
-    space
+    LineSpace {
+        inline_start: start,
+        inline_size: (end - start).max(0.0),
+    }
+}
+
+/// The space the margin boxes of the placed floats leave a line of `height`
+/// at `y`, where `base` is the space their float areas leave it: the same
+/// unless a float has a shape. `content` is the inline start, block start and
+/// width of the root's content box.
+fn box_space_base(
+    ctx: &BlockContext<'_>,
+    base: LineSpace,
+    content: (f32, f32, f32),
+    y: f32,
+    height: f32,
+    from_bottom: bool,
+) -> LineSpace {
+    if !ctx.has_float_shapes() {
+        return base;
+    }
+    let (inline_start, block_start, width) = content;
+    from_line_left(
+        space_beside_floats(ctx, inline_start, block_start, width, y, height, false),
+        from_bottom,
+        width,
+    )
 }
 
 /// `space`, measured from the line-left edge that floats are placed from, on
@@ -2740,15 +2947,49 @@ fn measure_float(
         width: output.size.width,
         height: output.size.height,
     };
+    let margin_box = Size {
+        width: geometry.axes.inline_extent(output_size) + inline_margin,
+        height: geometry.axes.block_extent(output_size) + block_margin,
+    };
+    let right_to_left = match geometry.axes.writing_mode() {
+        WritingMode::HorizontalTb => None,
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => Some(true),
+        _ => Some(false),
+    };
+    let axes = match right_to_left {
+        None => Some(FlowAxes::Physical),
+        Some(right_to_left) => geometry.swapped_floats.then_some(FlowAxes::Swapped {
+            right_to_left,
+            // The lines of a `sideways-lr` paragraph and its floats measure
+            // their inline offsets from the line-left edge, the bottom.
+            from_bottom: geometry.axes.writing_mode() == WritingMode::SidewaysLr,
+        }),
+    };
+    let shape = axes
+        .and_then(|axes| {
+            crate::layout::float_shape::FloatShape::in_flow(
+                tree.style_views.cascade(),
+                &*tree.document,
+                node,
+                &crate::layout::float_shape::FloatBoxes {
+                    size: (
+                        output_size.width + margin.left + margin.right,
+                        output_size.height + margin.top + margin.bottom,
+                    ),
+                    margin,
+                    containing_width: geometry.width,
+                },
+                axes,
+            )
+        })
+        .map(std::sync::Arc::new);
     TentativeFloat {
         node,
+        shape,
         // The projection accepts only left and right floats.
         direction: FloatDirection::from_float(style.float()).unwrap_or(FloatDirection::Left),
         clear: style.clear(),
-        margin_box: Size {
-            width: geometry.axes.inline_extent(output_size) + inline_margin,
-            height: geometry.axes.block_extent(output_size) + block_margin,
-        },
+        margin_box,
         margin,
         output,
         late: false,
@@ -3927,18 +4168,15 @@ fn layout_vertical_block_child_with_edges(
     } else {
         (margin.top, auto_top)
     };
-    let inline_start = slot.map_or_else(
-        || justified + start_margin,
-        |slot| {
-            let slot_start = slot.x - inline_insets.0;
-            justified
-                + match geometry.axes.direction() {
-                    Direction::Ltr => slot_start + start_auto,
-                    // RTL inline-start is the slot's far edge; its auto margin moves inward.
-                    Direction::Rtl => inline_basis - slot_start - slot.border_width + start_auto,
-                }
-        },
-    );
+    let inline_start = slot.map_or(justified + start_margin, |slot| {
+        let slot_start = slot.x - inline_insets.0;
+        justified
+            + match geometry.axes.direction() {
+                Direction::Ltr => slot_start + start_auto,
+                // RTL inline-start is the slot's far edge; its auto margin moves inward.
+                Direction::Rtl => inline_basis - slot_start - slot.border_width + start_auto,
+            }
+    });
     // Where the box is from the line-left edge the float context runs from:
     // its inline start in `ltr`, the far side of its line-right edge in `rtl`.
     let line_left = match geometry.axes.direction() {
@@ -5274,6 +5512,9 @@ pub(crate) fn commit_float(
     if let Some(extent) = tree.context.float_resumptions.line_extent(float.node) {
         ctx.extend_float_for_lines(position, float.margin_box, float.direction, extent);
     }
+    if let Some(shape) = float.shape {
+        ctx.shape_last_float(shape);
+    }
     if perform {
         let (x, y) = if geometry.axes.writing_mode() == WritingMode::HorizontalTb {
             (position.x, position.y)
@@ -5662,11 +5903,7 @@ impl<'a> AnchorPlaces<'a> {
         let position = anchor.inline_position;
         let node = anchor.node.0 as usize;
         let inline_level = anchor.kind == shodo::node::OutOfFlowKind::Absolute
-            && self
-                .doc
-                .nodes
-                .get(node)
-                .is_some_and(|node| node.display().is_inline_level());
+            && self.doc.has_inline_static_position(node);
         if !inline_level {
             return (index, position, None);
         }
@@ -6971,7 +7208,7 @@ pub(crate) fn place_out_of_flow(
             || find_oof_anchor(tree, &lines, node),
             |anchors| anchors.get(&node).copied(),
         );
-        let inline_level = tree.nodes[node].display().is_inline_level();
+        let inline_level = tree.has_inline_static_position(node);
         // The box's static position along the root's block axis, from the
         // content box's block-start edge.
         // A box without an anchor is placed among the block-level boxes in

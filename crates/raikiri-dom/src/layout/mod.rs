@@ -37,11 +37,33 @@ use raikiri_style::{
 };
 use raikiri_traits::{LayoutError, PageBox};
 
+#[cfg(all(debug_assertions, any(test, feature = "rendering-diagnostics")))]
+#[doc(hidden)]
+pub mod phases;
+
+// Keep even the thread-local lookup out of normal and release builds.
+macro_rules! layout_phase {
+    ($field:ident) => {
+        #[cfg(all(debug_assertions, any(test, feature = "rendering-diagnostics")))]
+        let _layout_phase = $crate::layout::phases::start(|work| &mut work.$field);
+    };
+    ($mode:expr, $measure:ident, $place:ident) => {
+        #[cfg(all(debug_assertions, any(test, feature = "rendering-diagnostics")))]
+        let _layout_phase = $crate::layout::phases::start_box(
+            $mode,
+            |work| &mut work.$measure,
+            |work| &mut work.$place,
+        );
+    };
+}
+
 pub(crate) mod block_axis_style;
 pub(crate) mod box_style_data;
 pub(crate) mod context;
 pub(crate) mod dispatch;
+pub(crate) mod float_shape;
 pub(crate) mod protocol;
+mod shape_gradient;
 pub(crate) mod style_views;
 pub(crate) mod table;
 #[doc(hidden)]

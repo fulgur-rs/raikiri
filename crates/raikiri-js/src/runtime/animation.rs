@@ -190,7 +190,7 @@ fn is_css_number_syntax(value: &str) -> bool {
     }
     let has_integer = index > integer_start;
 
-    let has_fraction = if bytes.get(index) == Some(&b'.') {
+    if bytes.get(index) == Some(&b'.') {
         index += 1;
         let fraction_start = index;
         while bytes.get(index).is_some_and(u8::is_ascii_digit) {
@@ -199,11 +199,7 @@ fn is_css_number_syntax(value: &str) -> bool {
         if index == fraction_start {
             return false;
         }
-        true
-    } else {
-        false
-    };
-    if !has_integer && !has_fraction {
+    } else if !has_integer {
         return false;
     }
 

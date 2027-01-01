@@ -67,7 +67,43 @@ impl Document {
     /// space, following containing-block owners for out-of-flow boxes.
     #[doc(hidden)]
     pub fn layout_origin_of(&self, node: usize) -> Option<Point<f32>> {
+        if self.oof_coordinates.is_empty() {
+            return self.in_flow_origin(node, self.origin_walk_limit());
+        }
         self.layout_origin_of_at_depth(node, 0, &mut OriginWalk::default())
+    }
+
+    // Without positioned owners each box has a single coordinate parent.
+    // Add on the way back down so rounding matches the general walk.
+    fn in_flow_origin(&self, node: usize, remaining: usize) -> Option<Point<f32>> {
+        #[cfg(test)]
+        crate::layout::test_support::LAYOUT_ORIGIN_STEPS.with(|steps| steps.set(steps.get() + 1));
+        let remaining = remaining.checked_sub(1)?;
+        let offset = self.local_offset(node)?;
+        let Some(parent) = self.layout_parent_of(node) else {
+            return Some(offset);
+        };
+        let origin = self
+            .in_flow_origin(parent, remaining)
+            .unwrap_or(Point::ZERO);
+        Some(Point {
+            x: origin.x + offset.x,
+            y: origin.y + offset.y,
+        })
+    }
+
+    /// Where the out-of-flow box `key` lies from the border box of `owner`,
+    /// the element whose child it paints as, when `key` is out of flow: its
+    /// location is measured from its containing block, which may be an
+    /// ancestor of `owner`.
+    #[doc(hidden)]
+    pub fn out_of_flow_offset(&self, owner: usize, key: usize) -> Option<Point<f32>> {
+        self.oof_coordinates.get(&key)?;
+        let (origin, owner_origin) = (self.layout_origin_of(key)?, self.layout_origin_of(owner)?);
+        Some(Point {
+            x: origin.x - owner_origin.x,
+            y: origin.y - owner_origin.y,
+        })
     }
 
     pub(crate) fn begin_oof_layout(&mut self) {
@@ -104,6 +140,12 @@ impl Document {
         self.nodes.len().saturating_mul(2).saturating_add(2)
     }
 
+    fn local_offset(&self, node: usize) -> Option<Point<f32>> {
+        let mut offset = self.nodes.layout_node(node)?.layout.location;
+        offset.y = self.pagination_local_y(node);
+        Some(offset)
+    }
+
     fn layout_offset_of_at_depth(
         &self,
         node: usize,
@@ -113,8 +155,7 @@ impl Document {
         if depth > self.origin_walk_limit() {
             return None;
         }
-        let mut offset = self.nodes.layout_node(node)?.layout.location;
-        offset.y = self.pagination_local_y(node);
+        let mut offset = self.local_offset(node)?;
         let Some(coordinate) = self.oof_coordinates.get(&node) else {
             return Some(offset);
         };

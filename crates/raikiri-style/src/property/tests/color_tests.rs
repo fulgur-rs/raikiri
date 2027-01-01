@@ -2678,3 +2678,48 @@ fn a_contextual_color_resolves_to_the_variant_of_its_own_syntax() {
         PropertyValue::Color(_)
     ));
 }
+
+#[test]
+fn deprecated_system_colors_resolve_like_their_replacements() {
+    // CSS Color 4 §6.2.1 table: every deprecated keyword computes to the
+    // same value as its replacement system color.
+    for (deprecated, replacement) in [
+        ("ActiveBorder", "ButtonBorder"),
+        ("ActiveCaption", "Canvas"),
+        ("AppWorkspace", "Canvas"),
+        ("Background", "Canvas"),
+        ("ButtonHighlight", "ButtonFace"),
+        ("ButtonShadow", "ButtonFace"),
+        ("CaptionText", "CanvasText"),
+        ("InactiveBorder", "ButtonBorder"),
+        ("InactiveCaption", "Canvas"),
+        ("InactiveCaptionText", "GrayText"),
+        ("InfoBackground", "Canvas"),
+        ("InfoText", "CanvasText"),
+        ("Menu", "Canvas"),
+        ("MenuText", "CanvasText"),
+        ("Scrollbar", "Canvas"),
+        ("ThreeDDarkShadow", "ButtonBorder"),
+        ("ThreeDFace", "ButtonFace"),
+        ("ThreeDHighlight", "ButtonBorder"),
+        ("ThreeDLightShadow", "ButtonBorder"),
+        ("ThreeDShadow", "ButtonBorder"),
+        ("Window", "Canvas"),
+        ("WindowFrame", "ButtonBorder"),
+        ("WindowText", "CanvasText"),
+    ] {
+        let resolved = parse_color_entire(deprecated);
+        assert!(resolved.is_some(), "{deprecated} must parse");
+        assert_eq!(
+            resolved,
+            parse_color_entire(replacement),
+            "{deprecated} resolves like {replacement}"
+        );
+    }
+    // Canvas and ButtonFace are light, CanvasText and ButtonBorder dark.
+    assert_ne!(
+        parse_color_entire("window"),
+        parse_color_entire("windowtext")
+    );
+    assert_eq!(parse_color_entire("notacolorkeyword"), None);
+}

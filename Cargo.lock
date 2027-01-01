@@ -2610,7 +2610,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "raikiri"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2633,7 +2633,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-bench"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-cascade-diff"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "bytes",
  "raikiri-html",
@@ -2662,12 +2662,13 @@ dependencies = [
 
 [[package]]
 name = "raikiri-dom"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "bitflags",
  "criterion",
  "cssparser",
  "icu_properties",
+ "kurbo",
  "raikiri-html",
  "raikiri-layout-geometry",
  "raikiri-layout-style",
@@ -2690,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-html"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "bytes",
  "criterion",
@@ -2700,6 +2701,7 @@ dependencies = [
  "image",
  "markup5ever 0.40.0",
  "moxcms",
+ "percent-encoding",
  "raikiri-dom",
  "raikiri-style",
  "raikiri-svg",
@@ -2715,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-js"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -2760,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-layout-diff"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "raikiri-dom",
  "raikiri-html",
@@ -2773,11 +2775,11 @@ dependencies = [
 
 [[package]]
 name = "raikiri-layout-geometry"
-version = "0.0.17"
+version = "0.0.24"
 
 [[package]]
 name = "raikiri-layout-style"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "cssparser",
  "raikiri-layout-geometry",
@@ -2787,7 +2789,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-net"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "bytes",
  "data-url",
@@ -2797,6 +2799,7 @@ dependencies = [
  "png",
  "raikiri-svg",
  "raikiri-traits",
+ "rustls",
  "tempfile",
  "ureq",
  "url",
@@ -2804,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-paint"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2826,7 +2829,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-style"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "criterion",
  "cssparser",
@@ -2840,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-svg"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "cssparser",
  "data-url",
@@ -2856,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-traits"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "bytes",
  "libc",
@@ -2871,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-vrt"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2885,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-wpt"
-version = "0.0.17"
+version = "0.0.24"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -3284,9 +3287,9 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shodo"
-version = "0.0.54"
+version = "0.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12a5d65b8a133c8f294e5ce8ddb057966fed4b06fe0592f6e930127c6a141b8c"
+checksum = "306a599a3719b80b566089167a8bf1c940ecf395d9f37c578d37e8c6e725e031"
 dependencies = [
  "foldhash",
  "fontique",
@@ -3297,6 +3300,7 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "peniko",
+ "rustc-hash",
  "skrifa 0.50.0",
  "unicode-bidi",
 ]
@@ -4051,9 +4055,9 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "ureq"
-version = "3.4.2"
+version = "3.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a7ac20be9b7726e0bbdbf974c059676d9acb1cd414961f570a4e8231cacd7fc"
+checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
 dependencies = [
  "base64",
  "flate2",
@@ -4068,9 +4072,9 @@ dependencies = [
 
 [[package]]
 name = "ureq-proto"
-version = "0.6.5"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "841583fc36089d7d59419568ae157f43a5a03a2e5a81ba87c77d1596ef46e922"
+checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
 dependencies = [
  "base64",
  "http",

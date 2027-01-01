@@ -17,11 +17,9 @@ use usvg::{Node, Paint};
 
 /// Most work drawing one picture may do, in pixel operations. Filling a pixel
 /// once is one operation.
-const MAX_DRAW_WORK: u64 = 1 << 32;
-/// Most bytes the layers, clip and mask buffers, and pattern tiles that are
-/// alive at once may hold: 32 output-sized buffers, enough for the largest
-/// layer resvg makes for the largest canvas, with room to spare.
-const MAX_HELD_BYTES: u64 = 32 * DEFAULT_MAX_OUTPUT_BYTES;
+const MAX_DRAW_WORK: u64 = 1 << 27;
+/// At most four output-sized buffers of temporary storage per picture.
+const MAX_HELD_BYTES: u64 = 4 * DEFAULT_MAX_OUTPUT_BYTES;
 /// What visiting a node costs, whatever it draws: resvg sets up every shape
 /// and every group it meets.
 const NODE_WORK: f64 = 1024.0;

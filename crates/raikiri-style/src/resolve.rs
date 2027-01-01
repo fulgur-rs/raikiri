@@ -179,11 +179,11 @@ use crate::property::{
     FlexBasisValue, Gradient, GradientColorInterpolation, GradientColorStop, GridInflexibleBreadth,
     GridRepeatCount, GridTemplateTracks, GridTrackBreadth, GridTrackList, GridTrackListComponent,
     GridTrackRepeat, GridTrackSize, Length, LengthOrAuto, LengthOrNormal, LengthPercentageCalc,
-    LengthPercentageOrCalc, LetterSpacingValue, LineHeight, LinearGradient, MixColorSpace, Outline,
-    OutlineColor, OutlineStyle, RadialGradient, RadialSize, RelativeCalcLengthPercentage,
-    RelativeCalcUnit, TabSize, TextDecorationInset, TextDecorationThickness, TextIndentLength,
-    TextShadowColor, TextShadowItem, TextShadowLength, TextUnderlineOffset, TransformFunction,
-    VerticalAlign, WordSpacingValue,
+    LengthPercentageOrCalc, LetterSpacingValue, LineHeight, LinearGradient, MixColorSpace,
+    OffsetAnchor, OffsetPosition, Outline, OutlineColor, OutlineStyle, RadialGradient, RadialSize,
+    RelativeCalcLengthPercentage, RelativeCalcUnit, TabSize, TextDecorationInset,
+    TextDecorationThickness, TextIndentLength, TextShadowColor, TextShadowItem, TextShadowLength,
+    TextUnderlineOffset, TransformFunction, VerticalAlign, WordSpacingValue,
 };
 
 // ---------------------------------------------------------------------------
@@ -621,6 +621,30 @@ pub struct ComputedCssPosition {
     pub horizontal: ComputedCssPositionOffset,
     /// Vertical-axis offset.
     pub vertical: ComputedCssPositionOffset,
+}
+
+/// Computed `offset-position` (counterpart of
+/// [`crate::property::OffsetPosition`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ComputedOffsetPosition {
+    /// `normal`.
+    Normal,
+    /// `auto`.
+    Auto,
+    /// A position in the reference box.
+    Position(ComputedCssPosition),
+}
+
+/// Computed `offset-anchor` (counterpart of
+/// [`crate::property::OffsetAnchor`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ComputedOffsetAnchor {
+    /// `auto`.
+    Auto,
+    /// A position in the element's reference box.
+    Position(ComputedCssPosition),
 }
 
 /// Computed `background-size` (the computed counterpart of
@@ -1262,6 +1286,10 @@ pub struct ComputedBorderRadius {
     pub bottom_right: crate::property::CornerRadius<ComputedLengthPercentageOrCalc>,
     /// Bottom-left corner radius.
     pub bottom_left: crate::property::CornerRadius<ComputedLengthPercentageOrCalc>,
+    /// The computed `corner-*-shape` of the top left, top right, bottom
+    /// right and bottom left corners (CSS Borders 4 §5.1), which shape the
+    /// curve within each corner's radii.
+    pub shape: [crate::property::CornerShape; 4],
 }
 
 impl ComputedBorderRadius {
@@ -1273,6 +1301,7 @@ impl ComputedBorderRadius {
             top_right: value.into(),
             bottom_right: value.into(),
             bottom_left: value.into(),
+            shape: [crate::property::CornerShape::Round; 4],
         }
     }
 
@@ -1299,6 +1328,7 @@ impl ComputedBorderRadius {
             top_right: crate::property::CornerRadius::new(h1, v1),
             bottom_right: crate::property::CornerRadius::new(h2, v2),
             bottom_left: crate::property::CornerRadius::new(h3, v3),
+            shape: [crate::property::CornerShape::Round; 4],
         }
     }
 
@@ -1467,6 +1497,11 @@ pub enum ComputedTransformFunction {
     SkewX(Angle),
     /// `skewY(<angle>)`.
     SkewY(Angle),
+    /// Where the offset transform of `offset-path` applies (CSS Transforms
+    /// Level 2 §6). It depends on the containing block, so the painter
+    /// works it out from the element's `offset-*` values and layout; on
+    /// its own it is the identity.
+    OffsetPath,
 }
 
 impl ComputedTransformFunction {
@@ -1553,6 +1588,7 @@ pub fn resolve_border_radius(
         top_right: specified.top_right.map(resolve_corner),
         bottom_right: specified.bottom_right.map(resolve_corner),
         bottom_left: specified.bottom_left.map(resolve_corner),
+        shape: [crate::property::CornerShape::Round; 4],
     }
 }
 
@@ -1714,10 +1750,7 @@ pub struct ResolveContext {
 /// nominal print page box of [`crate::MediaContext::print`].
 const DEFAULT_VIEWPORT: (f32, f32) = {
     let media = crate::media::MediaContext::print();
-    (
-        media.viewport_width() as f32,
-        media.viewport_height() as f32,
-    )
+    (media.viewport_width_px(), media.viewport_height_px())
 };
 
 impl ResolveContext {
@@ -1793,6 +1826,7 @@ impl ResolveContext {
             Length::Vmax(v) => (width.max(height), v),
             _ => return None,
         };
+        VIEWPORT_READS.set(VIEWPORT_READS.get().saturating_add(1));
         Some(basis * value / 100.0)
     }
 
@@ -4351,28 +4385,64 @@ pub(crate) fn lift_transform(
     Arc::new(
         computed
             .iter()
-            .map(|function| match *function {
-                ComputedTransformFunction::Matrix(m) => TransformFunction::Matrix(m),
-                ComputedTransformFunction::Translate(x, y) => TransformFunction::Translate(
-                    lift_length_percentage_or_calc(x),
-                    lift_length_percentage_or_calc(y),
-                ),
-                ComputedTransformFunction::TranslateX(x) => {
-                    TransformFunction::TranslateX(lift_length_percentage_or_calc(x))
-                }
-                ComputedTransformFunction::TranslateY(y) => {
-                    TransformFunction::TranslateY(lift_length_percentage_or_calc(y))
-                }
-                ComputedTransformFunction::Scale(x, y) => TransformFunction::Scale(x, y),
-                ComputedTransformFunction::ScaleX(x) => TransformFunction::ScaleX(x),
-                ComputedTransformFunction::ScaleY(y) => TransformFunction::ScaleY(y),
-                ComputedTransformFunction::Rotate(a) => TransformFunction::Rotate(a),
-                ComputedTransformFunction::Skew(x, y) => TransformFunction::Skew(x, y),
-                ComputedTransformFunction::SkewX(x) => TransformFunction::SkewX(x),
-                ComputedTransformFunction::SkewY(y) => TransformFunction::SkewY(y),
-            })
+            .copied()
+            .filter_map(lift_transform_function)
             .collect(),
     )
+}
+
+/// Lift a computed `translate`, `rotate` or `scale` back to its specified form.
+pub(crate) fn lift_individual_transform(
+    computed: Option<ComputedTransformFunction>,
+) -> Option<TransformFunction> {
+    computed.and_then(lift_transform_function)
+}
+
+/// The specified form of a computed transform function; `None` for the
+/// offset transform, which no specified function stands for.
+fn lift_transform_function(function: ComputedTransformFunction) -> Option<TransformFunction> {
+    Some(match function {
+        ComputedTransformFunction::Matrix(m) => TransformFunction::Matrix(m),
+        ComputedTransformFunction::Translate(x, y) => TransformFunction::Translate(
+            lift_length_percentage_or_calc(x),
+            lift_length_percentage_or_calc(y),
+        ),
+        ComputedTransformFunction::TranslateX(x) => {
+            TransformFunction::TranslateX(lift_length_percentage_or_calc(x))
+        }
+        ComputedTransformFunction::TranslateY(y) => {
+            TransformFunction::TranslateY(lift_length_percentage_or_calc(y))
+        }
+        ComputedTransformFunction::Scale(x, y) => TransformFunction::Scale(x, y),
+        ComputedTransformFunction::ScaleX(x) => TransformFunction::ScaleX(x),
+        ComputedTransformFunction::ScaleY(y) => TransformFunction::ScaleY(y),
+        ComputedTransformFunction::Rotate(a) => TransformFunction::Rotate(a),
+        ComputedTransformFunction::Skew(x, y) => TransformFunction::Skew(x, y),
+        ComputedTransformFunction::SkewX(x) => TransformFunction::SkewX(x),
+        ComputedTransformFunction::SkewY(y) => TransformFunction::SkewY(y),
+        ComputedTransformFunction::OffsetPath => return None,
+    })
+}
+
+/// Lift a computed `offset-position` back to its specified form.
+pub(crate) fn lift_offset_position(computed: ComputedOffsetPosition) -> OffsetPosition {
+    match computed {
+        ComputedOffsetPosition::Normal => OffsetPosition::Normal,
+        ComputedOffsetPosition::Auto => OffsetPosition::Auto,
+        ComputedOffsetPosition::Position(position) => {
+            OffsetPosition::Position(lift_css_position(position))
+        }
+    }
+}
+
+/// Lift a computed `offset-anchor` back to its specified form.
+pub(crate) fn lift_offset_anchor(computed: ComputedOffsetAnchor) -> OffsetAnchor {
+    match computed {
+        ComputedOffsetAnchor::Auto => OffsetAnchor::Auto,
+        ComputedOffsetAnchor::Position(position) => {
+            OffsetAnchor::Position(lift_css_position(position))
+        }
+    }
 }
 
 /// Lift a computed `flex-basis` back to its specified form, keeping each
@@ -4717,5 +4787,91 @@ pub fn lift_border_spacing(computed: ComputedBorderSpacing) -> BorderSpacingValu
     }
 }
 
+thread_local! {
+    // Element resolution is synchronous. A nested resolution can only
+    // conservatively disqualify its caller from viewport-independent reuse.
+    pub(crate) static VIEWPORT_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 #[cfg(test)]
 mod tests;
+
+/// The computed value of a `shape-outside` basic shape: each length absolute,
+/// each percentage kept, as it resolves against the reference box in layout
+/// (CSS Shapes 1 §3.1). A `path()` has no lengths to resolve.
+pub(crate) fn resolve_basic_shape(
+    shape: crate::property::BasicShape,
+    font_size: ComputedLength,
+    own_line_height: Option<ComputedLength>,
+    ctx: &ResolveContext,
+) -> crate::property::BasicShape {
+    use crate::property::{
+        BasicShape, CircleShape, EllipseShape, InsetBorderRadius, InsetShape, PolygonShape,
+        RectShape, ShapeRadius, XywhShape,
+    };
+    let length = |specified: Length| match resolve_length_percentage(
+        specified,
+        font_size,
+        own_line_height,
+        ctx,
+    ) {
+        ComputedLengthPercentage::Px(v) => Length::Px(v),
+        ComputedLengthPercentage::Percent(p) => Length::Percent(p),
+    };
+    let radius = |radius: Option<ShapeRadius>| match radius {
+        Some(ShapeRadius::Length(specified)) => Some(ShapeRadius::Length(length(specified))),
+        other => other,
+    };
+    let position = |position: Option<CssPosition>| {
+        position
+            .map(|p| lift_css_position(resolve_css_position(p, font_size, own_line_height, ctx)))
+    };
+    let border_radius = |radii: Option<InsetBorderRadius>| {
+        radii.map(|radii| InsetBorderRadius {
+            horizontal: radii.horizontal.map(length),
+            vertical: radii.vertical.map(|vertical| vertical.map(length)),
+        })
+    };
+    match shape {
+        BasicShape::Inset(inset) => BasicShape::Inset(InsetShape {
+            top: length(inset.top),
+            right: length(inset.right),
+            bottom: length(inset.bottom),
+            left: length(inset.left),
+            border_radius: border_radius(inset.border_radius),
+        }),
+        BasicShape::Rect(rect) => BasicShape::Rect(RectShape {
+            top: rect.top.map(length),
+            right: rect.right.map(length),
+            bottom: rect.bottom.map(length),
+            left: rect.left.map(length),
+            border_radius: border_radius(rect.border_radius),
+        }),
+        BasicShape::Xywh(xywh) => BasicShape::Xywh(XywhShape {
+            x: length(xywh.x),
+            y: length(xywh.y),
+            width: length(xywh.width),
+            height: length(xywh.height),
+            border_radius: border_radius(xywh.border_radius),
+        }),
+        BasicShape::Circle(circle) => BasicShape::Circle(CircleShape {
+            radius: radius(circle.radius),
+            position: position(circle.position),
+        }),
+        BasicShape::Ellipse(ellipse) => BasicShape::Ellipse(EllipseShape {
+            radius_x: radius(ellipse.radius_x),
+            radius_y: radius(ellipse.radius_y),
+            position: position(ellipse.position),
+        }),
+        BasicShape::Polygon(polygon) => BasicShape::Polygon(PolygonShape {
+            fill_rule: polygon.fill_rule,
+            round: polygon.round.map(length),
+            points: polygon
+                .points
+                .into_iter()
+                .map(|(x, y)| (length(x), length(y)))
+                .collect(),
+        }),
+        path => path,
+    }
+}

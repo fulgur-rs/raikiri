@@ -16,7 +16,8 @@ use raikiri_svg::{SvgDocument, SvgFontSource, SvgResources, SvgRootStyle, SvgVie
 use raikiri_traits::vector::VectorImage;
 use raikiri_traits::{
     DecodedImage, FetchOutcome, FetchedResource, ImageIntrinsicSize, ImageRasterSize, NetworkError,
-    NetworkProvider, Request, ResolverError, ResourcePolicy, net::fetch_with_policy,
+    NetworkProvider, PolicyViolation, Request, ResolverError, ResourcePolicy, ViolationType,
+    net::{FetchRecord, fetch_recorded},
     policy::ResourceKind,
 };
 use url::{Position, Url};
@@ -131,16 +132,22 @@ fn raster_source_key(url: &Url) -> Option<&str> {
     Some(&url[..Position::AfterQuery])
 }
 
+#[derive(Clone)]
+struct CachedSource {
+    source: Arc<ImageSource>,
+    record: Arc<FetchRecord>,
+}
+
 #[derive(Default)]
 struct SourceCache {
     // Separate namespaces prevent a fragmentless SVG from being overwritten
     // when another response at a fragment alias turns out to be a raster.
-    exact: HashMap<String, Arc<ImageSource>>,
-    rasters: HashMap<String, Arc<ImageSource>>,
+    exact: HashMap<String, CachedSource>,
+    rasters: HashMap<String, CachedSource>,
 }
 
 impl SourceCache {
-    fn get(&self, url: &Url) -> Option<&Arc<ImageSource>> {
+    fn get(&self, url: &Url) -> Option<&CachedSource> {
         self.exact
             .get(url.as_str())
             .or_else(|| self.rasters.get(raster_source_key(url)?))
@@ -160,7 +167,7 @@ impl SourceCache {
         self.rasters.reserve(additional);
     }
 
-    fn insert(&mut self, key: String, source: Arc<ImageSource>, shared: bool) {
+    fn insert(&mut self, key: String, source: CachedSource, shared: bool) {
         let cache = if shared {
             &mut self.rasters
         } else {
@@ -177,7 +184,7 @@ struct LoadState {
 }
 
 enum Admission<'a> {
-    Cached(Arc<ImageSource>),
+    Cached(CachedSource),
     Pending(PendingSource<'a>),
 }
 
@@ -245,6 +252,9 @@ pub(crate) struct ImageSource {
     /// Set once the scene builder has sent the document to the raster path,
     /// so no other box asks for a scene again.
     raster_only: AtomicBool,
+    // Pixel lookups have no policy argument. Never relax an earlier
+    // resolve's ceiling while this SVG remains shared.
+    raster_limit: std::sync::atomic::AtomicU64,
     budget: Arc<Mutex<CacheBudget>>,
 }
 
@@ -341,6 +351,7 @@ impl ImageSource {
             raster_cache: Mutex::new(Vec::new()),
             scene_cache: Mutex::new(SceneCache::default()),
             raster_only: AtomicBool::new(false),
+            raster_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
             budget,
         }
     }
@@ -360,6 +371,7 @@ impl ImageSource {
             raster_cache: Mutex::new(Vec::new()),
             scene_cache: Mutex::new(SceneCache::default()),
             raster_only: AtomicBool::new(false),
+            raster_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
             budget,
         }
     }
@@ -470,6 +482,11 @@ impl ImageSource {
                 }
             }
             ImageSourceKind::Svg(document) => {
+                let max_output_bytes = Some(
+                    max_output_bytes
+                        .unwrap_or(u64::MAX)
+                        .min(self.raster_limit.load(Ordering::Relaxed)),
+                );
                 let mut cached = self.raster_cache.lock().ok()?;
                 if let Some(index) = cached.iter().position(|(cached, _)| *cached == size) {
                     let entry = cached.remove(index);
@@ -608,7 +625,7 @@ impl<N: NetworkProvider> ResourceLoader<N> {
     }
 
     pub(crate) fn cached_source(&self, url: &Url) -> Option<Arc<ImageSource>> {
-        self.state.lock().ok()?.cache.get(url).cloned()
+        Some(self.state.lock().ok()?.cache.get(url)?.source.clone())
     }
 
     fn wait_for_change(&self, state: MutexGuard<'_, LoadState>) -> Result<(), ResolverError> {
@@ -617,7 +634,14 @@ impl<N: NetworkProvider> ResourceLoader<N> {
     }
 
     fn admit<'a>(&'a self, url: &'a Url) -> Result<Admission<'a>, ResolverError> {
-        if let Some(cached) = self.cached_source(url) {
+        if let Some(cached) = self
+            .state
+            .lock()
+            .map_err(|_| cache_limit_error())?
+            .cache
+            .get(url)
+            .cloned()
+        {
             return Ok(Admission::Cached(cached));
         }
         // The eventual format is unknown: reserve enough for an exact SVG
@@ -678,16 +702,27 @@ impl<N: NetworkProvider> ResourceLoader<N> {
 
     /// Loads `url`, fetching it under `policy` when one is given.
     ///
-    /// The policy governs the fetch this call makes; a source already cached
-    /// or being loaded for the same URL, under any policy, is shared as it is.
+    /// Cache hits recheck the fetch record outside the loader locks.
     pub(crate) fn load_source_under(
         &self,
         url: &Url,
         policy: Option<&dyn ResourcePolicy>,
     ) -> Result<Arc<ImageSource>, ResolverError> {
-        self.load_source_with_policy(url, policy, |bytes, is_data_url, is_svg, available| {
-            self.build_source(bytes, is_data_url, is_svg, available)
-        })
+        let limit = policy.and_then(|p| p.max_decoded_bytes(ResourceKind::Image));
+        self.load_source_with_policy(
+            url,
+            policy,
+            limit,
+            |bytes, is_data_url, is_svg, available| {
+                self.build_source(
+                    bytes,
+                    is_data_url,
+                    is_svg,
+                    available,
+                    limit.map(|n| (url, n)),
+                )
+            },
+        )
     }
 
     #[cfg(test)]
@@ -696,34 +731,68 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         url: &Url,
         build: impl FnOnce(Vec<u8>, bool, bool, u64) -> Result<Arc<ImageSource>, ResolverError>,
     ) -> Result<Arc<ImageSource>, ResolverError> {
-        self.load_source_with_policy(url, None, build)
+        self.load_source_with_policy(url, None, None, build)
     }
 
     fn load_source_with_policy(
         &self,
         url: &Url,
         policy: Option<&dyn ResourcePolicy>,
+        limit: Option<u64>,
         build: impl FnOnce(Vec<u8>, bool, bool, u64) -> Result<Arc<ImageSource>, ResolverError>,
     ) -> Result<Arc<ImageSource>, ResolverError> {
         let mut admission = match self.admit(url)? {
-            Admission::Cached(source) => return Ok(source),
+            Admission::Cached(entry) => {
+                if let Some(policy) = policy {
+                    entry
+                        .record
+                        .check(&Request::new(url.clone(), ResourceKind::Image), policy)
+                        .map_err(ResolverError::Network)?;
+                    if let (Some(actual), Some(limit)) = (entry.source.decoded_byte_len(), limit)
+                        && actual > limit
+                    {
+                        return Err(decoded_limit_error(url, limit, actual));
+                    }
+                }
+                if let Some(limit) = limit {
+                    entry
+                        .source
+                        .raster_limit
+                        .fetch_min(limit, Ordering::Relaxed);
+                }
+                return Ok(entry.source);
+            }
             Admission::Pending(admission) => admission,
         };
         // Keep the permit until decode and publication finish, bounding the
         // number of fetched buffers waiting for the serialized decoder.
-        let (bytes, is_data_url, is_svg, final_url_shareable) = self.fetch_bytes(url, policy)?;
+        let is_data_url = url.scheme() == "data";
+        let (fetched, record) = self.fetch_bytes(url, policy)?;
+        let is_svg = fetched
+            .content_type
+            .as_deref()
+            .is_some_and(is_svg_media_type)
+            || (!is_data_url && url.path().to_ascii_lowercase().ends_with(".svg"));
+        let final_url_shareable = !is_data_url && raster_source_key(&fetched.final_url).is_some();
+        let bytes: Vec<u8> = fetched.bytes.into();
         let encoded_svg_bytes = if is_svg { bytes.len() as u64 } else { 0 };
         let mut budget = self.budget.lock().map_err(|_| cache_limit_error())?;
         // Preserve early rejection before expensive SVG validation. Publication
         // charges the compact allocation rather than this conservative input.
         let available = budget
             .remaining()
-            .checked_sub(encoded_svg_bytes)
+            .checked_sub(record.extra_bytes())
+            .and_then(|left| left.checked_sub(encoded_svg_bytes))
             .ok_or_else(cache_limit_error)?;
         // The builder only constructs an uncommitted source. Catch its unwind
         // inside this guard's lifetime so the shared budget is not poisoned.
         let built = catch_unwind(AssertUnwindSafe(|| {
-            build(bytes, is_data_url, is_svg, available)
+            build(
+                bytes,
+                is_data_url,
+                is_svg,
+                available.min(limit.unwrap_or(u64::MAX)),
+            )
         }));
         let source = match built {
             Ok(source) => source?,
@@ -732,7 +801,13 @@ impl<N: NetworkProvider> ResourceLoader<N> {
                 resume_unwind(panic);
             }
         };
-        let charge = source.retained_byte_len().ok_or_else(cache_limit_error)?;
+        if let Some(limit) = limit {
+            source.raster_limit.fetch_min(limit, Ordering::Relaxed);
+        }
+        let charge = source
+            .retained_byte_len()
+            .and_then(|n| n.checked_add(record.extra_bytes()))
+            .ok_or_else(cache_limit_error)?;
         let shared = final_url_shareable
             && raster_source_key(url).is_some()
             && matches!(source.kind, ImageSourceKind::Raster(_));
@@ -760,7 +835,14 @@ impl<N: NetworkProvider> ResourceLoader<N> {
             key.reserve_exact(url.as_str().len() - key.len());
             key.push_str(&url.as_str()[key.len()..]);
         }
-        state.cache.insert(key, source.clone(), shared);
+        state.cache.insert(
+            key,
+            CachedSource {
+                source: source.clone(),
+                record: Arc::new(record),
+            },
+            shared,
+        );
         budget.used = used;
         admission.active = false;
         drop(state);
@@ -773,52 +855,19 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         &self,
         url: &Url,
         policy: Option<&dyn ResourcePolicy>,
-    ) -> Result<(Vec<u8>, bool, bool, bool), ResolverError> {
+    ) -> Result<(FetchedResource, FetchRecord), ResolverError> {
+        let request = Request::new(url.clone(), ResourceKind::Image);
         let result = if url.scheme() == "data" {
-            let media_type = data_url_media_type(url.as_str());
-            let is_svg = media_type.is_some_and(is_svg_media_type);
-            let bytes = decode_data_url(url.as_str())?;
-            let bytes = match policy {
-                // A data URL carries its own body: put it through the checks
-                // a network response of the same type and size would meet.
-                Some(policy) => {
-                    let fetched = {
-                        let body = DataUrlBody {
-                            bytes: bytes.into(),
-                            media_type,
-                        };
-                        fetch_with_policy(
-                            &body,
-                            Request::new(url.clone(), ResourceKind::Image),
-                            policy,
-                        )
-                        .map_err(ResolverError::Network)?
-                    };
-                    fetched.bytes.into()
-                }
-                None => bytes,
+            let body = DataUrlBody {
+                bytes: decode_data_url(url.as_str())?.into(),
+                media_type: data_url_media_type(url.as_str()),
             };
-            (bytes, true, is_svg, false)
+            fetch_recorded(&body, request, policy)
         } else {
-            let fetched = self.fetch(url, policy)?;
-            if fetched.bytes.len() > MAX_SVG_BYTES {
-                return Err(ResolverError::Decode(
-                    "image input exceeds byte limit".to_owned(),
-                ));
-            }
-            let is_svg = fetched
-                .content_type
-                .as_deref()
-                .is_some_and(is_svg_media_type)
-                || url.path().to_ascii_lowercase().ends_with(".svg");
-            (
-                fetched.bytes.to_vec(),
-                false,
-                is_svg,
-                raster_source_key(&fetched.final_url).is_some(),
-            )
-        };
-        if result.0.len() > MAX_SVG_BYTES {
+            fetch_recorded(&self.network, request, policy)
+        }
+        .map_err(ResolverError::Network)?;
+        if result.0.bytes.len() > MAX_SVG_BYTES {
             return Err(ResolverError::Decode(
                 "image input exceeds byte limit".to_owned(),
             ));
@@ -832,6 +881,7 @@ impl<N: NetworkProvider> ResourceLoader<N> {
         is_data_url: bool,
         is_svg: bool,
         available: u64,
+        policy_limit: Option<(&Url, u64)>,
     ) -> Result<Arc<ImageSource>, ResolverError> {
         let source = if is_svg {
             let document = parse_svg_source(&bytes)
@@ -842,29 +892,37 @@ impl<N: NetworkProvider> ResourceLoader<N> {
             }
         } else {
             let decoded = self.decoder.decode(&bytes, available).map_err(|error| {
-                if is_data_url {
-                    ResolverError::Decode(format!("data URL image decode failed: {error}"))
-                } else {
-                    ResolverError::Decode(error)
+                use crate::image_decoder::DecodeError;
+                match error {
+                    DecodeError::Output(actual) => {
+                        if let Some((url, limit)) = policy_limit
+                            && actual > limit
+                        {
+                            return decoded_limit_error(url, limit, actual);
+                        }
+                        cache_limit_error()
+                    }
+                    DecodeError::Invalid(reason) if is_data_url => {
+                        ResolverError::Decode(format!("data URL image decode failed: {reason}"))
+                    }
+                    DecodeError::Invalid(reason) => ResolverError::Decode(reason),
                 }
             })?;
             ImageSource::raster(Arc::new(decoded), self.budget.clone())
         };
         Ok(Arc::new(source))
     }
+}
 
-    fn fetch(
-        &self,
-        url: &Url,
-        policy: Option<&dyn ResourcePolicy>,
-    ) -> Result<FetchedResource, ResolverError> {
-        let request = Request::new(url.clone(), ResourceKind::Image);
-        match policy {
-            Some(policy) => fetch_with_policy(&self.network, request, policy),
-            None => self.network.fetch(request),
-        }
-        .map_err(ResolverError::Network)
-    }
+fn decoded_limit_error(url: &Url, limit: u64, actual: u64) -> ResolverError {
+    ResolverError::Network(NetworkError::PolicyViolation(Box::new(
+        PolicyViolation::new(
+            ResourceKind::Image,
+            url.clone(),
+            ViolationType::DecodedTooLarge { limit, actual },
+            "decoded image exceeded its configured byte limit".to_owned(),
+        ),
+    )))
 }
 
 /// Serves the decoded body of a data URL as the response to it.

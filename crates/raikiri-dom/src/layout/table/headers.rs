@@ -18,6 +18,9 @@ pub(crate) struct HeaderRepeat {
     pub(crate) source_y: f32,
     pub(crate) height: f32,
     pub(crate) gap: f32,
+    /// Outer halves of the collapsed lines above and below a header copy.
+    pub(crate) top_outset: f32,
+    bottom_outset: f32,
     pub(crate) body_started: bool,
     /// Whether the group is the table's footer, which closes each page of
     /// the table rather than opening it.
@@ -48,6 +51,12 @@ pub(crate) struct HeaderRepeat {
 }
 
 impl HeaderRepeat {
+    /// Space above a following box, counting only the part of the bottom
+    /// line that the box does not already reserve in its own top border.
+    pub(crate) fn copy_height(&self, inset: f32) -> f32 {
+        self.top_outset + self.height + self.gap + (self.bottom_outset - inset).max(0.0)
+    }
+
     fn new(table: (usize, f32), source_y: f32, height: f32, gap: f32, footer: bool) -> Self {
         let (table, table_source_y) = table;
         Self {
@@ -56,6 +65,8 @@ impl HeaderRepeat {
             source_y,
             height,
             gap,
+            top_outset: 0.0,
+            bottom_outset: 0.0,
             body_started: false,
             footer,
             last_row: None,
@@ -75,6 +86,8 @@ pub(crate) struct HeaderRepeats {
     pub(crate) headers: HashMap<usize, HeaderRepeat>,
     /// The repeated header group of each body row.
     pub(crate) rows: HashMap<usize, usize>,
+    /// The top half-line already reserved by each collapsed body row.
+    row_insets: HashMap<usize, f32>,
     /// The repeated footer group of each body row.
     pub(crate) footer_rows: HashMap<usize, usize>,
     /// Body boxes that do not break across pages, with the header and footer
@@ -314,10 +327,9 @@ impl HeaderRepeats {
             // on, and on each page a box that does not break runs over. Rows
             // break between their lines and at forced breaks in their cells,
             // so bound those pages by the table's unfragmented height over the
-            // body area left beside the copies (at least three quarters of a
-            // page beside one group, half a page beside both). Pushing an
-            // unfitting row or line to the next page can waste up to one of
-            // them per page, hence the doubling; each forced break in the
+            // body area left beside the copies and their outer half-lines.
+            // Moving a row or line that does not fit can waste up to one
+            // per page, hence the doubling. Each forced break in the
             // body opens at most one further page. Footer copies close the
             // same pages.
             let forces_break = |id: usize| {
@@ -333,12 +345,32 @@ impl HeaderRepeats {
                 body_boxes.extend(document.nodes[id].children.iter().copied());
             }
             let table_height = node.layout.size.height;
+            let collapsed =
+                node.border_collapse == raikiri_style::property::BorderCollapseValue::Collapse;
+            // Collapsed rows meet at line centers. A copy needs the outer
+            // half of the table's top line and the last header row's bottom
+            // line, even when the body row originally had a thinner neighbor.
+            let (top_outset, bottom_outset) = if let Some(id) = header.filter(|_| collapsed) {
+                let bottom = grid_rows
+                    .iter()
+                    .rev()
+                    .find(|row| document.parent_of(row.marker) == Some(id))
+                    .into_iter()
+                    .flat_map(|row| &row.cells)
+                    .filter_map(|&cell| document.ifc_layout_node(cell))
+                    .map(|cell| cell.layout.border.bottom)
+                    .fold(0.0, f32::max);
+                (node.layout.border.top, bottom)
+            } else {
+                (0.0, 0.0)
+            };
             let body_area = if header.is_some() && footer.is_some() {
                 0.5
             } else {
                 0.75
             };
-            let flow_pages = Some((table_height / (page_height * body_area)).ceil())
+            let available = (page_height * body_area - top_outset - bottom_outset).max(0.0);
+            let flow_pages = Some((table_height / available).ceil())
                 .filter(|pages| pages.is_finite())
                 .map_or(usize::MAX, |pages| pages.max(0.0) as usize);
             let pages = flow_pages
@@ -350,12 +382,11 @@ impl HeaderRepeats {
                 continue;
             }
             copy_budget -= copies;
-            let gap =
-                if node.border_collapse == raikiri_style::property::BorderCollapseValue::Collapse {
-                    0.0
-                } else {
-                    node.border_spacing.vertical.0.max(0.0)
-                };
+            let gap = if collapsed {
+                0.0
+            } else {
+                node.border_spacing.vertical.0.max(0.0)
+            };
             // The last body row is followed by the footer itself, which moves
             // on its own when it does not fit after the row. A box in an
             // anonymous cell stands for the anonymous row around the cell, and
@@ -444,6 +475,24 @@ impl HeaderRepeats {
                     );
                 }
             }
+            if let Some(id) = header {
+                let header = result.headers.get_mut(&id).expect("prepared header");
+                header.top_outset = top_outset;
+                header.bottom_outset = bottom_outset;
+            }
+            if bottom_outset > 0.0 {
+                for row in grid_rows {
+                    if result.rows.contains_key(&row.marker) {
+                        let inset = row
+                            .cells
+                            .iter()
+                            .filter_map(|&cell| document.ifc_layout_node(cell))
+                            .map(|cell| cell.layout.border.top)
+                            .fold(0.0, f32::max);
+                        result.row_insets.insert(row.marker, inset);
+                    }
+                }
+            }
         }
         result
     }
@@ -455,7 +504,9 @@ impl HeaderRepeats {
         self.rows
             .get(&row)
             .and_then(|header_id| self.headers.get(header_id))
-            .map_or(0.0, |header| header.height + header.gap)
+            .map_or(0.0, |header| {
+                header.copy_height(self.row_insets.get(&row).copied().unwrap_or_default())
+            })
     }
 
     /// The block size a copy of the repeated footer takes below body row
@@ -486,10 +537,10 @@ impl HeaderRepeats {
         (next, next_origin): (u32, f32),
     ) {
         if let Some(header) = self.rows.get(&row).and_then(|id| self.headers.get_mut(id)) {
-            header
-                .placements
-                .entry(next)
-                .or_insert((next_origin, next_origin + header.relative_offset));
+            header.placements.entry(next).or_insert((
+                next_origin,
+                next_origin + header.relative_offset + header.top_outset,
+            ));
         }
         if let Some(footer) = self
             .footer_rows
@@ -574,14 +625,20 @@ impl HeaderRepeats {
             header
                 .by_origin
                 .sort_by(|left, right| left.0.total_cmp(&right.0));
-            // A header copy keeps the spacing below it.
+            // The header starts at the center of its collapsed top border.
+            // Exclude the outer half too, so a continuing body fragment
+            // that starts at the page edge stays below a transparent header.
             let gap = if header.footer { 0.0 } else { header.gap };
-            self.bands.entry(header.table).or_default().extend(
-                header
-                    .placements
-                    .values()
-                    .map(|&(_, y)| (y, y + header.height + gap, header.footer)),
-            );
+            self.bands
+                .entry(header.table)
+                .or_default()
+                .extend(header.placements.values().map(|&(_, y)| {
+                    (
+                        y - header.top_outset,
+                        y + header.height + gap,
+                        header.footer,
+                    )
+                }));
         }
         for bands in self.bands.values_mut() {
             bands.sort_by(|left, right| left.0.total_cmp(&right.0));
@@ -789,6 +846,13 @@ pub(crate) fn finish_table_boxes(document: &mut Document, table: usize, gap: f32
             }
         }
     }
+    let gap = gap
+        - document
+            .table_objects
+            .cut_bottom_spacing
+            .get(&table)
+            .copied()
+            .unwrap_or(0.0);
     let layout = &mut document.nodes[table].layout;
     let rows_height =
         table_bottom - table_origin.1 + gap + layout.padding.bottom + layout.border.bottom;

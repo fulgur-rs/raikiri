@@ -1177,3 +1177,73 @@ fn comparison_margins_resolve_their_percentages_against_zero_in_inline_edges() {
     assert_eq!(percents.margin.inline_start, 0.0);
     assert_eq!(percents.margin.inline_end, 0.0);
 }
+
+fn root_line_clamp(extra: &str) -> p::LineClamp {
+    let fixture = block_fixture(extra, |doc, root| {
+        doc.append_text(root, "x");
+    });
+    effective_line_clamp(&fixture.cascade.computed[fixture.root])
+}
+
+#[test]
+fn webkit_line_clamp_applies_only_to_a_vertical_webkit_box() {
+    let clamped = p::LineClamp::Lines {
+        count: 2,
+        ellipsis: true,
+    };
+    for display in ["-webkit-box", "-webkit-inline-box"] {
+        assert_eq!(
+            root_line_clamp(&format!(
+                "display:{display};-webkit-box-orient:vertical;-webkit-line-clamp:2"
+            )),
+            clamped,
+            "{display}"
+        );
+    }
+    for extra in [
+        "display:-webkit-box;-webkit-line-clamp:2",
+        "display:block;-webkit-box-orient:vertical;-webkit-line-clamp:2",
+    ] {
+        assert_eq!(
+            root_line_clamp(extra),
+            p::LineClamp::WebkitLegacy { count: 2 },
+            "{extra}"
+        );
+    }
+    assert_eq!(
+        root_line_clamp("display:block;line-clamp:3"),
+        p::LineClamp::Lines {
+            count: 3,
+            ellipsis: true,
+        }
+    );
+}
+
+#[test]
+fn text_box_edge_maps_each_side_and_reads_auto_as_text() {
+    use shodo::style::{TextBoxEdge, TextEdge};
+    let edge = |css: &str| root_style(css).expect("map").text_box_edge;
+    assert_eq!(edge("text-box-edge:auto"), TextBoxEdge::default());
+    assert_eq!(
+        edge("text-box-edge:cap alphabetic"),
+        TextBoxEdge {
+            over: TextEdge::Cap,
+            under: TextEdge::Alphabetic
+        }
+    );
+    assert_eq!(
+        edge("text-box-edge:ex text"),
+        TextBoxEdge {
+            over: TextEdge::Ex,
+            under: TextEdge::Text
+        }
+    );
+    // `ideographic-ink` has no ink bounds here and trims like `ideographic`.
+    assert_eq!(
+        edge("text-box-edge:ideographic-ink"),
+        TextBoxEdge {
+            over: TextEdge::Ideographic,
+            under: TextEdge::Ideographic
+        }
+    );
+}

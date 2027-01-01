@@ -488,8 +488,17 @@ pub(super) fn paints_all_text_on_lines(
                 .into_iter()
                 .all(|pseudo| {
                     !is_laid_out_generated_content(cascade, element, pseudo)
-                        || computed_for_id(cascade, generated_node_id(element, pseudo))
-                            .is_none_or(on_lines)
+                        || computed_for_id(cascade, generated_node_id(element, pseudo)).is_none_or(
+                            |cv| {
+                                // An out-of-flow one is left out, as the
+                                // positioned descendants are below.
+                                on_lines(cv)
+                                    || matches!(
+                                        cv.position,
+                                        PositionValue::Absolute | PositionValue::Fixed
+                                    )
+                            },
+                        )
                 })
     };
     if !generated_on_lines(node) {

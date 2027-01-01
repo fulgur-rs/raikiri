@@ -49,10 +49,13 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 mod background_image;
 mod border_image;
+mod border_shape;
 mod box_layers;
 mod box_paint;
 mod child_frames;
 mod compositing;
+mod corner_shape;
+use corner_shape::Radii;
 mod element_background;
 mod element_border;
 mod element_box;
@@ -851,12 +854,27 @@ fn clip_inset_rect(
 /// The layers of `layers` that are painted, top first: all of them, or the
 /// top [`MAX_PAINTED_BACKGROUND_LAYERS`] with a warning.
 fn painted_background_layers<'a, T>(layers: &'a [T], warnings: &mut Vec<RenderWarning>) -> &'a [T] {
-    warn_unpainted_background_layers(layers.len(), warnings);
+    painted_layers(layers, "background", warnings)
+}
+
+/// The `kind` layers of `layers` that are painted, top first, as for
+/// [`painted_background_layers`].
+fn painted_layers<'a, T>(
+    layers: &'a [T],
+    kind: &str,
+    warnings: &mut Vec<RenderWarning>,
+) -> &'a [T] {
+    warn_unpainted_layers(layers.len(), kind, warnings);
     &layers[..layers.len().min(MAX_PAINTED_BACKGROUND_LAYERS)]
 }
 
 /// Warn when a box declares more background layers than are painted.
 fn warn_unpainted_background_layers(layer_count: usize, warnings: &mut Vec<RenderWarning>) {
+    warn_unpainted_layers(layer_count, "background", warnings);
+}
+
+/// Warn when a box declares more `kind` layers than are painted.
+fn warn_unpainted_layers(layer_count: usize, kind: &str, warnings: &mut Vec<RenderWarning>) {
     if layer_count <= MAX_PAINTED_BACKGROUND_LAYERS {
         return;
     }
@@ -864,7 +882,7 @@ fn warn_unpainted_background_layers(layer_count: usize, warnings: &mut Vec<Rende
             kind: raikiri_traits::ResourceKind::Image,
             url: None,
         }, format!(
-            "a box has {layer_count} background layers; only the top {MAX_PAINTED_BACKGROUND_LAYERS} were painted"
+            "a box has {layer_count} {kind} layers; only the top {MAX_PAINTED_BACKGROUND_LAYERS} were painted"
         )));
 }
 
@@ -2424,7 +2442,12 @@ fn walk_document(
         fragmented_nodes,
         split_nodes,
         blend_isolators,
+        backdrops: cascade
+            .computed
+            .iter()
+            .any(|cv| !cv.backdrop_filter.is_empty()),
         clip_outlines: svg_clip::SvgClipOutlines::default(),
+        overflow_shapes: std::collections::HashMap::new(),
         text_clip_masks,
         text_clip_nodes: Vec::new(),
         // The document, cascade, and counter snapshots are stable for this
@@ -2933,6 +2956,10 @@ pub(crate) struct BackgroundEnv {
     /// The caller of such a pass isolates the background group that blended
     /// layers need.
     pub layers: Option<(usize, usize)>,
+    /// The bounds of the border of a box with a `border-shape`, which a
+    /// `border-area` layer paints over: the painter clips it to the border
+    /// in place of the border ring.
+    pub shaped_border: Option<Rect>,
 }
 
 /// Whether a background layer of `cv` is clipped to the text.
@@ -3112,13 +3139,17 @@ fn paint_element_background_layers(
     // CSS Compositing and Blending 1 §3.4.3: a layer with a blend mode
     // blends with the layers and the color under it, and the background is
     // an isolated group, so nothing under the box shows through the blend.
+    // A shaped border can reach outside the box, and so can the layers that
+    // paint over it.
     let group = background_blends(layers).then(|| {
-        Rect::new(
+        let group = Rect::new(
             abs_x.into(),
             abs_y.into(),
             (abs_x + width).into(),
             (abs_y + height).into(),
-        )
+        );
+        env.shaped_border
+            .map_or(group, |bounds| group.union(bounds))
     });
     if let ([layer], None) = (layers, group) {
         paint(scene, bg, layer, &layer.image, true, warnings);
@@ -3635,16 +3666,43 @@ fn pixel_crop(
     (x1 > x0 && y1 > y0).then_some(PixelCrop { x0, y0, x1, y1 })
 }
 
-fn used_border_radii(radius: &ComputedBorderRadius, width: f64, height: f64) -> [[f64; 2]; 4] {
-    radius
-        .used(width as f32, height as f32)
-        .map(|corner| corner.map(f64::from))
+fn used_border_radii(radius: &ComputedBorderRadius, width: f64, height: f64) -> Radii {
+    Radii::new(
+        radius
+            .used(width as f32, height as f32)
+            .map(|corner| corner.map(f64::from)),
+        radius.shape.map(|shape| f64::from(shape.parameter())),
+    )
 }
 
-fn inset_border_radii(radii: [[f64; 2]; 4], inset: (f64, f64, f64, f64)) -> [[f64; 2]; 4] {
+/// The corners of a clip edge with the used radii `radii` and, when one of
+/// them is not `round`, the shapes `shapes` of the border box around it.
+fn clip_radii(radii: [[f32; 2]; 4], shapes: Option<raikiri_traits::PaintCornerShapes>) -> Radii {
+    let radii = radii.map(|corner| corner.map(f64::from));
+    let Some(shapes) = shapes else {
+        return radii.into();
+    };
+    let insets = shapes.insets;
+    Radii::new(
+        shapes.border_radii.map(|corner| corner.map(f64::from)),
+        shapes.parameters.map(f64::from),
+    )
+    .inset(
+        radii,
+        (
+            f64::from(insets.left),
+            f64::from(insets.top),
+            f64::from(insets.right),
+            f64::from(insets.bottom),
+        ),
+    )
+}
+
+fn inset_border_radii(radii: impl Into<Radii>, inset: (f64, f64, f64, f64)) -> Radii {
+    let radii = radii.into();
     let (left, top, right, bottom) = inset;
     let insets = [[left, top], [right, top], [right, bottom], [left, bottom]];
-    std::array::from_fn(|index| {
+    let inner = std::array::from_fn(|index| {
         let x = (radii[index][0] - insets[index][0]).max(0.0);
         let y = (radii[index][1] - insets[index][1]).max(0.0);
         if x == 0.0 || y == 0.0 {
@@ -3652,7 +3710,20 @@ fn inset_border_radii(radii: [[f64; 2]; 4], inset: (f64, f64, f64, f64)) -> [[f6
         } else {
             [x, y]
         }
-    })
+    });
+    radii.inset(inner, inset)
+}
+
+/// The outline of a box with the corners `radii` as one closed line to
+/// stroke: [`rounded_rect_path`] for round corners, which is a single
+/// contour, and a contour through the shaped curves otherwise.
+fn outline_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: impl Into<Radii>) -> BezPath {
+    let radii = radii.into();
+    if radii.shaped() {
+        corner_shape::shaped_outline_path(x0, y0, x1, y1, &radii)
+    } else {
+        rounded_rect_path(x0, y0, x1, y1, radii)
+    }
 }
 
 /// A CSS rounded rectangle with used corner pairs.
@@ -3662,7 +3733,12 @@ fn inset_border_radii(radii: [[f64; 2]; 4], inset: (f64, f64, f64, f64)) -> [[f6
 /// section 4.2), rather than rescaling the curve to the smaller rectangle.
 /// When cropped diagonal curves cross, use their common convex outline.
 /// Ordinary and single-corner paths retain their cubic arcs.
-fn rounded_rect_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: [[f64; 2]; 4]) -> BezPath {
+fn rounded_rect_path(x0: f64, y0: f64, x1: f64, y1: f64, radii: impl Into<Radii>) -> BezPath {
+    let radii = radii.into();
+    if radii.shaped() {
+        return corner_shape::shaped_rect_path(x0, y0, x1, y1, &radii);
+    }
+    let radii = *radii;
     let mut path = BezPath::new();
     if x1 <= x0 || y1 <= y0 {
         return path;
@@ -4029,7 +4105,13 @@ pub(crate) fn paint_element_box_shadows(
         // pixel more covers antialiasing at its edge.
         let extent = 2.5 * std_dev + 1.0;
         reach = reach.union(rect.inflate(extent, extent));
-        painted.push((rect, color, spread_radius(radius, spread), std_dev));
+        // A shadow of shaped corners without blur is the shape outside the
+        // border box by the spread.
+        let shape = (radii.shaped() && std_dev == 0.0).then(|| {
+            let spread_radii = radii.map(|corner| corner.map(|r| spread_radius(r, spread)));
+            radii.inset(spread_radii, (-spread, -spread, -spread, -spread))
+        });
+        painted.push((rect, color, spread_radius(radius, spread), std_dev, shape));
     }
     if painted.is_empty() {
         return;
@@ -4049,14 +4131,14 @@ pub(crate) fn paint_element_box_shadows(
         .reverse_subpaths(),
     );
     scene.push_clip_layer(Affine::IDENTITY, &clip);
-    for (rect, color, radius, std_dev) in painted {
-        scene.draw_box_shadow(
-            Affine::IDENTITY,
-            rect,
-            Color::from_rgba8(color.r, color.g, color.b, color.a),
-            radius,
-            std_dev,
-        );
+    for (rect, color, radius, std_dev, shape) in painted {
+        let color = Color::from_rgba8(color.r, color.g, color.b, color.a);
+        if let Some(shape) = shape {
+            let path = rounded_rect_path(rect.x0, rect.y0, rect.x1, rect.y1, shape);
+            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &path);
+        } else {
+            scene.draw_box_shadow(Affine::IDENTITY, rect, color, radius, std_dev);
+        }
     }
     scene.pop_layer();
 }
@@ -4200,6 +4282,17 @@ pub(crate) fn paint_element_inset_box_shadows(
             let mut path = BezPath::new();
             path.extend(kurbo::Shape::path_elements(&padding_box, 0.1));
             if open {
+                // Shaped corners of the hole follow the curves of the
+                // padding edge moved inwards by the spread.
+                let hole_radii = radii.inset(
+                    hole_radii,
+                    (
+                        spread - past(cut_left, offset_x),
+                        spread - past(cut_top, offset_y),
+                        spread - past(cut_right, -offset_x),
+                        spread - past(cut_bottom, -offset_y),
+                    ),
+                );
                 path.extend(
                     rounded_rect_path(hole.x0, hole.y0, hole.x1, hole.y1, hole_radii)
                         .reverse_subpaths(),
@@ -4315,10 +4408,11 @@ pub(crate) fn paint_element_border_rounded(
 fn fill_rounded_border_ring(
     scene: &mut impl PaintScene,
     (abs_x, abs_y, width, height): (f32, f32, f32, f32),
-    radii: [[f64; 2]; 4],
+    radii: impl Into<Radii>,
     stroke_width: f64,
     color: Color,
 ) {
+    let radii = radii.into();
     // Chromium paints a border on the edges of the box snapped to whole
     // pixels.
     let (left, top) = ((abs_x as f64).round(), (abs_y as f64).round());
@@ -4499,9 +4593,11 @@ fn subtract_extents(bar: (f64, f64), painted: &[(f64, f64)]) -> Vec<(f64, f64)> 
 
 /// Paint a basic solid element outline without changing layout geometry.
 ///
-/// The first visual tranche intentionally handles square block outlines only.
-/// Inset/negative-offset edge cases, non-solid styles, and rounded outlines
-/// remain outside this focused slice.
+/// The outline of a box with the corner radii `border_radius` follows its
+/// rounded corners, each corner's radii grown as a shadow's spread grows
+/// them (CSS UI 4 §5.1, as Chromium draws it); a square corner stays
+/// square. Inset/negative-offset edge cases and non-solid styles remain
+/// outside this focused slice.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_element_outline(
     scene: &mut impl PaintScene,
@@ -4512,6 +4608,7 @@ pub(crate) fn paint_element_outline(
     outline: &raikiri_style::ComputedOutline,
     outline_offset: ComputedLength,
     current_color: CssColor,
+    border_radius: Option<&ComputedBorderRadius>,
 ) {
     let Some(SolidOutline {
         width: outline_width,
@@ -4522,6 +4619,29 @@ pub(crate) fn paint_element_outline(
         return;
     };
     if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let radii = border_radius
+        .map(|radius| used_border_radii(radius, f64::from(width), f64::from(height)))
+        .filter(|radii| radii.iter().flatten().any(|&radius| radius > 0.0));
+    if let Some(radii) = radii {
+        let (x0, y0) = (f64::from(abs_x), f64::from(abs_y));
+        let (x1, y1) = (x0 + f64::from(width), y0 + f64::from(height));
+        // The box's rounded edge moved `by` outward.
+        let edge = |by: f64| {
+            let grown = radii.map(|corner| corner.map(|radius| spread_radius(radius, by)));
+            let grown = radii.inset(grown, (-by, -by, -by, -by));
+            rounded_rect_path(x0 - by, y0 - by, x1 + by, y1 + by, grown)
+        };
+        let mut ring = edge(f64::from(outline_width + offset));
+        ring.extend(edge(f64::from(offset)).iter());
+        scene.fill(
+            Fill::EvenOdd,
+            Affine::IDENTITY,
+            Color::from_rgba8(color.r, color.g, color.b, color.a),
+            None,
+            &ring,
+        );
         return;
     }
     let outset = outline_width + offset;
@@ -5130,20 +5250,28 @@ fn translation_only(cv: &ComputedValues) -> bool {
 
 // spec: https://www.w3.org/TR/css-transforms-1/#transform-rendering
 // Commands already carry page coordinates. Conjugate the local matrix around
-// the border-box origin in that same coordinate space, then compose with the
-// ancestor context. This also keeps transforms out of layout geometry.
+// the reference box's origin in that same coordinate space, then compose with
+// the ancestor context. This also keeps transforms out of layout geometry.
+// `insets` move the reference box in from the border box (see
+// `raikiri_dom::paint_rules::transform_reference_insets`).
 pub(crate) fn element_transform(
     cv: &ComputedValues,
     x: f32,
     y: f32,
     width: f32,
     height: f32,
+    insets: PaintInsets,
+    offset: Affine,
 ) -> Affine {
     // Border backgrounds and borders use this same snapped paint box.
-    let paint_x = (x as f64).round();
-    let paint_y = (y as f64).round();
-    let paint_width = ((x + width) as f64).round() - paint_x;
-    let paint_height = ((y + height) as f64).round() - paint_y;
+    let border_x = (x as f64).round();
+    let border_y = (y as f64).round();
+    let paint_x = border_x + f64::from(insets.left);
+    let paint_y = border_y + f64::from(insets.top);
+    let paint_width =
+        (((x + width) as f64).round() - border_x - f64::from(insets.left + insets.right)).max(0.0);
+    let paint_height =
+        (((y + height) as f64).round() - border_y - f64::from(insets.top + insets.bottom)).max(0.0);
     let origin = (
         paint_x + position_offset(cv.transform_origin.horizontal, paint_width),
         paint_y + position_offset(cv.transform_origin.vertical, paint_height),
@@ -5179,6 +5307,7 @@ pub(crate) fn element_transform(
             ComputedTransformFunction::SkewY(y) => {
                 Affine::new([1.0, (y.0 as f64).to_radians().tan(), 0.0, 1.0, 0.0, 0.0])
             }
+            ComputedTransformFunction::OffsetPath => offset,
         };
     }
     matrix * Affine::translate((-origin.0, -origin.1))
@@ -5558,13 +5687,18 @@ fn push_overflow_clip(
             clip.y1 = bounds.y1;
         }
     }
-    let rounded = resolved.corner_radii.map(|radii| {
+    // Shaped corners can cut the clip edge even where its conventional
+    // radii are all zero.
+    let radii = resolved
+        .corner_radii
+        .or_else(|| resolved.corner_shapes.map(|_| [[0.0; 2]; 4]));
+    let rounded = radii.map(|radii| {
         rounded_rect_path(
             clip.x0,
             clip.y0,
             clip.x1,
             clip.y1,
-            radii.map(|corner| corner.map(f64::from)),
+            clip_radii(radii, resolved.corner_shapes),
         )
     });
     if let Some(rounded) = rounded {

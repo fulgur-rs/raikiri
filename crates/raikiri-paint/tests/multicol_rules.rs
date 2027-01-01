@@ -527,3 +527,51 @@ fn spanning_heading_respects_native_owner_opacity_and_clip_stack() {
         "<div style='position:absolute;left:0;top:0;width:100px;height:100px;opacity:.5;overflow:hidden'><div style='position:absolute;left:49px;top:0;width:2px;height:40px;background:red'></div><div style='position:absolute;left:49px;top:60px;width:2px;height:40px;background:red'></div><div style='position:absolute;left:0;top:0'>A<br>B</div><div style='position:absolute;left:60px;top:0'>C<br>D</div><div style='position:absolute;left:0;top:40px;width:100px;height:20px;background:lime;color:blue'>E</div><div style='position:absolute;left:0;top:60px'>F<br>G</div><div style='position:absolute;left:60px;top:60px'>H<br>I</div></div><div style='position:absolute;left:0;top:100px'>J</div>",
     );
 }
+
+/// The top-left 160px square of the raster of `body` on a page that size,
+/// so that it can be compared with the transposed raster of another page.
+fn square_raster(body: &str) -> Vec<u8> {
+    let raster = raster(body, "@page{size:160px 160px}");
+    raster
+        .chunks_exact(180 * 4)
+        .flat_map(|row| row[..160 * 4].iter().copied())
+        .collect()
+}
+
+/// `raster` with its rows and columns swapped.
+fn transposed(raster: &[u8]) -> Vec<u8> {
+    let mut out = vec![0; raster.len()];
+    for y in 0..160 {
+        for x in 0..160 {
+            let (from, to) = ((y * 160 + x) * 4, (x * 160 + y) * 4);
+            out[to..to + 4].copy_from_slice(&raster[from..from + 4]);
+        }
+    }
+    out
+}
+
+#[test]
+fn grid_gap_rules_paint_where_their_literal_controls_are() {
+    compare(
+        "<div style='display:grid;grid-template:40px 40px/40px 40px;gap:20px;\
+         column-rule:4px solid red;row-rule:6px solid blue'><i></i><i></i><i></i><i></i></div>",
+        "",
+        "<div style='position:absolute;left:48px;top:0;width:4px;height:100px;background:red'></div>\
+         <div style='position:absolute;left:0;top:47px;width:100px;height:6px;background:blue'></div>",
+    );
+}
+
+#[test]
+fn horizontal_rule_patterns_transpose_the_vertical_ones() {
+    for style in ["dotted", "dashed", "double", "groove", "solid"] {
+        let column = square_raster(&format!(
+            "<div style='display:grid;grid-template:120px/50px 50px;column-gap:20px;\
+             column-rule:6px {style} rgb(0 0 255)'><i></i><i></i></div>"
+        ));
+        let row = square_raster(&format!(
+            "<div style='display:grid;grid-template:50px 50px/120px;row-gap:20px;\
+             row-rule:6px {style} rgb(0 0 255)'><i></i><i></i></div>"
+        ));
+        assert_eq!(transposed(&row), column, "{style}");
+    }
+}

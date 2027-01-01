@@ -75,13 +75,13 @@ impl TableFacts {
         key: usize,
         owner: usize,
     ) -> Self {
-        let source = &document.nodes[owner];
+        let source = &cascade.computed[owner];
         let direction = crate::layout::bridge::direction_for_axes(
             &cascade.computed[owner],
             crate::layout::bridge::uses_vertical_axes(cascade, owner),
         );
         let mut box_facts = BoxFacts::for_node(&document.nodes[key], direction);
-        box_facts.metadata.used_writing_mode = source.used_writing_mode;
+        box_facts.metadata.used_writing_mode = document.nodes[owner].used_writing_mode;
         Self {
             owner,
             box_facts,
@@ -196,9 +196,11 @@ pub(crate) fn generated_item(
     container: &ComputedValues,
 ) -> Recipe {
     // An in-flow pseudo-element of a box that is no flex or grid container
-    // and does not float has its layout-only box as an atomic inline.
+    // and does not float has its layout-only box as an atomic inline. An
+    // absolutely positioned box is blockified (CSS 2.1 §9.7).
     let atomic = !container.display.is_flex_or_grid_container()
-        && cv.float == raikiri_style::property::FloatValue::None;
+        && cv.float == raikiri_style::property::FloatValue::None
+        && !is_out_of_flow(cv);
     let display = if atomic {
         DisplayValue::InlineBlock
     } else {
@@ -224,11 +226,52 @@ fn copy_generated_box_properties(
     cv: &ComputedValues,
     container: &ComputedValues,
 ) {
-    if container.display.is_flex_or_grid_container() {
+    if is_out_of_flow(cv) {
+        copy_out_of_flow_properties(values, cv, container);
+    } else if container.display.is_flex_or_grid_container() {
         copy_item_properties(values, cv, container);
     } else {
         copy_float_properties(values, cv, container);
     }
+}
+
+/// Whether the box styled by `cv` is absolutely positioned or fixed.
+fn is_out_of_flow(cv: &ComputedValues) -> bool {
+    matches!(
+        cv.position,
+        raikiri_style::property::PositionValue::Absolute
+            | raikiri_style::property::PositionValue::Fixed
+    )
+}
+
+/// Copy the properties that place an absolutely positioned or fixed
+/// `::before` or `::after` against its containing block: the box is
+/// positioned, offset and stacked as the pseudo-element is, with its margins
+/// and border-box sizes (CSS 2.1 §9.3.2, §10.3.7, §10.6.4), its alignment
+/// and grid placement where its containing block is a grid (CSS Grid 1
+/// §9.1, CSS Box Alignment 3 §5.4), and the block-level box it holds fills
+/// it.
+fn copy_out_of_flow_properties(
+    values: &mut ComputedValues,
+    cv: &ComputedValues,
+    container: &ComputedValues,
+) {
+    copy_float_properties(values, cv, container);
+    // `float` computes to `none`, and `clear` applies to in-flow boxes only.
+    values.float = raikiri_style::property::FloatValue::None;
+    values.clear = raikiri_style::property::ClearValue::None;
+    values.position = cv.position.clone();
+    values.top = cv.top.clone();
+    values.right = cv.right.clone();
+    values.bottom = cv.bottom.clone();
+    values.left = cv.left.clone();
+    values.z_index = cv.z_index;
+    values.align_self = cv.align_self;
+    values.justify_self = cv.justify_self;
+    values.grid_row_start = cv.grid_row_start.clone();
+    values.grid_row_end = cv.grid_row_end.clone();
+    values.grid_column_start = cv.grid_column_start.clone();
+    values.grid_column_end = cv.grid_column_end.clone();
 }
 
 /// Copy the properties that place a floated `::before` or `::after` of a
@@ -731,13 +774,19 @@ pub(crate) fn refresh(
         }
         RecipeKind::GeneratedItem { owner, pseudo } => {
             let facts = TableFacts::from_owner(document, cascade, index, owner);
+            // The float of a floated `::first-letter` takes the letter's
+            // style as its paragraph resolved it, where it has one.
+            let letter = document.floated_letter_values(index);
             // A pseudo-element that is gone leaves the item until the
             // layout-only boxes are built again.
             item_values = Some((
                 facts,
-                &**cascade
-                    .pseudo
-                    .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))?,
+                match letter {
+                    Some(letter) => letter,
+                    None => &**cascade
+                        .pseudo
+                        .get(&(raikiri_style::StyleNodeId::new(owner as u64), pseudo))?,
+                },
                 &cascade.computed[owner],
             ));
             (old_kind, facts.box_facts, None)

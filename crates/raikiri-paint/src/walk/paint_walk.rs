@@ -6,9 +6,7 @@ use super::frames::{
     leaves_groups, positioned_frame, set_aside,
 };
 use super::page_geometry::PageGeometry;
-use super::{
-    ImageBrushCache, in_left_group, paint_generated_pseudo_in, push_overflow_clip, traced_text,
-};
+use super::{ImageBrushCache, in_left_group, paint_generated_pseudo_in, traced_text};
 use crate::capture::CaptureScene;
 use crate::transform::TransformScene;
 use anyrender::PaintScene;
@@ -119,9 +117,16 @@ pub(super) struct PaintWalk<'w, S> {
     /// The stacking contexts that isolate an element that blends with
     /// their content (see [`raikiri_dom::paint_rules::blend_isolating_contexts`]).
     pub(super) blend_isolators: HashSet<usize>,
+    /// Whether an element of the page has a backdrop filter, so that the
+    /// groups that are backdrop roots are marked as such (see
+    /// [`crate::backdrop_raster`]).
+    pub(super) backdrops: bool,
     /// The outlines of the SVG clip paths that `clip-path: url()` names,
     /// found once per reference.
     pub(super) clip_outlines: super::svg_clip::SvgClipOutlines,
+    /// The shapes that the `border-shape` of a block clips its overflow to,
+    /// in place of its clip rectangle, by [`overflow_shape_key`].
+    pub(super) overflow_shapes: HashMap<OverflowShapeKey, super::compositing::ClipShape>,
     /// The glyph masks of the boxes with `background-clip: text`.
     pub(super) text_clip_masks: TextClipMasks,
     /// The elements whose paint is being recorded for their glyph mask,
@@ -166,6 +171,19 @@ pub(super) struct PaintWalk<'w, S> {
     pub(super) inline_boxes: Vec<super::negative_levels::InlineBoxScope>,
     pub(super) inline_traces: HashMap<usize, super::negative_levels::InlineTrace>,
     pub(super) trace_clips: Vec<crate::PaintTraceEvent>,
+}
+
+/// What tells apart the overflow clips of the fragments of a block: its
+/// node id and the bits of its clip rectangle.
+pub(super) type OverflowShapeKey = (usize, [u32; 4]);
+
+/// The key of the overflow clip `clip` of a fragment of block `node_id`.
+pub(super) fn overflow_shape_key(node_id: usize, clip: PaintClip) -> OverflowShapeKey {
+    let rect = clip.rect;
+    (
+        node_id,
+        [rect.x, rect.y, rect.width, rect.height].map(f32::to_bits),
+    )
 }
 
 impl<'w, S: PaintScene> PaintWalk<'w, S> {
@@ -347,7 +365,12 @@ impl<'w, S: PaintScene> PaintWalk<'w, S> {
         self.begin_clip_scope(true);
         let saved_transform = self.scene.transform;
         self.scene.transform = transform;
-        let rect = push_overflow_clip(self.scene, clip, &self.page_box);
+        let rect = super::border_shape::push_shaped_overflow_clip(
+            self.scene,
+            self.overflow_shapes.get(&overflow_shape_key(node_id, clip)),
+            clip,
+            &self.page_box,
+        );
         self.scene.transform = saved_transform;
         self.opened_overflow_clip(node_id, clip, transform);
         if let Some(t) = self.trace.as_deref_mut() {

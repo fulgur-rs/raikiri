@@ -546,3 +546,24 @@ fn a_percentage_column_keeps_its_share_of_a_fixed_table_while_lengths_take_the_r
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+#[test]
+fn fixed_layout_cell_width_attributes_match_css_percentages() {
+    for tag in ["td", "th"] {
+        let actual = boxes(&format!(
+            "<style>table {{ border-collapse: collapse; width: 100%; table-layout: fixed }}
+             td, th {{ border: 1px solid black }}</style>
+             <table><tr><{tag} id=a width='70%'>attribute</{tag}><{tag} id=b width='30%'>B</{tag}></tr></table>
+             <table><tr><{tag} id=c style='width:70%'>style</{tag}><{tag} id=d style='width:30%'>B</{tag}></tr></table>"
+        ));
+        let width = |id: &str| actual.iter().find(|(name, _)| name == id).unwrap().1[2];
+        for (attr, css) in [("a", "c"), ("b", "d")] {
+            assert!(
+                (width(attr) - width(css)).abs() <= TOLERANCE,
+                "{tag}: {actual:?}"
+            );
+        }
+        // The collapsed borders and cell padding affect the final ratio.
+        assert!((width("a") / (width("a") + width("b")) - 0.7).abs() < 0.005);
+    }
+}

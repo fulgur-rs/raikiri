@@ -119,7 +119,10 @@ fn new_session_refreshes_anonymous_recipes_from_their_explicit_owners() {
     for (i, &owner) in owners.iter().enumerate() {
         cascade.computed[owner].direction = Direction::Rtl;
         doc.nodes[owner].used_writing_mode = WritingMode::VerticalRl;
-        doc.nodes[owner].border_spacing.horizontal = raikiri_style::ComputedLength(23.0 + i as f32);
+        // A stale layout value must not override the source style.
+        doc.nodes[owner].border_spacing.horizontal = raikiri_style::ComputedLength(99.0);
+        cascade.computed[owner].border_spacing.horizontal =
+            raikiri_style::ComputedLength(23.0 + i as f32);
     }
     let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
     session.prepare_style_views();
@@ -533,7 +536,7 @@ fn source_wrapper_rebinds_when_the_same_key_becomes_a_spanner_recipe() {
         OwnedPropertyOverride::clear(raikiri_style::property::ClearValue::None),
     );
     session.nodes[spanner].column_span_all = true;
-    crate::layout::spanner_wrappers::lift_spanner_wrappers(&mut session, &cascade);
+    crate::layout::spanner_wrappers::lift_spanner_wrappers(&mut session, &cascade, true);
     super::prepare_for_inspection(&mut session);
     let record = session.box_style_data.get(BoxKey::Source(wrapper)).unwrap();
     assert!(matches!(record.base, LayoutBase::Synthetic(_)));
@@ -688,4 +691,46 @@ fn failed_rebinding_keeps_replaced_prepared_data_until_full_recovery() {
     assert!(old.upgrade().is_none());
     let width = session.style_view(child).size().width;
     assert_eq!(width.resolve(Some(100.0)), Some(45.0));
+}
+
+#[test]
+fn shared_empty_bindings_do_not_mix_source_and_recipe_validation() {
+    let (mut doc, cascade, child, text) = fixture();
+    let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
+    session.prepare_style_views();
+    let source = session.box_style_data.get(BoxKey::Source(child)).unwrap();
+    let recipe = session.box_style_data.get(BoxKey::Source(text)).unwrap();
+    assert!(matches!(source.base, LayoutBase::Source(_)));
+    assert!(matches!(recipe.base, LayoutBase::Synthetic(_)));
+    assert!(Arc::ptr_eq(&source.prepared, &recipe.prepared));
+    assert!(!session.style_views.same_inputs(source, recipe));
+    assert!(!session.style_views.same_inputs(recipe, source));
+}
+
+#[test]
+fn shared_empty_bindings_preserve_per_box_visibility() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(0), "html", Some("display:block"));
+    let a = doc.append_element(Some(root), "p", None::<&str>);
+    let b = doc.append_element(Some(root), "p", None::<&str>);
+    doc.mark_in_document_flags();
+    let cascade = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    assert!(std::ptr::eq(&cascade.computed[a], &cascade.computed[b]));
+    doc.nodes[a].formatting_context = crate::node::FormattingContext::Block;
+    doc.nodes[b].formatting_context = crate::node::FormattingContext::None;
+    let mut session = LayoutSession::with_cascade(&mut doc, &cascade);
+    session.prepare_style_views();
+    use crate::layout::dispatch::block_flow::style_input;
+    assert_ne!(
+        style_input::physical(&session, a).display,
+        style_input::physical(&session, b).display
+    );
+    assert_eq!(
+        session.style_view(a).box_generation_mode(),
+        BoxGenerationMode::Normal
+    );
+    assert_eq!(
+        session.style_view(b).box_generation_mode(),
+        BoxGenerationMode::None
+    );
 }

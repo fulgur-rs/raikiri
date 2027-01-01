@@ -45,6 +45,10 @@ pub(crate) struct IfcRoot {
     pub(crate) writing_mode: WritingMode,
     pub(crate) options: LineOptions,
     pub(crate) indent: ComputedTextIndent,
+    // The paragraph and its original line options determine these without
+    // a containing width. Only used when no child box contributes a size.
+    // A warning from the first scan disables reuse for this paragraph.
+    pub(crate) text_intrinsics: OnceLock<Option<(f32, f32)>>,
     /// Lines of the last performed layout, if any.
     pub(crate) lines: Option<IfcLines>,
     /// Children laid out as boxes of their own (floats and atomic inlines),
@@ -127,6 +131,10 @@ pub(crate) struct IfcRoot {
     /// The lines end in an ellipsis where they overflow the root
     /// (`text-overflow: ellipsis`).
     pub(crate) ellipsis: bool,
+    /// The root's `line-clamp` (CSS Overflow 4 §4.1): the lines past the
+    /// clamp point are dropped, and the last kept line can end in a block
+    /// ellipsis.
+    pub(crate) line_clamp: raikiri_style::property::LineClamp,
     /// The root's text does not wrap (`text-wrap-mode: nowrap`).
     pub(crate) nowrap: bool,
     /// Whether each text source (a DOM text node or a generated
@@ -283,6 +291,10 @@ pub(crate) struct IfcLines {
     /// content of the paragraph ends: below its last line or block and the
     /// margins after them, as an empty block after the content would start.
     pub(crate) flow_end: f32,
+    /// The maximum content height `line-clamp: auto` clamped these lines
+    /// at, kept so that breaking them again for another width clamps at the
+    /// same height.
+    pub(crate) clamp_height_cap: Option<f32>,
     /// Each block child of the root with the index of the first line after it
     /// and the block offset, from the content-box block-start edge, where the
     /// content after it starts: below its border box and the margins that
@@ -518,6 +530,7 @@ impl IfcRoot {
             paragraph,
             meta,
             block_intrinsics,
+            floated_letter: _,
         } = projected;
         let letter_style_index = LetterStyleIndex::shared(&meta.letter_styles);
         let offset_index = (!meta.offsets.is_empty()).then(|| {
@@ -538,6 +551,7 @@ impl IfcRoot {
             writing_mode: meta.writing_mode,
             options: meta.options,
             indent: meta.indent,
+            text_intrinsics: OnceLock::new(),
             lines: None,
             boxes: meta.boxes,
             marker_atomic: meta.marker_atomic,
@@ -562,6 +576,7 @@ impl IfcRoot {
             multicol_fragment_physical_offsets: false,
             multicol_piece_extents: Vec::new(),
             ellipsis: meta.ellipsis,
+            line_clamp: meta.line_clamp,
             nowrap: meta.nowrap,
             text_nowrap: meta.text_nowrap,
             letter_styles: meta.letter_styles,
@@ -653,6 +668,7 @@ impl IfcRoot {
             writing_mode: self.writing_mode,
             options: self.options,
             indent: self.indent,
+            text_intrinsics: OnceLock::new(),
             lines: None,
             boxes: self.boxes.clone(),
             marker_atomic: self.marker_atomic,
@@ -677,6 +693,7 @@ impl IfcRoot {
             multicol_fragment_physical_offsets: false,
             multicol_piece_extents: Vec::new(),
             ellipsis: self.ellipsis,
+            line_clamp: self.line_clamp,
             nowrap: self.nowrap,
             text_nowrap: self.text_nowrap.clone(),
             letter_styles: self.letter_styles.clone(),
@@ -798,6 +815,9 @@ pub(crate) fn with_state<R>(
 /// Document-level engine handles, present once the document has fonts.
 pub(crate) struct IfcState {
     pub(crate) fonts: FontCollection,
+    // The snapshot from before shaping the roots currently on the nodes.
+    // Cloning a document copies those roots, replacing its engine does not.
+    pub(super) assigned_fonts: Option<ParagraphFonts>,
     pub(crate) limits: Limits,
     pub(crate) layout_cx: LayoutContext,
     /// Results produced by `Document::shape_standalone_text` for this
@@ -833,25 +853,41 @@ pub(crate) struct IfcState {
     /// The paragraphs of the last layout pass, before any line was broken,
     /// when [`Self::retain_paragraphs`] is set.
     pub(crate) retained: Option<RetainedParagraphs>,
+    // One-shot shaped text for matching local roots in the next window.
+    pub(crate) window_paragraphs: Option<WindowParagraphs>,
+    // Screen layout can reuse individual paragraphs across element cascades.
+    pub(crate) screen: Option<super::assign::ScreenParagraphs>,
+}
+
+pub(crate) struct WindowParagraphs {
+    pub(crate) key: RetainedKey,
+    pub(crate) paragraphs: Vec<Option<Paragraph>>,
 }
 
 /// Paragraphs built by one layout pass, with what they were built from.
 ///
-/// A paragraph depends on the document's content and the element cascade,
-/// never on the page geometry, so passes that only change the page sizes can
-/// reuse it and break its lines again.
+/// Paragraphs depend on the content, target counters, element cascade and fonts.
+/// Passes that only change page sizes can reuse them and break lines again.
 pub(crate) struct RetainedParagraphs {
     pub(crate) key: RetainedKey,
+    // A placement probe can return these paragraphs after a target changes.
+    pub(super) target_values: Option<Arc<crate::TargetValues>>,
     /// Each root with its paragraph, in ascending index order.
     pub(crate) roots: Vec<(usize, IfcRoot)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ParagraphFonts {
+    pub(super) layer: u32,
+    pub(super) generations: (u64, Option<u64>),
+}
+
 /// What a set of retained paragraphs was built from. Document mutations drop
-/// the retained paragraphs; the key catches the inputs that change without
-/// one.
+/// the retained paragraphs. The key covers inputs that change independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RetainedKey {
     pub(crate) element_generation: u64,
+    pub(super) fonts: ParagraphFonts,
     pub(crate) node_count: usize,
     pub(crate) continuation_break: Option<(usize, u32)>,
     pub(crate) anonymous_cells: usize,
@@ -879,6 +915,7 @@ impl IfcState {
     pub(crate) fn new(fonts: FontCollection, limits: Limits) -> Self {
         Self {
             fonts,
+            assigned_fonts: None,
             limits,
             layout_cx: LayoutContext::new(),
             standalone_calls: AtomicUsize::new(0),
@@ -893,6 +930,8 @@ impl IfcState {
             page_width: None,
             retain_paragraphs: false,
             retained: None,
+            window_paragraphs: None,
+            screen: None,
         }
     }
 }
@@ -947,6 +986,7 @@ impl Clone for IfcState {
         Self {
             parallel_threshold: self.parallel_threshold,
             parallel_build: self.parallel_build,
+            assigned_fonts: self.assigned_fonts,
             ..Self::new(self.fonts.clone(), self.limits.clone())
         }
     }

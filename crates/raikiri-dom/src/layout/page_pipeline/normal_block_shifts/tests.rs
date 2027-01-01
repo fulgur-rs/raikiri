@@ -447,6 +447,36 @@ fn decimal_updates_preserve_range_maxima_when_pending_offsets_are_consumed() {
 }
 
 #[test]
+fn a_fractional_suffix_shift_starts_at_the_previous_reported_end() {
+    let mut doc = crate::Document::new();
+    let parent = doc.append_element(Some(0), "div", None::<&str>);
+    let first = doc.append_element(Some(parent), "div", None::<&str>);
+    let last = doc.append_element(Some(parent), "div", None::<&str>);
+    let mut state = NormalBlockShifts::default();
+    state.insert(
+        parent,
+        vec![leaf(first, 100.0, true), leaf(last, 6400.0, true)],
+    );
+
+    // Each move advances the following boxes by the unused page height.
+    // By the third move subtracting from the rounded end loses one ULP.
+    let delta = 119.9989_f32 - 100.0;
+    for _ in 0..2 {
+        assert!(state.shift_after(parent, first, delta));
+    }
+    let before = state.range(parent, 1..2).unwrap();
+    assert!(state.shift_after(parent, first, delta));
+    let after = state.range(parent, 1..2).unwrap();
+    doc.normal_block_shifts = Some(Box::new(state));
+    let actual = extents(&doc, parent, first, delta, delta, 0.0, false, |id| {
+        Some((id, 0.0))
+    })
+    .unwrap();
+    assert_eq!(actual[0], (before.0[0], after.0[0]));
+    assert_eq!(actual[1], (before.0[1], after.0[1]));
+}
+
+#[test]
 fn the_margin_box_of_the_last_child_ends_the_content_alone() {
     let mut doc = crate::Document::new();
     let parent = doc.append_element(Some(0), "div", None::<&str>);

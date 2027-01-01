@@ -8,20 +8,13 @@ use super::{
     page_geometry_schedule, page_query_for_slice, resolve_page_geometries,
 };
 use raikiri_dom::{
-    Document, PageContentInsets, PageMargins, PageSlice, ResolvedPageGeometry,
+    Document, PageContentInsets, PageLayoutControl, PageMargins, PageSlice, ResolvedPageGeometry,
     layout_pages_with_options, resolve_page_geometry,
 };
 use raikiri_style::property::{FloatValue, PageValue};
 use raikiri_style::{CascadeResult, PageCascadeResult};
 use raikiri_traits::{LayoutError, PageBox, RenderError};
 use std::collections::HashSet;
-
-// Long streams grow the input between checkpoints by an eighth of the
-// previous prefix. Allow twice that fraction in pages for uneven density
-// and pages held back at the frontier. Bound speculative geometry storage.
-fn initial_resume_pages(delivered: usize) -> usize {
-    (delivered / 4).clamp(32, 256)
-}
 
 /// The pages of a run, laid out.
 pub(super) struct LaidOut {
@@ -68,10 +61,7 @@ impl PageLayout<'_, '_> {
         // Pages whose content width differs from the first page's are laid out
         // again from a copy of the document as it is before any layout.
         match resume {
-            Some(resume) => {
-                let pristine = dom.clone();
-                self.lay_out_resumed(dom, pristine, resume)
-            }
+            Some(resume) => self.lay_out_resumed(dom, resume),
             None => {
                 let pristine =
                     (self.page_areas_can_differ() || self.has_floats()).then(|| dom.clone());
@@ -104,6 +94,43 @@ impl PageLayout<'_, '_> {
     /// page area, which is what makes the pages be laid out again.
     fn page_geometries_can_differ(&self) -> bool {
         self.page_geometries_of_the_run().is_none_or(differ) || (self.run.is_aborted)()
+    }
+
+    /// The first, left and right page geometries, when the first pass can
+    /// paginate with them alone. That pass resolves the images of the
+    /// document, so a document with images takes the normal passes, which
+    /// [`Self::unnamed_sides`] still extends.
+    fn page_sides(&self, document: &Document) -> Option<[ResolvedPageGeometry; 3]> {
+        let sides = self.unnamed_sides()?;
+        // A resolver may change intrinsic sizes or cancel a scheduled pass.
+        // Keep the normal sequence of calls for replaced images.
+        if (0..document.node_count()).any(|id| {
+            document
+                .get_node(id)
+                .is_some_and(|node| node.tag_name() == Some("img"))
+        }) {
+            return None;
+        }
+        Some(sides)
+    }
+
+    // Use a periodic schedule only when the three unnamed contexts cover
+    // the entire run. A selected name can change the size of any later page.
+    fn unnamed_sides(&self) -> Option<[ResolvedPageGeometry; 3]> {
+        let mut contexts = self.page_geometries_of_the_run()?;
+        let sides = [contexts.next()?, contexts.next()?, contexts.next()?];
+        if contexts.next().is_some()
+            || sides.iter().any(|geometry| {
+                let area = geometry.content_box;
+                !area.width.is_finite()
+                    || area.width <= 0.0
+                    || !area.height.is_finite()
+                    || area.height <= 0.0
+            })
+        {
+            return None;
+        }
+        Some(sides)
     }
 
     /// The geometry of every page context the run can ask for, or `None`
@@ -175,6 +202,13 @@ impl PageLayout<'_, '_> {
         cascade
     }
 
+    fn window_cascade(&self, slice: &PageSlice, ids: &[usize]) -> CascadeResult {
+        let mut local = self.first_cascade.extract(ids);
+        let page = self.page_cascader.page(&page_query_for_slice(slice));
+        local.replace_page(PageCascadeResult::clone(&page));
+        local
+    }
+
     /// The geometry of each page of `slices`.
     fn page_geometries(&self, slices: &[PageSlice]) -> Vec<ResolvedPageGeometry> {
         resolve_page_geometries(self.page_cascader, self.run.defaults, slices).0
@@ -208,12 +242,7 @@ impl PageLayout<'_, '_> {
     }
 
     /// Lay out the pages after the page `resume` names.
-    fn lay_out_resumed(
-        &self,
-        document: Document,
-        pristine: Document,
-        resume: &ResumePoint,
-    ) -> Result<LaidOut, Stop> {
+    fn lay_out_resumed(&self, document: Document, resume: &ResumePoint) -> Result<LaidOut, Stop> {
         let run = self.run;
         let cascade_for_page = |slice: &PageSlice| self.cascade_for_page(slice);
         let page_geometries_for = |slices: &[PageSlice]| self.relayout_page_geometries(slices);
@@ -228,16 +257,9 @@ impl PageLayout<'_, '_> {
             })
             .collect();
         let mut page_geometries = self.page_geometries(&slices);
-        // The first schedule otherwise stops at the resume point. For a
-        // uniform page area, supply the known steps ahead of time so a
-        // resumed run can settle in one pass. No extra pages are emitted.
-        if !self.page_areas_can_differ() {
-            let first = resume.first_page as usize;
-            page_geometries.resize(first + initial_resume_pages(first), page_geometries[first]);
-        }
         let resumed = continuation::resume_at(
             &continuation::ContinuationInputs {
-                pristine: &pristine,
+                pristine: &document,
                 cascade_for_page: &cascade_for_page,
                 page_geometries: &page_geometries_for,
                 resolver: run.resolver,
@@ -251,11 +273,9 @@ impl PageLayout<'_, '_> {
             self.first_cascade,
             &mut slices,
             &mut page_geometries,
-            resume.first_page as usize,
-            resume.start,
-            &resume.earlier_fragments,
+            resume,
+            &|slice, ids| self.window_cascade(slice, ids),
         );
-        drop(pristine);
         let Some(continuations) = resumed? else {
             return Err(Stop::NotResumed);
         };
@@ -295,6 +315,22 @@ impl PageLayout<'_, '_> {
         if keep_paragraphs {
             document.set_ifc_retain_paragraphs(true);
         }
+        let sides = if keep_paragraphs {
+            self.page_sides(&document)
+        } else {
+            None
+        };
+        let side_control =
+            PageLayoutControl::for_geometry_discovery(run.config.limits.max_document_pages)
+                .with_abort_check(run.is_aborted)
+                .with_page_sides();
+        let discovery = if sides.is_some() {
+            &side_control
+        } else {
+            run.discovery_control
+        };
+        let heights = sides.map(|pages| pages.map(|p| p.content_box.height));
+        let widths = sides.map(|pages| pages.map(|p| p.content_box.width));
         let mut slices = layout_pages_with_options(
             &mut document,
             self.first_cascade,
@@ -304,14 +340,22 @@ impl PageLayout<'_, '_> {
                     resolver: run.resolver,
                     base_url: run.base_url,
                 }),
-                control: Some(run.discovery_control),
-                ..Default::default()
+                control: Some(discovery),
+                page_steps: heights.as_ref().map_or(&[], |s| s.as_slice()),
+                page_widths: widths.as_ref().map_or(&[], |s| s.as_slice()),
             },
         )?;
-        let pagination_truncated = run.discovery_control.page_limit_reached();
+        let pagination_truncated = discovery.page_limit_reached();
         run.check_aborted()?;
-        let geometry_converged =
-            self.settle_page_geometries(&mut document, &mut slices, pagination_truncated)?;
+        // The first, left and right contexts determine every boundary until
+        // the cumulative cache ends. Confirm a partial or longer run with
+        // the actual page sequence before it can be projected.
+        let exact = sides.is_some()
+            && !pagination_truncated
+            && slices.len() <= PageLayoutControl::MAX_CUMULATIVE_STEPS
+            && slices.iter().all(|slice| slice.page_name.is_none());
+        let geometry_converged = exact
+            || self.settle_page_geometries(&mut document, &mut slices, pagination_truncated)?;
         document.set_ifc_retain_paragraphs(false);
         require_settled(geometry_converged)?;
         let total_pages = u64::try_from(slices.len()).unwrap_or(u64::MAX);
@@ -346,19 +390,14 @@ impl PageLayout<'_, '_> {
                     skipped: &[],
                     warnings: Some(&**self.run.warnings),
                 };
-                let window_cascade = |slice: &PageSlice, ids: &[usize]| {
-                    let mut local = self.first_cascade.extract(ids);
-                    let page = self.page_cascader.page(&page_query_for_slice(slice));
-                    local.replace_page(PageCascadeResult::clone(&page));
-                    local
-                };
                 continuation::compact::attempt(
                     &inputs,
                     &document,
+                    0,
                     self.first_cascade,
                     &mut slices,
                     &mut page_geometries,
-                    &window_cascade,
+                    &|slice, ids| self.window_cascade(slice, ids),
                 )
                 .or_else(|error| {
                     error.recover(|| {
@@ -420,6 +459,24 @@ impl PageLayout<'_, '_> {
         mut pagination_truncated: bool,
     ) -> Result<bool, Stop> {
         let run = self.run;
+        // Pages past the end of a schedule take its last size by default, so
+        // a pass that adds pages at alternating sizes finds one more page
+        // than the pass before it. When the first, left and right contexts
+        // are the only ones of the run, the pages past the end alternate
+        // left and right as the run itself does.
+        let sides = self.unnamed_sides();
+        let max_pages = run.config.limits.max_document_pages;
+        let side_discovery = PageLayoutControl::for_geometry_discovery(max_pages)
+            .with_abort_check(run.is_aborted)
+            .with_page_sides();
+        let side_strict = PageLayoutControl::new(max_pages)
+            .with_abort_check(run.is_aborted)
+            .with_page_sides();
+        let (discovery_control, page_control) = if sides.is_some() {
+            (&side_discovery, &side_strict)
+        } else {
+            (run.discovery_control, run.page_control)
+        };
         let mut page_geometries = self.page_geometries(slices);
         let mut geometry_converged = true;
         let mut schedule_changed = false;
@@ -432,7 +489,16 @@ impl PageLayout<'_, '_> {
                 break;
             }
 
+            #[cfg(feature = "rendering-diagnostics")]
+            crate::rendering_diagnostics::record(|work| {
+                if geometry_varies || schedule_must_be_applied {
+                    work.retries.geometry_changed += 1;
+                } else {
+                    work.retries.strict_page_limit += 1;
+                }
+            });
             let schedule = page_geometry_schedule(&page_geometries, slices);
+            let (page_steps, page_widths) = side_padded(&schedule, sides.as_ref());
             // The first pagination pass establishes page count, names, and source
             // coordinates. If page selectors resolve different used geometry, rerun
             // the existing scheduled paginator with producer-owned page steps/widths.
@@ -440,17 +506,17 @@ impl PageLayout<'_, '_> {
             // the prefix needed to discover page geometry. Once the schedule is
             // stable, a strict pass confirms the final count.
             let scheduled_control = if geometry_varies {
-                run.discovery_control
+                discovery_control
             } else {
-                run.page_control
+                page_control
             };
             *slices = layout_pages_with_options(
                 document,
                 self.first_cascade,
                 self.page_box,
                 raikiri_dom::PageLayoutOptions {
-                    page_steps: &schedule.page_steps,
-                    page_widths: &schedule.page_widths,
+                    page_steps: &page_steps,
+                    page_widths: &page_widths,
                     images: Some(raikiri_dom::PageImageOptions {
                         resolver: run.resolver,
                         base_url: run.base_url,
@@ -459,7 +525,7 @@ impl PageLayout<'_, '_> {
                 },
             )?;
             run.check_aborted()?;
-            pagination_truncated = geometry_varies && run.discovery_control.page_limit_reached();
+            pagination_truncated = geometry_varies && discovery_control.page_limit_reached();
             // A scheduled pass can change both page count and page selectors. Re-
             // resolve before the next iteration so the following schedule is
             // derived from the slices it will actually replace.
@@ -469,18 +535,20 @@ impl PageLayout<'_, '_> {
                 // The soft pass confirmed the geometry schedule only for the
                 // configured prefix. Re-run it strictly before treating that
                 // prefix as a complete document.
+                #[cfg(feature = "rendering-diagnostics")]
+                crate::rendering_diagnostics::record(|work| work.retries.strict_page_limit += 1);
                 *slices = layout_pages_with_options(
                     document,
                     self.first_cascade,
                     self.page_box,
                     raikiri_dom::PageLayoutOptions {
-                        page_steps: &schedule.page_steps,
-                        page_widths: &schedule.page_widths,
+                        page_steps: &page_steps,
+                        page_widths: &page_widths,
                         images: Some(raikiri_dom::PageImageOptions {
                             resolver: run.resolver,
                             base_url: run.base_url,
                         }),
-                        control: Some(run.page_control),
+                        control: Some(page_control),
                     },
                 )?;
                 run.check_aborted()?;
@@ -499,6 +567,26 @@ impl PageLayout<'_, '_> {
         }
         Ok(geometry_converged)
     }
+}
+
+/// The page heights and widths of `schedule`, completed with the first,
+/// left and right `sides` up to the three entries a schedule needs to
+/// alternate left and right past its end.
+fn side_padded(
+    schedule: &super::PageGeometrySchedule,
+    sides: Option<&[ResolvedPageGeometry; 3]>,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut steps = schedule.page_steps.clone();
+    let mut widths = schedule.page_widths.clone();
+    if let Some(sides) = sides {
+        for side in sides.iter().skip(steps.len()) {
+            steps.push(side.content_box.height);
+        }
+        for side in sides.iter().skip(widths.len()) {
+            widths.push(side.content_box.width);
+        }
+    }
+    (steps, widths)
 }
 
 /// How many times the page geometry is settled before the layout gives up.
