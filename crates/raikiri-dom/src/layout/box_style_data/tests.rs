@@ -225,3 +225,55 @@ fn old_records_survive_interrupted_bridge_until_successful_publication() {
     assert!(store.finish_publication(store.stamp()));
     assert!(weak.upgrade().is_none());
 }
+
+#[test]
+fn replacing_generated_boxes_retires_only_their_pending_overrides() {
+    use BoxKey::{AnonymousCell, AnonymousTable, InitialContainingBlock, Source};
+    let mut doc = Document::new();
+    let node = || crate::node::Node::new_element("div".into(), None);
+    doc.set_anonymous_tables(vec![node()]);
+    doc.set_anonymous_cells(vec![node()]);
+    doc.set_initial_containing_block(node());
+    let old_cell = doc.nodes.anonymous_cell_key(0);
+    for key in [
+        Source(0),
+        AnonymousTable(0),
+        AnonymousCell(0),
+        InitialContainingBlock,
+    ] {
+        doc.box_style_data
+            .pending
+            .get_or_insert_with(key, Vec::new)
+            .push(OwnedPropertyOverride::aspect_ratio(Some(2.0)));
+    }
+    doc.set_anonymous_tables(vec![node(), node()]);
+    assert!(
+        doc.box_style_data
+            .pending
+            .remove(AnonymousTable(0))
+            .is_none()
+    );
+    let new_cell = doc.nodes.anonymous_cell_key(0);
+    assert_ne!(new_cell, old_cell);
+    let key = doc.nodes.box_key(new_cell).unwrap();
+    assert_eq!(
+        doc.box_style_data
+            .pending
+            .get_or_insert_with(key, Vec::new)
+            .len(),
+        1
+    );
+    doc.set_anonymous_cells(vec![node()]);
+    assert!(doc.box_style_data.pending.remove(key).is_none());
+    doc.set_initial_containing_block(node());
+    assert!(
+        doc.box_style_data
+            .pending
+            .remove(InitialContainingBlock)
+            .is_none()
+    );
+    assert_eq!(
+        doc.box_style_data.pending.remove(Source(0)).unwrap().len(),
+        1
+    );
+}

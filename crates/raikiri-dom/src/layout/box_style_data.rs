@@ -1,3 +1,4 @@
+use super::box_sparse_table::BoxSparseTable;
 use super::cache_context::CacheEpoch;
 use crate::node::arena::BoxKey;
 use raikiri_layout_style::{AlignedCalc, OwnedPropertyOverride, PreparedData, StyleMetadata};
@@ -39,7 +40,7 @@ pub(crate) struct BoxStyleStore {
     icb: Option<BoxStyleData>,
     retired: Vec<BoxStyleData>,
     pub(crate) calc_values: Vec<Arc<AlignedCalc>>,
-    pub(crate) pending: HashMap<BoxKey, Vec<OwnedPropertyOverride>>,
+    pub(crate) pending: BoxSparseTable<Vec<OwnedPropertyOverride>>,
     stamp: PreparedStamp,
     ready: Option<PreparedStamp>,
     poisoned: bool,
@@ -167,7 +168,7 @@ impl BoxStyleStore {
 
     pub(crate) fn publish_recipe(&mut self, key: BoxKey, recipe: recipes::Recipe) {
         self.invalidate_recipe();
-        self.pending.remove(&key);
+        self.pending.remove(key);
         self.insert(
             key,
             BoxStyleData {
@@ -213,6 +214,7 @@ impl BoxStyleStore {
     }
 
     pub(crate) fn invalidate_anonymous_tables(&mut self) {
+        self.pending.clear_tables();
         self.begin_publication();
         self.retired
             .extend(self.generated.drain().map(|(_, record)| record));
@@ -220,6 +222,7 @@ impl BoxStyleStore {
     }
 
     pub(crate) fn invalidate_anonymous_cells(&mut self) {
+        self.pending.clear_cells();
         self.begin_publication();
         self.retired.extend(
             self.generated

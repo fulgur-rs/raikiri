@@ -407,7 +407,7 @@ impl<'a> StyleViews<'a> {
                     );
                 }
             }
-            if let Some(pending) = doc.box_style_data.pending.remove(&key) {
+            if let Some(pending) = doc.box_style_data.pending.remove(key) {
                 doc.box_style_data
                     .get_mut(key)
                     .unwrap()
@@ -1723,7 +1723,12 @@ impl LayoutSession<'_> {
         if let Some(record) = self.document.box_style_data.get_mut(key) {
             value.install(&mut record.pass);
         } else {
-            value.install(self.document.box_style_data.pending.entry(key).or_default());
+            value.install(
+                self.document
+                    .box_style_data
+                    .pending
+                    .get_or_insert_with(key, Vec::new),
+            );
         }
     }
 }
