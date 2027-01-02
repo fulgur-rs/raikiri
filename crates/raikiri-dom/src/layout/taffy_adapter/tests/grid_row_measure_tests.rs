@@ -61,12 +61,37 @@ fn provisional_rows_include_only_in_flow_items_and_do_not_publish_layout() {
         before
     );
     assert!(!tree.context.grid_layout_info.contains_key(&grid));
-    assert!(tree.nodes[grid].grid_item_row_starts.is_empty());
-    assert!(tree.nodes[grid].grid_item_rows.is_empty());
-    assert!(tree.nodes[grid].grid_item_column_starts.is_empty());
-    assert!(tree.nodes[grid].grid_item_areas.is_empty());
-    assert!(tree.nodes[grid].grid_items_without_baseline.is_empty());
-    assert_eq!(tree.nodes[grid].grid_column_count, 0);
+    assert!(
+        tree.nodes[grid]
+            .child_projection()
+            .grid_item_row_starts
+            .is_empty()
+    );
+    assert!(
+        tree.nodes[grid]
+            .child_projection()
+            .grid_item_rows
+            .is_empty()
+    );
+    assert!(
+        tree.nodes[grid]
+            .child_projection()
+            .grid_item_column_starts
+            .is_empty()
+    );
+    assert!(
+        tree.nodes[grid]
+            .child_projection()
+            .grid_item_areas
+            .is_empty()
+    );
+    assert!(
+        tree.nodes[grid]
+            .child_projection()
+            .grid_items_without_baseline
+            .is_empty()
+    );
+    assert_eq!(tree.nodes[grid].child_projection().grid_column_count, 0);
 }
 
 #[test]
@@ -96,19 +121,19 @@ fn baseline_replay_keeps_nested_geometry_and_grid_metadata_private() {
         with_ahem(&mut doc);
         let cascade = cascaded(&doc);
         let mut tree = LayoutSession::bridged(&mut doc, &cascade);
-        tree.nodes[grid].grid_column_count = 7;
+        tree.nodes[grid].child_projection_mut().grid_column_count = 7;
         let snapshot = |tree: &LayoutSession<'_>| {
             tree.nodes
                 .iter()
                 .map(|node| {
                     (
                         node.layout,
-                        node.grid_item_row_starts.to_vec(),
-                        node.grid_item_rows.to_vec(),
-                        node.grid_item_column_starts.to_vec(),
-                        node.grid_items_without_baseline.to_vec(),
-                        node.grid_item_areas.to_vec(),
-                        node.grid_column_count,
+                        node.child_projection().grid_item_row_starts.to_vec(),
+                        node.child_projection().grid_item_rows.to_vec(),
+                        node.child_projection().grid_item_column_starts.to_vec(),
+                        node.child_projection().grid_items_without_baseline.to_vec(),
+                        node.child_projection().grid_item_areas.to_vec(),
+                        node.child_projection().grid_column_count,
                         node.exported_first_baseline,
                         node.flex_first_baseline,
                     )

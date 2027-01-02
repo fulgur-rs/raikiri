@@ -767,9 +767,12 @@ fn native_leading_gaps_and_mixed_atomic_blocks_keep_the_existing_pagination_path
         page.height = 100.0;
         layout_single_page(&mut doc, &cascade, page).expect("layout");
         let tree = LayoutSession::resumed(&mut doc, &cascade);
-        assert_eq!(tree.nodes[grid].grid_item_rows.len(), 2);
+        assert_eq!(tree.nodes[grid].child_projection().grid_item_rows.len(), 2);
         if leading_gap {
-            assert_eq!(tree.nodes[grid].grid_item_rows[0].block_start, 10.0);
+            assert_eq!(
+                tree.nodes[grid].child_projection().grid_item_rows[0].block_start,
+                10.0
+            );
             assert_eq!(
                 tree.nodes[grid].layout.padding.top + tree.nodes[grid].layout.border.top,
                 0.0

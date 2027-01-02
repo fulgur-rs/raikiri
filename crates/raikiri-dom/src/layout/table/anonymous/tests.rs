@@ -445,8 +445,8 @@ fn prototypes_exclude_real_canvas_payloads_and_rebuild_with_source_changes() {
             };
             assert!(element.attributes.is_empty());
             assert!(element.canvas_bitmap.is_none());
-            assert!(cell.order_modified_children.is_empty());
-            assert!(cell.grid_item_row_starts.is_empty());
+            assert!(cell.child_projection().order_modified_children.is_empty());
+            assert!(cell.child_projection().grid_item_row_starts.is_empty());
             assert_eq!(
                 cell.authored_writing_mode,
                 doc.nodes[table].authored_writing_mode

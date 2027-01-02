@@ -9968,7 +9968,7 @@ fn starts_single_row(
                 FlexDirectionValue::Row | FlexDirectionValue::RowReverse
             ) && computed.flex_wrap == FlexWrapValue::NoWrap
         }
-        DisplayValue::Grid => node.grid_column_count > 1,
+        DisplayValue::Grid => node.child_projection().grid_column_count > 1,
         _ => false,
     };
     row && matches!(
@@ -12518,7 +12518,7 @@ pub(super) fn line_break_edge(
     if generated || anonymous {
         return None;
     }
-    let rows = &document.nodes[container].grid_item_rows;
+    let rows = &document.nodes[container].child_projection().grid_item_rows;
     // An item the grid placed no row for is judged as a block.
     let span = rows.iter().find(|row| row.item == item)?;
     Some(if before {
@@ -12547,7 +12547,7 @@ pub(super) fn splits_float_flow(
 /// Push the later items of the grid `container` that start within the rows
 /// its item `item` spans.
 fn grid_row_peers(document: &Document, container: usize, item: usize, peers: &mut Vec<usize>) {
-    let rows = &document.nodes[container].grid_item_rows;
+    let rows = &document.nodes[container].child_projection().grid_item_rows;
     let row_of = |id: usize| rows.iter().find(|row| row.item == id);
     // An item the grid placed no row for has no row to share.
     let span = row_of(item);
@@ -20956,8 +20956,16 @@ fn grid_item_area(
     item: usize,
 ) -> Option<(crate::node::GridItemRow, f32)> {
     let node = &document.nodes[container];
-    let rows = *node.grid_item_rows.iter().find(|row| row.item == item)?;
-    let (_, area) = node.grid_item_areas.iter().find(|&&(id, _)| id == item)?;
+    let rows = *node
+        .child_projection()
+        .grid_item_rows
+        .iter()
+        .find(|row| row.item == item)?;
+    let (_, area) = node
+        .child_projection()
+        .grid_item_areas
+        .iter()
+        .find(|&&(id, _)| id == item)?;
     Some((rows, rows.block_start + area.height))
 }
 
@@ -21064,9 +21072,15 @@ fn items_on_line_of(
                 item,
             ));
         }
-    } else if let Some(rows) = node.grid_item_rows.iter().find(|row| row.item == item) {
+    } else if let Some(rows) = node
+        .child_projection()
+        .grid_item_rows
+        .iter()
+        .find(|row| row.item == item)
+    {
         same.extend(
-            node.grid_item_rows
+            node.child_projection()
+                .grid_item_rows
                 .iter()
                 .filter(|other| (other.start, other.end) == (rows.start, rows.end))
                 .map(|other| other.item),
@@ -24136,6 +24150,7 @@ fn stacking_grid_rows(
     (grid_rows_size_to_content(document, grid) && height_follows_content(document, grid)).then(
         || {
             document.nodes[grid]
+                .child_projection()
                 .grid_item_rows
                 .iter()
                 .map(|row| (row.item, (row.start, row.end)))
@@ -25580,7 +25595,7 @@ fn max_height_is_reached(
 fn grid_stacks_items(document: &super::context::LayoutSession<'_>, grid: usize) -> bool {
     let node = &document.nodes[grid];
     let block_axis = document.block_axis(grid);
-    if node.grid_column_count != 1
+    if node.child_projection().grid_column_count != 1
         || !grid_rows_size_to_content(document, grid)
         || !block_axis.height().is_auto() && definite_content_height(document, grid).is_some()
         || !block_axis.min_height().is_auto()
@@ -25588,6 +25603,7 @@ fn grid_stacks_items(document: &super::context::LayoutSession<'_>, grid: usize) 
         return false;
     }
     let mut items: Vec<(u16, f32, f32)> = node
+        .child_projection()
         .grid_item_row_starts
         .iter()
         .map(|&(item, row)| {

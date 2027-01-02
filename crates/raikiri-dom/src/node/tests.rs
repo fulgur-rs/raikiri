@@ -606,7 +606,7 @@ fn a_node_without_box_state_stays_small() {
     // shared between threads as the initial state is; the other layout-side
     // fields are behind one pointer.
     assert_eq!(std::mem::size_of::<Node>(), 264);
-    assert!(std::mem::size_of::<BoxState>() <= 944);
+    assert!(std::mem::size_of::<BoxState>() <= 848);
 }
 
 #[test]
@@ -739,4 +739,40 @@ fn element_copies_preserve_namespaces_and_keep_ordinary_nodes_small() {
     doc.set_element_namespace_info(svg_copy, None, None);
     assert!(element(&doc, svg_copy).namespace.is_none());
     assert_eq!(doc.element_prefix(svg), Some("s"));
+}
+
+#[test]
+fn child_projection_follows_order_and_grid_invalidation_independently() {
+    let mut state = BoxState::initial();
+    assert!(state.ordered_children().is_empty());
+    state.invalidate_grid_rows();
+    assert!(state.child_projection.is_none());
+
+    let view = state.child_projection_mut();
+    view.order_modified_children = Box::new([2, 1]);
+    view.grid_column_count = 2;
+    view.grid_item_row_starts = Box::new([(2, 1)]);
+    view.grid_item_column_starts = Box::new([(2, 2)]);
+    view.grid_items_without_baseline = Box::new([2]);
+    view.grid_item_areas = Box::new([(
+        2,
+        Size {
+            width: 2.,
+            height: 3.,
+        },
+    )]);
+    let mut copy = state.clone();
+    state.invalidate_grid_rows();
+    let view = state.child_projection();
+    assert_eq!(view.grid_column_count, 0);
+    assert!(view.grid_item_row_starts.is_empty());
+    assert_eq!(state.ordered_children(), &[2, 1]);
+    assert_eq!(&*view.grid_item_column_starts, &[(2, 2)]);
+    assert_eq!(&*view.grid_items_without_baseline, &[2]);
+    assert_eq!(view.grid_item_areas[0].1.height, 3.);
+    assert_eq!(copy.child_projection().grid_column_count, 2);
+
+    *copy.child_projection_mut() = ChildProjection::default();
+    copy.invalidate_grid_rows();
+    assert!(copy.child_projection.is_none());
 }

@@ -579,10 +579,11 @@ fn initial_page_child_order<'doc>(
 /// still match the cascade the caller wants to inspect.
 fn document_has_resolved_pagination_order(document: &Document, cascade: &CascadeResult) -> bool {
     let has_resolved_order = document.nodes.iter().any(|node| {
-        node.grid_column_count > 0
-            || !node.grid_item_row_starts.is_empty()
-            || !node.grid_item_rows.is_empty()
-            || !node.order_modified_children.is_empty()
+        let view = node.child_projection();
+        view.grid_column_count > 0
+            || !view.grid_item_row_starts.is_empty()
+            || !view.grid_item_rows.is_empty()
+            || !view.order_modified_children.is_empty()
     });
     let cascade_order_matches_layout = document.nodes.iter().enumerate().all(|(node_id, node)| {
         cascade
@@ -923,7 +924,7 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
                     && (node.layout_position() == Position::Absolute || node.order == 0)
             }));
         }
-        if !flatten && !summary_moved && parent.order_modified_children.is_empty() {
+        if !flatten && !summary_moved && parent.ordered_children().is_empty() {
             continue;
         }
         // Order applies to the flattened items, including those under a
@@ -988,9 +989,11 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             Box::new([])
         };
 
-        if doc.nodes[parent_idx].order_modified_children.as_ref() != new_projection.as_ref() {
+        if parent.ordered_children() != new_projection.as_ref() {
             projection_changed = true;
-            doc.nodes[parent_idx].order_modified_children = new_projection;
+            doc.nodes[parent_idx]
+                .child_projection_mut()
+                .order_modified_children = new_projection;
         }
     }
 
@@ -1005,9 +1008,7 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             .filter_map(crate::node::Node::written_state)
         {
             state.cache.clear();
-            state.grid_item_row_starts = Box::new([]);
-            state.grid_item_rows = Box::new([]);
-            state.grid_column_count = 0;
+            state.invalidate_grid_rows();
         }
         doc.nodes.clear_gap_layouts();
     } else if grid_details_stale {
@@ -1018,9 +1019,7 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             .iter_mut()
             .filter_map(crate::node::Node::written_state)
         {
-            state.grid_item_row_starts = Box::new([]);
-            state.grid_item_rows = Box::new([]);
-            state.grid_column_count = 0;
+            state.invalidate_grid_rows();
         }
         doc.nodes.clear_source_gap_layouts();
     }
@@ -1390,7 +1389,12 @@ pub(crate) fn pagination_child_order_borrowed<'doc>(
         // Multi-column pagination is not implemented, but named-page
         // propagation and candidate traversal must retain Grid's
         // order-modified child sequence.
-        FormattingContext::Grid if document.nodes[parent_id].grid_column_count != 1 => {
+        FormattingContext::Grid
+            if document.nodes[parent_id]
+                .child_projection()
+                .grid_column_count
+                != 1 =>
+        {
             return Cow::Owned(grid_pagination_children(document, parent_id));
         }
         FormattingContext::Grid => {}
@@ -1399,6 +1403,7 @@ pub(crate) fn pagination_child_order_borrowed<'doc>(
 
     let mut children = grid_pagination_children(document, parent_id);
     let mut in_flow_items: Vec<_> = document.nodes[parent_id]
+        .child_projection()
         .grid_item_row_starts
         .iter()
         .copied()
