@@ -277,3 +277,20 @@ fn replacing_generated_boxes_retires_only_their_pending_overrides() {
         1
     );
 }
+
+#[test]
+fn source_slots_preserve_other_keys_when_taken_or_replaced() {
+    let mut slots = SourceStyles::default();
+    let metadata = StyleMetadata::default();
+    slots.share(1, metadata, || 10);
+    slots.share(3, metadata, || panic!("shared text"));
+    assert_eq!(slots.get(0), None);
+    assert_eq!(slots.get_mut(0), None);
+    assert_eq!(slots.take(0), None);
+    assert_eq!(slots.take(1), Some(10));
+    assert_eq!(slots.get(1), None);
+    assert_eq!(slots.insert(1, 42), None);
+    assert_eq!(slots.insert(1, 43), Some(42));
+    assert_eq!(slots.take(1), Some(43));
+    assert_eq!(slots.get(3), Some(&10));
+}

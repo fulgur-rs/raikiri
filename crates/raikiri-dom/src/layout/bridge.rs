@@ -678,18 +678,9 @@ fn apply_computed_to_style_in_session_inner(
     }
     for idx in 0..doc.nodes.len() {
         if doc.nodes[idx].kind() != NodeKind::Element {
-            let recipe = super::box_style_data::recipes::neutral_source(
-                super::box_style_data::recipes::BoxFacts {
-                    direction: LayoutDirection::Ltr,
-                    metadata: super::style_views::metadata::node_metadata(
-                        &doc.nodes[idx],
-                        raikiri_layout_style::StyleFlags::EMPTY,
-                    ),
-                },
-            );
             doc.document
                 .box_style_data
-                .publish_recipe(crate::node::arena::BoxKey::Source(idx), recipe);
+                .publish_neutral(idx, &doc.document.nodes[idx]);
         }
     }
     super::spanner_wrappers::lift_spanner_wrappers(doc, cascade, horizontal_columns);

@@ -734,3 +734,41 @@ fn shared_empty_bindings_preserve_per_box_visibility() {
         BoxGenerationMode::None
     );
 }
+
+#[test]
+fn text_shares_only_equal_metadata_and_detaches_each_writable_layer() {
+    let (mut doc, _, child, a) = fixture();
+    let parent = doc.nodes[child].parent.unwrap();
+    let b = doc.append_text(parent, "second");
+    doc.mark_in_document_flags();
+    let cascade = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    let mut tree = LayoutSession::bridged(&mut doc, &cascade);
+    let same = |tree: &LayoutSession<'_>| {
+        let (_, va, ra) = tree.prepared_box(a);
+        let (_, vb, rb) = tree.prepared_box(b);
+        (std::ptr::eq(va, vb), std::ptr::eq(ra, rb))
+    };
+    assert_eq!(same(&tree), (true, true));
+    let previous = tree.begin_edge_recording(a, 42.0);
+    assert_eq!(same(&tree), (false, true));
+    assert_ne!(
+        tree.style_view(a).context().percent_basis,
+        tree.style_view(b).context().percent_basis
+    );
+    tree.end_edge_recording(a, previous);
+    tree.record_pass_override(b, width(77.0).pop().unwrap());
+    assert_eq!(same(&tree), (false, false));
+    assert_eq!(tree.style_view(b).size().width, Dimension::length(77.0));
+    assert!(tree.style_view(a).size().width.is_auto());
+    apply_computed_to_style_in_session(&mut tree, &cascade).unwrap();
+    tree.prepare_style_views();
+    assert_eq!(same(&tree), (true, true));
+    assert!(tree.style_view(b).size().width.is_auto());
+    tree.nodes[b].formatting_context = crate::node::FormattingContext::None;
+    tree.prepare_style_views();
+    assert_eq!(same(&tree), (false, false));
+    assert_ne!(
+        tree.prepared_box(a).2.metadata,
+        tree.prepared_box(b).2.metadata
+    );
+}

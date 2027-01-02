@@ -22,7 +22,7 @@ pub(crate) struct PreparedStamp {
     pub(crate) topology: CacheEpoch,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct BoxStyleData {
     pub(crate) base: LayoutBase,
     pub(crate) recipe: Option<recipes::RecipeKind>,
@@ -32,10 +32,161 @@ pub(crate) struct BoxStyleData {
     pub(crate) stamp: PreparedStamp,
 }
 
+impl BoxStyleData {
+    fn from_recipe(recipe: recipes::Recipe, stamp: PreparedStamp) -> Self {
+        Self {
+            base: LayoutBase::Synthetic(recipe.values),
+            recipe: Some(recipe.kind),
+            metadata: recipe.metadata,
+            pass: Vec::new(),
+            prepared: recipes::empty_prepared_data(),
+            stamp,
+        }
+    }
+}
+
+// Keep one word per source, including those with no style yet. The high bit
+// is free because a non-zero-sized Vec cannot exceed isize::MAX bytes.
+#[derive(Clone, Copy, Debug, Default)]
+struct SourceSlot(usize);
+
+enum Binding {
+    Missing,
+    Private(usize),
+    Text(usize),
+}
+
+impl SourceSlot {
+    const TEXT: usize = 1 << (usize::BITS - 1);
+
+    fn private(index: usize) -> Self {
+        Self(index + 1)
+    }
+
+    fn text(index: usize) -> Self {
+        Self(Self::TEXT | index)
+    }
+
+    fn binding(self) -> Binding {
+        match self.0 {
+            0 => Binding::Missing,
+            n if n >= Self::TEXT => Binding::Text(n - Self::TEXT),
+            n => Binding::Private(n - 1),
+        }
+    }
+}
+
+// A node can acquire a pass override independently of its edge context.
+// Each store therefore detaches only the layer that was actually written.
+#[derive(Debug)]
+pub(super) struct SourceStyles<T> {
+    indices: Vec<SourceSlot>,
+    entries: Vec<Option<T>>,
+    text: Vec<(StyleMetadata, T)>,
+}
+
+impl<T> Default for SourceStyles<T> {
+    fn default() -> Self {
+        Self {
+            indices: Vec::new(),
+            entries: Vec::new(),
+            text: Vec::new(),
+        }
+    }
+}
+
+impl<T: Clone> SourceStyles<T> {
+    pub(super) fn reserve(&mut self, sources: usize, private: usize) {
+        self.indices
+            .reserve_exact(sources.saturating_sub(self.indices.len()));
+        self.entries
+            .reserve_exact(private.saturating_sub(self.entries.len()));
+    }
+
+    fn slot(&mut self, index: usize) -> &mut SourceSlot {
+        if self.indices.len() <= index {
+            self.indices.resize(index + 1, SourceSlot::default());
+        }
+        &mut self.indices[index]
+    }
+
+    pub(super) fn share(
+        &mut self,
+        index: usize,
+        metadata: StyleMetadata,
+        build: impl FnOnce() -> T,
+    ) {
+        let slot = self
+            .text
+            .iter()
+            .position(|(m, _)| *m == metadata)
+            .unwrap_or_else(|| {
+                self.text.push((metadata, build()));
+                self.text.len() - 1
+            });
+        *self.slot(index) = SourceSlot::text(slot);
+    }
+
+    pub(super) fn get(&self, index: usize) -> Option<&T> {
+        match self.indices.get(index)?.binding() {
+            Binding::Missing => None,
+            Binding::Private(i) => self.entries[i].as_ref(),
+            Binding::Text(i) => Some(&self.text[i].1),
+        }
+    }
+
+    pub(super) fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        let slot = self.indices.get_mut(index)?;
+        match slot.binding() {
+            Binding::Missing => None,
+            Binding::Private(i) => self.entries[i].as_mut(),
+            Binding::Text(i) => {
+                // A single text override must not double a full document's array.
+                if self.entries.len() == self.entries.capacity() {
+                    self.entries.reserve_exact((self.entries.len() / 16).max(1));
+                }
+                let next = self.entries.len();
+                self.entries.push(Some(self.text[i].1.clone()));
+                *slot = SourceSlot::private(next);
+                self.entries.last_mut().unwrap().as_mut()
+            }
+        }
+    }
+
+    pub(super) fn insert(&mut self, index: usize, value: T) -> Option<T> {
+        let next = self.entries.len();
+        let slot = self.slot(index);
+        if let Binding::Private(i) = slot.binding() {
+            return self.entries[i].replace(value);
+        }
+        *slot = SourceSlot::private(next);
+        self.entries.push(Some(value));
+        None
+    }
+
+    fn take(&mut self, index: usize) -> Option<T> {
+        let slot = self.indices.get_mut(index)?;
+        match slot.binding() {
+            Binding::Missing => None,
+            Binding::Private(i) => self.entries[i].take(),
+            Binding::Text(i) => {
+                *slot = SourceSlot::default();
+                Some(self.text[i].1.clone())
+            }
+        }
+    }
+
+    pub(super) fn drain(&mut self) -> impl Iterator<Item = T> + '_ {
+        self.indices.clear();
+        self.text.clear();
+        self.entries.drain(..).flatten()
+    }
+}
+
 /// Document-owned box facts and the backstop for escaped legacy calc handles.
 #[derive(Debug, Default)]
 pub(crate) struct BoxStyleStore {
-    source: Vec<Option<BoxStyleData>>,
+    source: SourceStyles<BoxStyleData>,
     generated: HashMap<BoxKey, BoxStyleData>,
     icb: Option<BoxStyleData>,
     retired: Vec<BoxStyleData>,
@@ -75,8 +226,10 @@ impl BoxStyleStore {
             || stamp != self.stamp
             || self
                 .source
+                .entries
                 .iter()
                 .flatten()
+                .chain(self.source.text.iter().map(|(_, record)| record))
                 .chain(self.icb.iter())
                 .chain(self.generated.values())
                 .any(|record| record.stamp != stamp)
@@ -94,7 +247,7 @@ impl BoxStyleStore {
 
     pub(crate) fn get(&self, key: BoxKey) -> Option<&BoxStyleData> {
         match key {
-            BoxKey::Source(index) => self.source.get(index)?.as_ref(),
+            BoxKey::Source(index) => self.source.get(index),
             BoxKey::InitialContainingBlock => self.icb.as_ref(),
             _ => self.generated.get(&key),
         }
@@ -102,7 +255,7 @@ impl BoxStyleStore {
 
     pub(crate) fn get_mut(&mut self, key: BoxKey) -> Option<&mut BoxStyleData> {
         match key {
-            BoxKey::Source(index) => self.source.get_mut(index)?.as_mut(),
+            BoxKey::Source(index) => self.source.get_mut(index),
             BoxKey::InitialContainingBlock => self.icb.as_mut(),
             _ => self.generated.get_mut(&key),
         }
@@ -111,12 +264,7 @@ impl BoxStyleStore {
     pub(crate) fn insert(&mut self, key: BoxKey, data: BoxStyleData) {
         self.begin_publication();
         let old = match key {
-            BoxKey::Source(index) => {
-                if index >= self.source.len() {
-                    self.source.resize_with(index + 1, || None);
-                }
-                self.source[index].replace(data)
-            }
+            BoxKey::Source(index) => self.source.insert(index, data),
             BoxKey::InitialContainingBlock => self.icb.replace(data),
             _ => self.generated.insert(key, data),
         };
@@ -127,7 +275,7 @@ impl BoxStyleStore {
 
     pub(crate) fn take(&mut self, key: BoxKey) -> Option<BoxStyleData> {
         match key {
-            BoxKey::Source(index) => self.source.get_mut(index)?.take(),
+            BoxKey::Source(index) => self.source.take(index),
             BoxKey::InitialContainingBlock => self.icb.take(),
             _ => self.generated.remove(&key),
         }
@@ -138,6 +286,7 @@ impl BoxStyleStore {
         self.pending.clear();
         for record in self
             .source
+            .entries
             .iter_mut()
             .flatten()
             .chain(self.icb.iter_mut())
@@ -147,14 +296,61 @@ impl BoxStyleStore {
         }
     }
 
-    pub(crate) fn reserve_sources(&mut self, count: usize) {
-        self.source
-            .reserve_exact(count.saturating_sub(self.source.len()));
+    pub(super) fn reserve_sources(&mut self, nodes: &[crate::node::Node]) {
+        if !self.source.indices.is_empty() {
+            return;
+        }
+        let private = nodes
+            .iter()
+            .filter(|n| n.kind() != raikiri_traits::NodeKind::Text)
+            .count();
+        self.source.reserve(nodes.len(), private);
+    }
+
+    pub(super) fn private_sources(&self) -> usize {
+        self.source.entries.len()
+    }
+
+    pub(super) fn shared_text(&self, key: BoxKey) -> bool {
+        if let BoxKey::Source(index) = key {
+            return self
+                .source
+                .indices
+                .get(index)
+                .is_some_and(|slot| matches!(slot.binding(), Binding::Text(_)));
+        }
+        false
+    }
+
+    pub(super) fn stamp_text(&mut self, stamp: PreparedStamp) {
+        for (_, record) in &mut self.source.text {
+            record.stamp = stamp;
+        }
+    }
+
+    pub(super) fn publish_neutral(&mut self, index: usize, node: &crate::node::Node) {
+        let key = BoxKey::Source(index);
+        let facts = recipes::BoxFacts {
+            direction: raikiri_layout_style::values::Direction::Ltr,
+            metadata: super::style_views::metadata::node_metadata(
+                node,
+                raikiri_layout_style::StyleFlags::EMPTY,
+            ),
+        };
+        if node.kind() != raikiri_traits::NodeKind::Text {
+            self.publish_recipe(key, recipes::neutral_source(facts));
+            return;
+        }
+        self.invalidate_recipe();
+        self.pending.remove(key);
+        self.source.share(index, facts.metadata, || {
+            BoxStyleData::from_recipe(recipes::neutral_source(facts), self.stamp)
+        });
     }
 
     pub(crate) fn begin_bridge(&mut self) {
         self.begin_publication();
-        self.retired.extend(self.source.drain(..).flatten());
+        self.retired.extend(self.source.drain());
         self.pending.clear();
         for record in self.icb.iter_mut().chain(self.generated.values_mut()) {
             record.pass.clear();
@@ -169,17 +365,7 @@ impl BoxStyleStore {
     pub(crate) fn publish_recipe(&mut self, key: BoxKey, recipe: recipes::Recipe) {
         self.invalidate_recipe();
         self.pending.remove(key);
-        self.insert(
-            key,
-            BoxStyleData {
-                base: LayoutBase::Synthetic(recipe.values),
-                recipe: Some(recipe.kind),
-                metadata: recipe.metadata,
-                pass: Vec::new(),
-                prepared: recipes::empty_prepared_data(),
-                stamp: self.stamp,
-            },
-        );
+        self.insert(key, BoxStyleData::from_recipe(recipe, self.stamp));
     }
 
     pub(crate) fn invalidate_source(&mut self) {
