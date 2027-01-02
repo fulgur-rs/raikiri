@@ -630,7 +630,7 @@ impl<'a> SourceWalk<'a> {
             fragmentainer: visit.fragment.map_or(0, |index| {
                 self.fragments.fragments[index].fragmentainer as u32
             }),
-            fragment_clip: visit.box_clip,
+            fragment_clip: visit.box_clip.map(Box::new),
             overflow_chain: visit.overflow_chain,
             own_overflow_source,
             painted_shift: visit.painted_shift,

@@ -467,7 +467,7 @@ pub(crate) struct PageFragmentItem {
     /// Column index local to the owning multicolumn context; zero outside columns.
     pub(crate) fragmentainer: u32,
     /// Explicit fragment clip relative to this page's content origin.
-    pub(crate) fragment_clip: Option<raikiri_traits::PaintClip>,
+    pub(crate) fragment_clip: Option<Box<raikiri_traits::PaintClip>>,
     /// Placement-specific overflow ancestors of this box or text placement.
     pub(crate) overflow_chain: Option<usize>,
     /// This element placement's own overflow source, separate from its ancestors.
