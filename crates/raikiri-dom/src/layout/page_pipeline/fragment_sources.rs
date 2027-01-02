@@ -32,7 +32,7 @@ pub(super) struct PageFragmentSource {
     pub(super) line_start_offset: u32,
     pub(super) is_repeat: bool,
     pub(super) fragmentainer: u32,
-    pub(super) fragment_clip: Option<PaintClip>,
+    pub(super) fragment_clip: Option<Box<PaintClip>>,
     pub(super) overflow_chain: Option<usize>,
     pub(super) own_overflow_source: Option<usize>,
     /// How far down the painter moves the box by the relative offsets that
@@ -47,41 +47,30 @@ impl PageFragmentSource {
         let (abs_x, abs_y, width, height) =
             axis.to_flow((self.abs_x, self.abs_y, self.width, self.height));
         let along_flow = self.lines_along_x == matches!(axis, FlowAxis::X { .. });
-        Self {
-            abs_x,
-            abs_y,
-            inline_lines_y: self.inline_lines_y.filter(|_| matches!(axis, FlowAxis::Y)),
-            // The painter moves boxes down the page, which is the flow only
-            // when it runs along y.
-            painted_shift: if matches!(axis, FlowAxis::Y) {
-                self.painted_shift
-            } else {
-                0.0
-            },
-            width,
-            height,
-            content_insets: self.content_insets.map(|insets| axis.sides_to_flow(insets)),
-            // Lines that stack across the flow all share the source's
-            // extent along it.
-            line_metrics: self.line_metrics.as_ref().map(|metrics| {
-                if along_flow {
-                    metrics.clone()
-                } else {
-                    vec![(0.0, height); metrics.len()]
-                }
-            }),
-            fragment_clip: self.fragment_clip.map(|clip| {
-                let mut clip = clip;
-                let rect = clip.rect;
-                let (x, y, width, height) = axis.to_flow((rect.x, rect.y, rect.width, rect.height));
-                clip.rect = PaintRect::new(x, y, width, height);
-                if matches!(axis, FlowAxis::X { .. }) {
-                    std::mem::swap(&mut clip.clip_x, &mut clip.clip_y);
-                }
-                clip
-            }),
-            ..self.clone()
+        let mut source = self.clone();
+        source.abs_x = abs_x;
+        source.abs_y = abs_y;
+        source.width = width;
+        source.height = height;
+        if matches!(axis, FlowAxis::X { .. }) {
+            // The painter's vertical shifts and line bounds are across the flow.
+            source.inline_lines_y = None;
+            source.painted_shift = 0.0;
         }
+        source.content_insets = self.content_insets.map(|insets| axis.sides_to_flow(insets));
+        // Lines that stack across the flow share the source's full extent.
+        if !along_flow && let Some(metrics) = &mut source.line_metrics {
+            metrics.fill((0.0, height));
+        }
+        if let Some(clip) = &mut source.fragment_clip {
+            let rect = clip.rect;
+            let (x, y, width, height) = axis.to_flow((rect.x, rect.y, rect.width, rect.height));
+            clip.rect = PaintRect::new(x, y, width, height);
+            if matches!(axis, FlowAxis::X { .. }) {
+                std::mem::swap(&mut clip.clip_x, &mut clip.clip_y);
+            }
+        }
+        source
     }
 
     /// What kind of fragment the source makes.
@@ -204,7 +193,15 @@ pub(super) fn place_sources(
     let slots = FlowSlots::new(pages);
     for source in sources {
         work.check()?;
-        let source = &source.in_flow_space(flow_axis);
+        // A horizontal paragraph in vertical page flow is already in flow
+        // coordinates. Borrow its clip and line metrics until placement.
+        let converted;
+        let source = if flow_axis == FlowAxis::Y && !source.lines_along_x {
+            source
+        } else {
+            converted = source.in_flow_space(flow_axis);
+            &converted
+        };
         let header_placements = document
             .table_objects
             .headers
@@ -327,7 +324,7 @@ fn fragment_placements(
         {
             continue;
         }
-        if source.fragment_clip.is_some_and(|clip| {
+        if source.fragment_clip.as_ref().is_some_and(|clip| {
             clip.clip_y
                 && clip.rect.height > 0.0
                 && misses(clip.rect.y, clip.rect.height)
@@ -473,7 +470,7 @@ fn fragment_item(
     item.fragmentainer = source.fragmentainer;
     item.overflow_chain = source.overflow_chain;
     item.own_overflow_source = source.own_overflow_source;
-    item.fragment_clip = source.fragment_clip.map(|mut clip| {
+    item.fragment_clip = source.fragment_clip.clone().map(|mut clip| {
         let rect = clip.rect;
         let rect = to_page((
             rect.x,

@@ -242,9 +242,9 @@ fn the_content_box_and_clip_of_a_fragment_follow_its_page() {
     let mut pages = three_pages();
     let clipped = PageFragmentSource {
         content_insets: Some(PageFragmentInsets::new(2.0, 3.0, 4.0, 5.0)),
-        fragment_clip: Some(raikiri_traits::PaintClip::new(PaintRect::new(
+        fragment_clip: Some(Box::new(raikiri_traits::PaintClip::new(PaintRect::new(
             1.0, 60.0, 8.0, 80.0,
-        ))),
+        )))),
         fragmentainer: 3,
         overflow_chain: Some(7),
         own_overflow_source: Some(9),
@@ -260,7 +260,7 @@ fn the_content_box_and_clip_of_a_fragment_follow_its_page() {
         (content.x, content.y, content.width, content.height),
         (10.0, -28.0, 2.0, 54.0)
     );
-    let clip = item.fragment_clip.unwrap();
+    let clip = item.fragment_clip.as_ref().unwrap();
     assert_eq!(
         (clip.rect.x, clip.rect.y, clip.rect.width, clip.rect.height),
         (1.0, -40.0, 8.0, 80.0)
@@ -577,7 +577,7 @@ fn open_clip_axes_follow_each_conversion_between_layout_and_flow() {
         let mut clip = raikiri_traits::PaintClip::new(PaintRect::new(1.0, 2.0, 8.0, 30.0));
         clip.clip_x = false;
         let clipped = PageFragmentSource {
-            fragment_clip: Some(clip),
+            fragment_clip: Some(Box::new(clip)),
             ..source(10.0, 20.0)
         };
         let control = PageLayoutControl::new(None);
@@ -590,7 +590,7 @@ fn open_clip_axes_follow_each_conversion_between_layout_and_flow() {
             &mut work,
         )
         .unwrap();
-        let result = pages[0].items[0].fragment_clip.unwrap();
+        let result = pages[0].items[0].fragment_clip.as_ref().unwrap();
         assert_eq!((result.clip_x, result.clip_y), expected);
         let expected_rect = if expected.0 {
             PaintRect::new(2.0, 1.0, 30.0, 8.0)
@@ -599,4 +599,43 @@ fn open_clip_axes_follow_each_conversion_between_layout_and_flow() {
         };
         assert_eq!(result.rect, expected_rect);
     }
+}
+
+#[test]
+fn page_local_clips_preserve_the_source_and_corner_geometry() {
+    let mut pages = three_pages();
+    let mut clip = raikiri_traits::PaintClip::new(PaintRect::new(1.0, 60.0, 8.0, 80.0));
+    clip.corner_radii = Some([[2.0, 3.0]; 4]);
+    clip.clips_content = false;
+    let clipped = PageFragmentSource {
+        fragment_clip: Some(Box::new(clip)),
+        ..source(70.0, 60.0)
+    };
+    place(&mut pages, std::slice::from_ref(&clipped));
+    assert_eq!(clipped.fragment_clip.as_deref(), Some(&clip));
+    let origin = PageFragmentRect::new(7.0, 11.0, 100.0, 100.0);
+    for (page, y) in [(1, -29.0), (0, 71.0), (1, -29.0)] {
+        let fragment = crate::Fragment::new(&pages[page].items[0], origin);
+        let mut expected = clip;
+        expected.rect.x += 7.0;
+        expected.rect.y = y;
+        assert_eq!(fragment.fragmentainer_clip(), Some(expected));
+    }
+}
+
+#[test]
+fn lines_across_page_flow_use_the_shared_extent_without_changing_the_source() {
+    let mut pages = three_pages();
+    let text = PageFragmentSource {
+        node_kind: NodeKind::Text,
+        lines_along_x: true,
+        line_metrics: Some(vec![(0.0, 10.0), (30.0, 40.0)]),
+        ..source(70.0, 40.0)
+    };
+    place(&mut pages, std::slice::from_ref(&text));
+    // Both lines have a flow center at y=90, even though the box spans two pages.
+    let range = pages[0].items[0].line_range.unwrap();
+    assert_eq!((range.start, range.end), (0, 2));
+    assert!(pages[1].items[0].line_range.is_none());
+    assert_eq!(text.line_metrics.unwrap(), [(0.0, 10.0), (30.0, 40.0)]);
 }

@@ -161,7 +161,7 @@ fn text_source() -> PageFragmentSource {
         line_start_offset: 0,
         is_repeat: true,
         fragmentainer: 0,
-        fragment_clip: Some(paint_clip(0.0, 0.0, 5.0, 5.0)),
+        fragment_clip: Some(Box::new(paint_clip(0.0, 0.0, 5.0, 5.0))),
         overflow_chain: Some(1),
         own_overflow_source: Some(2),
         painted_shift: 0.0,

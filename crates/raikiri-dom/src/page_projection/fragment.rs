@@ -84,7 +84,7 @@ impl<'a> Fragment<'a> {
 
     /// Explicit column clip at this placement's physical page origin.
     pub(crate) fn fragmentainer_clip(&self) -> Option<PaintClip> {
-        self.item.fragment_clip.map(|mut clip| {
+        self.item.fragment_clip.as_deref().copied().map(|mut clip| {
             clip.rect.x += self.origin.0;
             clip.rect.y += self.origin.1;
             clip
