@@ -10,7 +10,8 @@ pub(crate) mod recipes;
 
 #[derive(Clone, Debug)]
 pub(crate) enum LayoutBase {
-    Source(usize),
+    // The calling source key selects the computed values, even for a shared record.
+    Source,
     Synthetic(Arc<ComputedValues>),
 }
 
@@ -53,24 +54,24 @@ struct SourceSlot(usize);
 enum Binding {
     Missing,
     Private(usize),
-    Text(usize),
+    Shared(usize),
 }
 
 impl SourceSlot {
-    const TEXT: usize = 1 << (usize::BITS - 1);
+    const SHARED: usize = 1 << (usize::BITS - 1);
 
     fn private(index: usize) -> Self {
         Self(index + 1)
     }
 
-    fn text(index: usize) -> Self {
-        Self(Self::TEXT | index)
+    fn shared(index: usize) -> Self {
+        Self(Self::SHARED | index)
     }
 
     fn binding(self) -> Binding {
         match self.0 {
             0 => Binding::Missing,
-            n if n >= Self::TEXT => Binding::Text(n - Self::TEXT),
+            n if n >= Self::SHARED => Binding::Shared(n - Self::SHARED),
             n => Binding::Private(n - 1),
         }
     }
@@ -79,23 +80,23 @@ impl SourceSlot {
 // A node can acquire a pass override independently of its edge context.
 // Each store therefore detaches only the layer that was actually written.
 #[derive(Debug)]
-pub(super) struct SourceStyles<T> {
+pub(super) struct SourceStyles<T, K = StyleMetadata> {
     indices: Vec<SourceSlot>,
     entries: Vec<Option<T>>,
-    text: Vec<(StyleMetadata, T)>,
+    shared: Vec<(K, T)>,
 }
 
-impl<T> Default for SourceStyles<T> {
+impl<T, K> Default for SourceStyles<T, K> {
     fn default() -> Self {
         Self {
             indices: Vec::new(),
             entries: Vec::new(),
-            text: Vec::new(),
+            shared: Vec::new(),
         }
     }
 }
 
-impl<T: Clone> SourceStyles<T> {
+impl<T: Clone, K: PartialEq> SourceStyles<T, K> {
     pub(super) fn reserve(&mut self, sources: usize, private: usize) {
         self.indices
             .reserve_exact(sources.saturating_sub(self.indices.len()));
@@ -110,28 +111,27 @@ impl<T: Clone> SourceStyles<T> {
         &mut self.indices[index]
     }
 
-    pub(super) fn share(
-        &mut self,
-        index: usize,
-        metadata: StyleMetadata,
-        build: impl FnOnce() -> T,
-    ) {
+    pub(super) fn shared_count(&self) -> usize {
+        self.shared.len()
+    }
+
+    pub(super) fn share(&mut self, index: usize, metadata: K, build: impl FnOnce() -> T) {
         let slot = self
-            .text
+            .shared
             .iter()
             .position(|(m, _)| *m == metadata)
             .unwrap_or_else(|| {
-                self.text.push((metadata, build()));
-                self.text.len() - 1
+                self.shared.push((metadata, build()));
+                self.shared.len() - 1
             });
-        *self.slot(index) = SourceSlot::text(slot);
+        *self.slot(index) = SourceSlot::shared(slot);
     }
 
     pub(super) fn get(&self, index: usize) -> Option<&T> {
         match self.indices.get(index)?.binding() {
             Binding::Missing => None,
             Binding::Private(i) => self.entries[i].as_ref(),
-            Binding::Text(i) => Some(&self.text[i].1),
+            Binding::Shared(i) => Some(&self.shared[i].1),
         }
     }
 
@@ -140,16 +140,21 @@ impl<T: Clone> SourceStyles<T> {
         match slot.binding() {
             Binding::Missing => None,
             Binding::Private(i) => self.entries[i].as_mut(),
-            Binding::Text(i) => {
-                // A single text override must not double a full document's array.
-                if self.entries.len() == self.entries.capacity() {
-                    self.entries.reserve_exact((self.entries.len() / 16).max(1));
-                }
+            Binding::Shared(i) => {
+                Self::reserve_extra(&mut self.entries);
                 let next = self.entries.len();
-                self.entries.push(Some(self.text[i].1.clone()));
+                self.entries.push(Some(self.shared[i].1.clone()));
                 *slot = SourceSlot::private(next);
                 self.entries.last_mut().unwrap().as_mut()
             }
+        }
+    }
+
+    // Exceptional bindings and isolated writes can exceed the estimate.
+    // Avoid doubling a document-sized allocation on the first such write.
+    fn reserve_extra(entries: &mut Vec<Option<T>>) {
+        if entries.len() == entries.capacity() {
+            entries.reserve_exact((entries.len() / 16).max(4));
         }
     }
 
@@ -160,6 +165,7 @@ impl<T: Clone> SourceStyles<T> {
             return self.entries[i].replace(value);
         }
         *slot = SourceSlot::private(next);
+        Self::reserve_extra(&mut self.entries);
         self.entries.push(Some(value));
         None
     }
@@ -169,16 +175,16 @@ impl<T: Clone> SourceStyles<T> {
         match slot.binding() {
             Binding::Missing => None,
             Binding::Private(i) => self.entries[i].take(),
-            Binding::Text(i) => {
+            Binding::Shared(i) => {
                 *slot = SourceSlot::default();
-                Some(self.text[i].1.clone())
+                Some(self.shared[i].1.clone())
             }
         }
     }
 
     pub(super) fn drain(&mut self) -> impl Iterator<Item = T> + '_ {
         self.indices.clear();
-        self.text.clear();
+        self.shared.clear();
         self.entries.drain(..).flatten()
     }
 }
@@ -229,7 +235,7 @@ impl BoxStyleStore {
                 .entries
                 .iter()
                 .flatten()
-                .chain(self.source.text.iter().map(|(_, record)| record))
+                .chain(self.source.shared.iter().map(|(_, record)| record))
                 .chain(self.icb.iter())
                 .chain(self.generated.values())
                 .any(|record| record.stamp != stamp)
@@ -296,34 +302,38 @@ impl BoxStyleStore {
         }
     }
 
-    pub(super) fn reserve_sources(&mut self, nodes: &[crate::node::Node]) {
-        if !self.source.indices.is_empty() {
-            return;
-        }
-        let private = nodes
-            .iter()
-            .filter(|n| n.kind() != raikiri_traits::NodeKind::Text)
-            .count();
-        self.source.reserve(nodes.len(), private);
+    pub(super) fn reserve_sources(&mut self, count: usize, private: usize) {
+        self.source.reserve(count, private);
+    }
+
+    pub(super) fn share_inline(&mut self, index: usize, metadata: StyleMetadata) {
+        self.source.share(index, metadata, || BoxStyleData {
+            base: LayoutBase::Source,
+            recipe: None,
+            metadata,
+            pass: Vec::new(),
+            prepared: recipes::empty_prepared_data(),
+            stamp: self.stamp,
+        });
     }
 
     pub(super) fn private_sources(&self) -> usize {
         self.source.entries.len()
     }
 
-    pub(super) fn shared_text(&self, key: BoxKey) -> bool {
+    pub(super) fn shared_source(&self, key: BoxKey) -> bool {
         if let BoxKey::Source(index) = key {
             return self
                 .source
                 .indices
                 .get(index)
-                .is_some_and(|slot| matches!(slot.binding(), Binding::Text(_)));
+                .is_some_and(|slot| matches!(slot.binding(), Binding::Shared(_)));
         }
         false
     }
 
-    pub(super) fn stamp_text(&mut self, stamp: PreparedStamp) {
-        for (_, record) in &mut self.source.text {
+    pub(super) fn stamp_shared(&mut self, stamp: PreparedStamp) {
+        for (_, record) in &mut self.source.shared {
             record.stamp = stamp;
         }
     }

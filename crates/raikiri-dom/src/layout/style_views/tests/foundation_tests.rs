@@ -285,9 +285,14 @@ fn changed_wrapper_identity_requires_bridge_and_keeps_old_recipe_until_recovery(
     apply_computed_to_style_in_session(&mut session, &cascade).unwrap();
     assert!(session.box_style_data.is_ready());
     assert!(old.upgrade().is_none());
-    assert!(
-        matches!(session.box_style_data.get(BoxKey::Source(child)).unwrap().base, LayoutBase::Source(source) if source == child)
-    );
+    assert!(matches!(
+        session
+            .box_style_data
+            .get(BoxKey::Source(child))
+            .unwrap()
+            .base,
+        LayoutBase::Source
+    ));
 }
 
 #[test]
@@ -376,7 +381,7 @@ fn all_live_boxes_share_document_foundations_and_query_targets() {
             .expect("every live box has a foundation");
         assert_eq!(record.stamp, session.box_style_data.stamp());
         if idx == child {
-            assert!(matches!(record.base, LayoutBase::Source(source) if source == child));
+            assert!(matches!(record.base, LayoutBase::Source));
         }
     }
     assert!(session.has_style_view(child));
@@ -521,7 +526,7 @@ fn source_wrapper_rebinds_when_the_same_key_becomes_a_spanner_recipe() {
             .get(BoxKey::Source(wrapper))
             .unwrap()
             .base,
-        LayoutBase::Source(_)
+        LayoutBase::Source
     ));
     assert_eq!(
         session
@@ -700,11 +705,17 @@ fn shared_empty_bindings_do_not_mix_source_and_recipe_validation() {
     session.prepare_style_views();
     let source = session.box_style_data.get(BoxKey::Source(child)).unwrap();
     let recipe = session.box_style_data.get(BoxKey::Source(text)).unwrap();
-    assert!(matches!(source.base, LayoutBase::Source(_)));
+    assert!(matches!(source.base, LayoutBase::Source));
     assert!(matches!(recipe.base, LayoutBase::Synthetic(_)));
     assert!(Arc::ptr_eq(&source.prepared, &recipe.prepared));
-    assert!(!session.style_views.same_inputs(source, recipe));
-    assert!(!session.style_views.same_inputs(recipe, source));
+    assert!(!session.style_views.same_inputs(
+        (BoxKey::Source(child), source),
+        (BoxKey::Source(text), recipe)
+    ));
+    assert!(!session.style_views.same_inputs(
+        (BoxKey::Source(text), recipe),
+        (BoxKey::Source(child), source)
+    ));
 }
 
 #[test]
@@ -771,4 +782,90 @@ fn text_shares_only_equal_metadata_and_detaches_each_writable_layer() {
         tree.prepared_box(a).2.metadata,
         tree.prepared_box(b).2.metadata
     );
+}
+
+#[test]
+fn inline_foundations_keep_the_callers_cascade_and_detach_on_write() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(0), "html", Some("display:block"));
+    let p = doc.append_element(Some(root), "p", Some("display:block"));
+    let a = doc.append_element(Some(p), "span", None::<&str>);
+    let b = doc.append_element(Some(p), "span", None::<&str>);
+    let c = doc.append_element(Some(p), "span", Some("padding-left:7px"));
+    let calc = doc.append_element(Some(p), "span", Some("padding-left:calc(10% + 4px)"));
+    for id in [a, b, c, calc] {
+        doc.append_text(id, "x");
+    }
+    doc.mark_in_document_flags();
+    let mut cascade = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    {
+        let mut tree = LayoutSession::bridged(&mut doc, &cascade);
+        assert!(std::ptr::eq(&cascade.computed[a], &cascade.computed[b]));
+        assert!(std::ptr::eq(tree.prepared_box(a).1, tree.prepared_box(b).1));
+        assert!(std::ptr::eq(tree.prepared_box(a).2, tree.prepared_box(c).2));
+        assert!(!std::ptr::eq(
+            tree.prepared_box(a).1,
+            tree.prepared_box(c).1
+        ));
+        assert!(!tree.box_style_data.shared_source(BoxKey::Source(calc)));
+        assert!(std::ptr::eq(
+            tree.source_computed(c).unwrap(),
+            &cascade.computed[c]
+        ));
+        let left = LengthPercentage::length(7.0);
+        assert_eq!(tree.style_view(c).padding().left, left);
+        assert_eq!(
+            tree.finished_style(&cascade, c)
+                .unwrap()
+                .view()
+                .padding()
+                .left,
+            left
+        );
+        let frozen = crate::layout::style_views::frozen::FrozenViewInput::capture(
+            &mut tree,
+            c,
+            Default::default(),
+        );
+        assert_eq!(frozen.view().padding().left, left);
+        let prior = tree.begin_edge_recording(a, 20.0);
+        assert!(!std::ptr::eq(
+            tree.prepared_box(a).1,
+            tree.prepared_box(b).1
+        ));
+        tree.end_edge_recording(a, prior);
+        tree.record_pass_override(b, width(42.0).pop().unwrap());
+        assert_eq!(tree.prepared_box(b).2.pass.len(), 1);
+        assert!(tree.prepared_box(a).2.pass.is_empty());
+        tree.prepare_style_views();
+        assert_eq!(tree.prepared_box(b).2.pass.len(), 1);
+        assert!(tree.prepared_box(c).2.pass.is_empty());
+    }
+    cascade.computed[a].width = L::Calc(raikiri_style::property::CalcLengthPercentage {
+        px: 2.0,
+        percent: 5.0,
+    });
+    let mut tree = LayoutSession::with_cascade(&mut doc, &cascade);
+    tree.prepare_style_views();
+    assert!(!tree.box_style_data.shared_source(BoxKey::Source(a)));
+    assert_ne!(tree.prepared_box(a).2.prepared.owners().len(), 0);
+    assert!(tree.prepared_box(c).2.pass.is_empty());
+}
+
+#[test]
+fn distinct_inline_styles_keep_their_padding_beyond_the_sharing_limit() {
+    let mut doc = Document::new();
+    let root = doc.append_element(Some(0), "html", Some("display:block"));
+    let ids: Vec<_> = (1..=32)
+        .map(|n| doc.append_element(Some(root), "span", Some(format!("padding-left:{n}px"))))
+        .collect();
+    doc.mark_in_document_flags();
+    let cascade = cascade(&doc, &build_rule_tree(&doc)).unwrap();
+    let tree = LayoutSession::bridged(&mut doc, &cascade);
+    for (i, id) in ids.into_iter().enumerate() {
+        assert_eq!(
+            tree.style_view(id).padding().left,
+            LengthPercentage::length((i + 1) as f32)
+        );
+    }
 }

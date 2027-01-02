@@ -27,7 +27,7 @@ fn record(base: LayoutBase, stamp: PreparedStamp) -> BoxStyleData {
 fn source_and_generated_records_have_separate_identities() {
     let mut store = BoxStyleStore::default();
     let stamp = store.stamp();
-    store.insert(BoxKey::Source(3), record(LayoutBase::Source(3), stamp));
+    store.insert(BoxKey::Source(3), record(LayoutBase::Source, stamp));
     store.insert(
         BoxKey::AnonymousCell(3),
         record(
@@ -37,7 +37,7 @@ fn source_and_generated_records_have_separate_identities() {
     );
     assert!(matches!(
         store.get(BoxKey::Source(3)).unwrap().base,
-        LayoutBase::Source(3)
+        LayoutBase::Source
     ));
     assert!(matches!(
         store.get(BoxKey::AnonymousCell(3)).unwrap().base,
@@ -135,7 +135,7 @@ fn document_clone_retains_calc_handles_without_inheriting_readiness() {
     doc.box_style_data.calc_values.push(owner);
     let stamp = doc.box_style_data.stamp();
     doc.box_style_data
-        .insert(BoxKey::Source(id), record(LayoutBase::Source(id), stamp));
+        .insert(BoxKey::Source(id), record(LayoutBase::Source, stamp));
     assert!(doc.box_style_data.finish_publication(stamp));
     let cloned = doc.clone();
     assert!(!cloned.box_style_data.is_ready());
@@ -213,14 +213,14 @@ fn exhausted_recipe_epoch_keeps_store_permanently_unready() {
 fn old_records_survive_interrupted_bridge_until_successful_publication() {
     let mut store = BoxStyleStore::default();
     let key = BoxKey::Source(1);
-    let old = record(LayoutBase::Source(1), store.stamp());
+    let old = record(LayoutBase::Source, store.stamp());
     let weak = Arc::downgrade(&old.prepared);
     store.insert(key, old);
     assert!(store.finish_publication(store.stamp()));
     store.begin_bridge();
     assert!(weak.upgrade().is_some());
     assert!(!store.is_ready());
-    store.insert(key, record(LayoutBase::Source(1), store.stamp()));
+    store.insert(key, record(LayoutBase::Source, store.stamp()));
     assert!(weak.upgrade().is_some());
     assert!(store.finish_publication(store.stamp()));
     assert!(weak.upgrade().is_none());

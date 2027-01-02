@@ -493,7 +493,7 @@ fn restoring_a_source_box_discards_contents_and_spanner_recipes() {
                 ),
                 None
             );
-            assert!(matches!(record.base, super::super::LayoutBase::Source(id) if id == source));
+            assert!(matches!(record.base, super::super::LayoutBase::Source));
         }
         assert_eq!(second.computed.len(), doc.node_count());
     }
