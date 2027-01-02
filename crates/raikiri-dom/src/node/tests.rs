@@ -606,7 +606,7 @@ fn a_node_without_box_state_stays_small() {
     // shared between threads as the initial state is; the other layout-side
     // fields are behind one pointer.
     assert_eq!(std::mem::size_of::<Node>(), 264);
-    assert!(std::mem::size_of::<BoxState>() > 1000);
+    assert!(std::mem::size_of::<BoxState>() <= 944);
 }
 
 #[test]
