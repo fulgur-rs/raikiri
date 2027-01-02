@@ -4716,7 +4716,7 @@ fn resolve_column_widths(
     }
     // (C.3b) `<col>` authored sizing (CSS 2.1 §17.5.2.2): a definite
     // `width` sets the column's width and `min-width` raises it, also for a
-    // column with no cells that the table kept (see [`merged_columns`]).
+    // column with no cells that the table kept (see `merged_columns`).
     // Chromium ignores `max-width` on columns, and so do we; a percentage
     // was taken above, and a percent or calc `min-width` is indefinite here.
     for (c, sz) in grid.col_widths.iter().enumerate() {

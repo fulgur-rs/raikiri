@@ -941,7 +941,7 @@ fn trailing_blanks_hang_outside_a_right_aligned_line_with_an_image() {
 #[test]
 fn each_line_of_a_run_with_images_keeps_its_images_where_they_were_inserted() {
     let doc = enabled();
-    // "a" [30] " " newline "b" [20] " ": the blanks end both lines.
+    // Each line ends with a space after its image (30px wide, then 20px).
     let text = doc
         .shape_standalone_text_with_images(
             "a \nb ",

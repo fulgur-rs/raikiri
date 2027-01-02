@@ -2681,7 +2681,7 @@ fn pieces_of_children(
         match wrapped_tree {
             // The parts of a flex container that breaks between its items
             // are one box: the last piece of a part that a forced break ends
-            // fills the rest of its column (see [`flex_breaks`]).
+            // fills the rest of its column (see `flex_breaks`).
             None => {
                 let mut whole: Vec<Piece> = Vec::new();
                 for part in pieces {

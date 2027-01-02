@@ -485,7 +485,7 @@ fn class_list(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<
 fn set_class_list(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let list = class_list(this, &[], context)?.to_object(context)?;
     let value = args.first().cloned().unwrap_or_default();
-    // An ordinary [[Set]], so a script-defined `value` on the list is honored.
+    // Ordinary property assignment honors a script-defined `value` setter on the list.
     list.set(JsString::from("value"), value, true, context)?;
     Ok(JsValue::undefined())
 }

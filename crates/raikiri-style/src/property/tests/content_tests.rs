@@ -649,8 +649,8 @@ fn content_string_with_fetch_last_keyword() {
 
 #[test]
 fn content_element_keeps_its_page_selection_keyword() {
-    // CSS GCPM 3 §1.2.2: element(<custom-ident>, [first|start|last|first-except]?),
-    // with `first` when the keyword is omitted.
+    // CSS GCPM 3 §1.2.2 allows `first`, `start`, `last`, or `first-except`
+    // as the second argument to `element()`. It defaults to `first`.
     assert_eq!(
         content_items("element(header)"),
         vec![ContentComponent::Element {
