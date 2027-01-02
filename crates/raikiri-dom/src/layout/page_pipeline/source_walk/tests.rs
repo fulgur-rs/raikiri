@@ -177,7 +177,7 @@ fn source_growth_uses_the_node_count_once_then_resumes_geometric_growth() {
         .unwrap()
         .nodes
         .remove(0);
-    for nodes in [10, 16, 100_000] {
+    for nodes in [10, 12, 13, 16, 100_000] {
         let mut sources = Vec::with_capacity(8);
         for i in 0..33 {
             let mut piece = source.clone();
@@ -185,7 +185,7 @@ fn source_growth_uses_the_node_count_once_then_resumes_geometric_growth() {
             push_source(&mut sources, nodes, piece);
             let expected = match sources.len() {
                 1..=8 => 8,
-                9..=10 if nodes == 10 => 10,
+                9..=12 if nodes <= 12 && sources.len() <= nodes => nodes,
                 9..=16 => 16,
                 17..=32 => 32,
                 _ => 64,

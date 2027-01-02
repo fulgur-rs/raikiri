@@ -257,10 +257,10 @@ struct SourceWalk<'a> {
     placement_overflow_clips: Vec<PlacementOverflowClipSource>,
 }
 
-// Most nodes emit at most one source. When the next doubling would cross
-// the node count, try that estimate first. Hidden subtrees cost no upfront
-// reservation. Repeated boxes and inline pieces can exceed the estimate,
-// so resume at the next power of two instead of doubling the estimate.
+// Most nodes emit at most one source. Try the node count only when it saves
+// at least a quarter of the next doubled capacity. Smaller savings can still
+// force an extra allocation for repeated boxes or inline pieces. If they
+// exceed the estimate, resume growth at the next power of two.
 fn push_source(
     sources: &mut Vec<PageFragmentSource>,
     node_count: usize,
@@ -269,8 +269,8 @@ fn push_source(
     let len = sources.len();
     if len == sources.capacity() && len != 0 {
         let mut next = (len + 1).next_power_of_two();
-        if node_count > len {
-            next = next.min(node_count);
+        if node_count > len && node_count - len <= len / 2 {
+            next = node_count;
         }
         sources.reserve_exact(next - len);
     }
