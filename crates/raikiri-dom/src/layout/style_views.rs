@@ -2,15 +2,13 @@ use rustc_hash::FxHashMap as HashMap;
 use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 
-use super::box_style_data::{BoxStyleData, LayoutBase, PreparedStamp, recipes};
+use super::box_style_data::{BoxStyleData, LayoutBase, PreparedStamp, SourceStyles, recipes};
 use crate::{
     Document,
     layout::context::LayoutSession,
     node::{FormattingContext, arena::BoxKey},
 };
-use raikiri_layout_style::values::{
-    Dimension, Direction as LayoutDirection, LengthPercentageAuto, Position,
-};
+use raikiri_layout_style::values::{Dimension, LengthPercentageAuto, Position};
 use raikiri_layout_style::{
     BoxStyle, LayoutStyleView, OwnedPropertyOverride, PercentBasis, PreparedData, PreparedStyle,
     StyleMetadata, ViewContext,
@@ -92,6 +90,7 @@ impl BlockAxis<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PreparedBox<'a> {
     prepared: PreparedStyle<'a>,
     context: ViewContext,
@@ -104,7 +103,7 @@ pub(crate) struct PreparedBox<'a> {
 // boxes need a lookup by their separate, potentially sparse keys.
 #[derive(Default)]
 struct PreparedBoxes<'a> {
-    source: Vec<PreparedBox<'a>>,
+    source: SourceStyles<PreparedBox<'a>>,
     generated: HashMap<BoxKey, PreparedBox<'a>>,
     // Adjacent cells and paragraphs often share their immutable inputs. Keep
     // one unmodified reduction across boxes, even when their borders differ.
@@ -113,7 +112,7 @@ struct PreparedBoxes<'a> {
 
 impl<'a> PreparedBoxes<'a> {
     fn clear(&mut self) {
-        self.source.clear();
+        drop(self.source.drain());
         self.generated.clear();
         *self.recent.get_mut() = None;
     }
@@ -204,7 +203,9 @@ impl<'a> StyleViews<'a> {
         self.prepared_stamp = None;
         self.prepare_foundations(doc);
         self.boxes.clear();
-        self.boxes.source.reserve(doc.nodes.len());
+        self.boxes
+            .source
+            .reserve(doc.nodes.len(), doc.box_style_data.private_sources());
         // Text recipes often alternate with elements sharing a computed style.
         let mut last_source = None::<(&BoxStyleData, usize)>;
         let mut last_recipe = None::<(&BoxStyleData, usize)>;
@@ -214,6 +215,23 @@ impl<'a> StyleViews<'a> {
                 .box_style_data
                 .get(key)
                 .expect("box foundation is prepared");
+            if doc.box_style_data.shared_text(key)
+                && let LayoutBase::Synthetic(values) = &record.base
+            {
+                self.boxes
+                    .source
+                    .share(idx, record.metadata, || PreparedBox {
+                        prepared: PreparedStyle::from_shared_data(
+                            values.clone(),
+                            record.metadata,
+                            record.prepared.clone(),
+                        )
+                        .expect("neutral text has empty bindings"),
+                        context: ViewContext::default(),
+                        physical: OnceCell::new(),
+                    });
+                continue;
+            }
             let last = match record.base {
                 LayoutBase::Source(_) => &mut last_source,
                 LayoutBase::Synthetic(_) => &mut last_recipe,
@@ -221,7 +239,7 @@ impl<'a> StyleViews<'a> {
             let prepared = if let Some((previous, index)) = *last
                 && self.same_inputs(previous, record)
             {
-                let mut prepared = self.boxes.source[index].prepared.clone();
+                let mut prepared = self.boxes.source.get(index).unwrap().prepared.clone();
                 prepared.set_metadata(record.metadata);
                 prepared
             } else {
@@ -245,9 +263,8 @@ impl<'a> StyleViews<'a> {
                 physical: OnceCell::new(),
             };
             if let BoxKey::Source(index) = key {
-                debug_assert_eq!(index, self.boxes.source.len());
                 *last = Some((record, index));
-                self.boxes.source.push(entry);
+                self.boxes.source.insert(index, entry);
             } else {
                 self.boxes.generated.insert(key, entry);
             }
@@ -262,6 +279,8 @@ impl<'a> StyleViews<'a> {
     }
 
     fn prepare_foundations(&mut self, doc: &mut Document) {
+        // Explicit preparation can also run without a preceding bridge.
+        doc.box_style_data.reserve_sources(&doc.nodes);
         // Every live box needs a foundation even when Taffy never queries its view.
         // The range iterator owns indices; source values stay externally borrowed.
         let inline_boxes = metadata::inline_boxes(doc, self.cascade);
@@ -273,22 +292,17 @@ impl<'a> StyleViews<'a> {
                 && matches!(key, BoxKey::Source(_))
                 && doc.nodes[idx].kind() != NodeKind::Element
             {
-                doc.box_style_data.publish_recipe(
-                    key,
-                    recipes::neutral_source(recipes::BoxFacts {
-                        direction: LayoutDirection::Ltr,
-                        metadata: metadata::node_metadata(
-                            &doc.nodes[idx],
-                            raikiri_layout_style::StyleFlags::EMPTY,
-                        ),
-                    }),
-                );
+                doc.box_style_data.publish_neutral(idx, &doc.nodes[idx]);
             }
             if let Some(record) = doc.box_style_data.get(key)
                 && record.recipe.is_some()
                 && let Some(recipe) = recipes::refresh(doc, self.cascade, key, idx, record)
             {
-                doc.box_style_data.refresh_recipe(key, recipe);
+                if doc.box_style_data.shared_text(key) {
+                    doc.box_style_data.publish_neutral(idx, &doc.nodes[idx]);
+                } else {
+                    doc.box_style_data.refresh_recipe(key, recipe);
+                }
             }
             match doc.box_style_data.get(key) {
                 Some(record) => {
@@ -417,9 +431,12 @@ impl<'a> StyleViews<'a> {
         }
         // Recipe creation may advance epochs while filling neutral source holes.
         let stamp = doc.box_style_data.stamp();
+        doc.box_style_data.stamp_text(stamp);
         for idx in doc.nodes.layout_keys() {
             let key = doc.nodes.box_key(idx).unwrap();
-            doc.box_style_data.get_mut(key).unwrap().stamp = stamp;
+            if !doc.box_style_data.shared_text(key) {
+                doc.box_style_data.get_mut(key).unwrap().stamp = stamp;
+            }
         }
     }
 
@@ -1621,7 +1638,7 @@ impl LayoutSession<'_> {
         self.document.box_style_data.begin_bridge();
         self.document
             .box_style_data
-            .reserve_sources(self.document.nodes.len());
+            .reserve_sources(&self.document.nodes);
         views.prepared_publication = None;
         views.prepared_stamp = None;
     }
