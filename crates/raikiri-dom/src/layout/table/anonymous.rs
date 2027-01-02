@@ -130,6 +130,9 @@ pub(crate) struct TableObjects {
     /// The first and the last row of each table with separated borders
     /// that pagination asked about, kept for one pagination pass.
     pub(crate) row_ends: std::cell::RefCell<HashMap<usize, Option<(usize, usize)>>>,
+    // One answer per table for this pagination pass. A new row tree also
+    // starts empty, so edits to a cell or row cannot reuse an old answer.
+    pub(crate) has_row_spans: std::cell::RefCell<HashMap<usize, bool>>,
     /// How much of the border spacing below the last row of each table a
     /// page end cut off, which the table keeps out when its boxes grow over
     /// moved rows (see [`super::headers::finish_table_boxes`]).

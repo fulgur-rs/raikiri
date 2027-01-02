@@ -5,6 +5,7 @@ use raikiri_layout_style::values::Clear;
 
 mod positioned_followers_tests;
 mod rebreak_context_tests;
+mod span_lookup_tests;
 
 thread_local! {
     pub(super) static FLOW_BOX_READS: Cell<usize> = const { Cell::new(0) };
