@@ -87,6 +87,10 @@ fn take_generated<T>(values: &mut Vec<Option<T>>, index: usize) -> Option<T> {
 }
 
 impl<T> BoxSparseTable<T> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     pub(crate) fn get(&self, key: BoxKey) -> Option<&T> {
         let entries = self.0.as_ref()?;
         match key {
