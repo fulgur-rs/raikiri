@@ -355,8 +355,9 @@ fn row_grid(tree: &LayoutSession<'_>, id: usize) -> bool {
             })
         || row_gap(tree, id).is_none()
         || style_of(tree, id).aspect_ratio().is_some()
-        || node.grid_item_rows.is_empty()
+        || node.child_projection().grid_item_rows.is_empty()
         || node
+            .child_projection()
             .grid_item_rows
             .iter()
             .any(|row| row.start.checked_add(1) != Some(row.end))
@@ -375,7 +376,7 @@ fn row_grid(tree: &LayoutSession<'_>, id: usize) -> bool {
     // Items with content keep the old path unless they avoid breaks inside:
     // their lines and children have break points inside the row that this
     // strategy does not split at.
-    items.len() == node.grid_item_rows.len()
+    items.len() == node.child_projection().grid_item_rows.len()
         && items.iter().all(|&item| {
             matches!(layout_node(tree, item).data, NodeData::Element(_))
                 && layout_node(tree, item).layout_position() != Position::Absolute
@@ -395,7 +396,7 @@ fn row_grid(tree: &LayoutSession<'_>, id: usize) -> bool {
             })
         // A forced break next to an empty track is not where a row box that
         // absorbs the track would put it.
-        && (rows_are_contiguous(&node.grid_item_rows)
+        && (rows_are_contiguous(&node.child_projection().grid_item_rows)
             || !items.iter().map(|&item| layout_node(tree, item)).any(|item| {
                 forced(item.break_before) || forced(item.break_after)
             }))
@@ -432,7 +433,7 @@ fn row_gap(tree: &LayoutSession<'_>, id: usize) -> Option<f32> {
 /// when the grid has no rows or its row gap is not a length.
 fn grid_row_boxes(tree: &LayoutSession<'_>, id: usize, height: f32) -> Option<Vec<FlowBox>> {
     let gap = row_gap(tree, id)?;
-    let mut items = tree.nodes[id].grid_item_rows.to_vec();
+    let mut items = tree.nodes[id].child_projection().grid_item_rows.to_vec();
     items.sort_by_key(|row| row.start);
     let mut boxes: Vec<FlowBox> = Vec::new();
     let mut tops: Vec<f32> = Vec::new();

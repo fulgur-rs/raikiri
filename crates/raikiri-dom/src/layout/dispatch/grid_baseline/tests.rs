@@ -31,9 +31,10 @@ fn many_excluded_baseline_candidates_have_linear_membership_work() {
     for count in [100, 500, 2_000, 8_000] {
         let mut doc = Document::new();
         let node = &mut doc.nodes[0];
-        node.grid_item_row_starts = (0..=count).map(|id| (id, 1)).collect();
-        node.grid_item_column_starts = (0..=count).map(|id| (id, (id + 1) as u16)).collect();
-        node.grid_items_without_baseline = (0..count).collect();
+        node.child_projection_mut().grid_item_row_starts = (0..=count).map(|id| (id, 1)).collect();
+        node.child_projection_mut().grid_item_column_starts =
+            (0..=count).map(|id| (id, (id + 1) as u16)).collect();
+        node.child_projection_mut().grid_items_without_baseline = (0..count).collect();
         WORK.set(Work::default());
         assert_eq!(first_baseline_item(node, |_| true, |_| true), Some(count));
         let work = WORK.get();
@@ -51,9 +52,11 @@ fn many_excluded_baseline_candidates_have_linear_membership_work() {
 fn selection_preserves_filtered_rows_stable_columns_and_alignment_short_circuit() {
     let mut doc = Document::new();
     let node = &mut doc.nodes[0];
-    node.grid_item_row_starts = Box::new([(10, 0), (5, 2), (7, 2), (3, 2), (4, 1), (6, 2)]);
-    node.grid_item_column_starts = Box::new([(10, 8), (5, 3), (7, 1), (3, 1), (4, 0), (6, 2)]);
-    node.grid_items_without_baseline = Box::new([3, 6, 10, 3]);
+    node.child_projection_mut().grid_item_row_starts =
+        Box::new([(10, 0), (5, 2), (7, 2), (3, 2), (4, 1), (6, 2)]);
+    node.child_projection_mut().grid_item_column_starts =
+        Box::new([(10, 8), (5, 3), (7, 1), (3, 1), (4, 0), (6, 2)]);
+    node.child_projection_mut().grid_items_without_baseline = Box::new([3, 6, 10, 3]);
     let calls = std::cell::RefCell::new(Vec::new());
     WORK.set(Work::default());
     let selected = first_baseline_item(
@@ -74,7 +77,7 @@ fn selection_preserves_filtered_rows_stable_columns_and_alignment_short_circuit(
         }
     );
 
-    node.grid_items_without_baseline = Box::new([]);
+    node.child_projection_mut().grid_items_without_baseline = Box::new([]);
     WORK.set(Work::default());
     assert_eq!(
         first_baseline_item(node, |id| id != 10 && id != 4, |id| id != 7),
@@ -93,9 +96,10 @@ fn selection_preserves_filtered_rows_stable_columns_and_alignment_short_circuit(
 fn no_eligible_baseline_falls_back_to_the_first_column_and_stable_tie() {
     let mut doc = Document::new();
     let node = &mut doc.nodes[0];
-    node.grid_item_row_starts = Box::new([(8, 2), (6, 2), (4, 2), (2, 3)]);
-    node.grid_item_column_starts = Box::new([(8, 2), (6, 1), (4, 1), (2, 0)]);
-    node.grid_items_without_baseline = Box::new([8, 6, 4]);
+    node.child_projection_mut().grid_item_row_starts = Box::new([(8, 2), (6, 2), (4, 2), (2, 3)]);
+    node.child_projection_mut().grid_item_column_starts =
+        Box::new([(8, 2), (6, 1), (4, 1), (2, 0)]);
+    node.child_projection_mut().grid_items_without_baseline = Box::new([8, 6, 4]);
     assert_eq!(first_baseline_item(node, |_| true, |_| true), Some(6));
     WORK.set(Work::default());
     assert_eq!(first_baseline_item(node, |_| true, |_| false), Some(6));
@@ -112,8 +116,8 @@ fn no_eligible_baseline_falls_back_to_the_first_column_and_stable_tie() {
         None
     );
     assert_eq!(WORK.get(), Work::default());
-    node.grid_item_row_starts = Box::new([]);
-    node.grid_item_column_starts = Box::new([]);
+    node.child_projection_mut().grid_item_row_starts = Box::new([]);
+    node.child_projection_mut().grid_item_column_starts = Box::new([]);
     assert_eq!(
         first_baseline_item(node, |_| true, |_| panic!("empty grid")),
         None
@@ -152,7 +156,10 @@ fn public_layout_records_percentage_exclusions_and_selects_the_last_eligible_ite
         )
         .unwrap();
         let node = &doc.nodes[grid];
-        assert_eq!(&*node.grid_items_without_baseline, &children[..count]);
+        assert_eq!(
+            &*node.child_projection().grid_items_without_baseline,
+            &children[..count]
+        );
         assert_eq!(node.exported_first_baseline, Some(1.0));
         for (index, &child) in children.iter().enumerate() {
             assert_eq!(doc.nodes[child].layout.size.width, 1.0);

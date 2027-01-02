@@ -1276,6 +1276,7 @@ impl PaginationState {
             super::grid_rows::flex_items(document, candidate.node_id)?
         } else {
             document.nodes[candidate.node_id]
+                .child_projection()
                 .grid_item_rows
                 .iter()
                 .map(|row| row.item)

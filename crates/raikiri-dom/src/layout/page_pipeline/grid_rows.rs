@@ -84,8 +84,9 @@ fn first_row_below(
         && computed.flex_wrap == FlexWrapValue::NoWrap;
     // A single column of several items stacks them as block flow, which
     // breaks between them; one item alone is the first row.
+    let view = node.child_projection();
     let grid_rows = node.display() == DisplayValue::Grid
-        && (node.grid_column_count > 1 || node.grid_item_rows.len() == 1);
+        && (view.grid_column_count > 1 || view.grid_item_rows.len() == 1);
     if !(flex_line || grid_rows)
         || node.used_writing_mode.is_vertical()
         || document.context.pagination_on_transposed_axes
@@ -106,11 +107,11 @@ fn first_row_below(
     if node.display() == DisplayValue::Flex {
         return first_flex_line(document, cascade, body_id, grid);
     }
-    let rows = &node.grid_item_rows;
-    if rows.len() != node.grid_item_row_starts.len()
+    let rows = &view.grid_item_rows;
+    if rows.len() != view.grid_item_row_starts.len()
         || rows
             .iter()
-            .zip(node.grid_item_row_starts.iter())
+            .zip(view.grid_item_row_starts.iter())
             .any(|(row, &(item, start))| {
                 row.item != item || row.start != start || row.start.checked_add(1) != Some(row.end)
             })
@@ -208,6 +209,7 @@ pub(super) fn first_item_is_unbreakable(
     grid: usize,
 ) -> bool {
     document.nodes[grid]
+        .child_projection()
         .grid_item_rows
         .iter()
         .min_by_key(|row| row.start)

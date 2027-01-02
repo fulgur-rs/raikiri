@@ -397,9 +397,15 @@ fn pagination_metadata_is_recorded_in_grid_rows_and_columns() {
     );
     let grid = &laid.doc.nodes[laid.grid];
     let [first, second] = [laid.children[0], laid.children[1]];
-    assert_eq!(&*grid.grid_item_row_starts, [(first, 2), (second, 1)]);
-    assert_eq!(&*grid.grid_item_column_starts, [(first, 1), (second, 2)]);
-    assert_eq!(grid.grid_column_count, 2);
+    assert_eq!(
+        &*grid.child_projection().grid_item_row_starts,
+        [(first, 2), (second, 1)]
+    );
+    assert_eq!(
+        &*grid.child_projection().grid_item_column_starts,
+        [(first, 1), (second, 2)]
+    );
+    assert_eq!(grid.child_projection().grid_column_count, 2);
 }
 
 #[test]
@@ -411,7 +417,10 @@ fn an_item_with_a_percentage_block_size_in_an_auto_row_has_no_baseline() {
         &["width:50%", "height:50%"],
     );
     let grid = &laid.doc.nodes[laid.grid];
-    assert_eq!(&*grid.grid_items_without_baseline, [laid.children[0]]);
+    assert_eq!(
+        &*grid.child_projection().grid_items_without_baseline,
+        [laid.children[0]]
+    );
 }
 
 /// The border box of an absolutely positioned child styled `child_css` of a

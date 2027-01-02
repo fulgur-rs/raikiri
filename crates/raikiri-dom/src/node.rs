@@ -779,6 +779,31 @@ pub struct BoxState {
     pub(crate) text_group_align: shodo::style::TextGroupAlign,
     /// Computed CSS `order`; consumed only when this node is a flex/grid item.
     pub(crate) order: i32,
+    // Keep standalone child traversal independent of the document arena.
+    child_projection: Option<Box<ChildProjection>>,
+    /// Per-node Taffy layout cache.
+    pub(crate) cache: LayoutCache,
+    /// Shodo paragraph state; set only on nodes flagged [`NodeFlags::IS_IFC_ROOT`].
+    pub(crate) ifc: Option<Box<crate::layout::ifc::root::IfcRoot>>,
+    /// The content-box height that percentages inside this box resolved
+    /// against at its last final layout, as taffy's block algorithm derives
+    /// it: `None` when that height was not definite.
+    pub(crate) percent_basis_height: Option<f32>,
+    /// The content-box width of this box at its last final layout when its
+    /// container fixed it as definite or its own `width` gave it, `None`
+    /// otherwise: the definite block size of a vertical box.
+    pub(crate) percent_basis_width: Option<f32>,
+    /// The border-box height the block flow of this box found for its content
+    /// in its last layout, with its minimum and maximum applied: the height
+    /// `auto` gives it, whatever height it was given. `None` for a box that
+    /// block flow has not laid out.
+    pub(crate) auto_block_size: Option<f32>,
+}
+
+/// Derived child order and placement, allocated only for containers that
+/// reorder their children or report detailed grid layout.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ChildProjection {
     /// Optional order-modified child view for the last style bridge. This is
     /// derived layout state, never a replacement for the DOM-order `children`.
     pub(crate) order_modified_children: Box<[usize]>,
@@ -801,26 +826,47 @@ pub struct BoxState {
     /// rows they span: a percentage height in an intrinsic or flexible row.
     /// They do not take part in baseline alignment (CSS Grid 1 §6.4).
     pub(crate) grid_items_without_baseline: Box<[usize]>,
-    /// Per-node Taffy layout cache.
-    pub(crate) cache: LayoutCache,
-    /// Shodo paragraph state; set only on nodes flagged [`NodeFlags::IS_IFC_ROOT`].
-    pub(crate) ifc: Option<Box<crate::layout::ifc::root::IfcRoot>>,
-    /// The content-box height that percentages inside this box resolved
-    /// against at its last final layout, as taffy's block algorithm derives
-    /// it: `None` when that height was not definite.
-    pub(crate) percent_basis_height: Option<f32>,
-    /// The content-box width of this box at its last final layout when its
-    /// container fixed it as definite or its own `width` gave it, `None`
-    /// otherwise: the definite block size of a vertical box.
-    pub(crate) percent_basis_width: Option<f32>,
-    /// The border-box height the block flow of this box found for its content
-    /// in its last layout, with its minimum and maximum applied: the height
-    /// `auto` gives it, whatever height it was given. `None` for a box that
-    /// block flow has not laid out.
-    pub(crate) auto_block_size: Option<f32>,
 }
 
 impl BoxState {
+    #[inline]
+    pub(crate) fn child_projection(&self) -> &ChildProjection {
+        static EMPTY: std::sync::LazyLock<ChildProjection> =
+            std::sync::LazyLock::new(ChildProjection::default);
+        match self.child_projection.as_deref() {
+            Some(view) => view,
+            None => &EMPTY,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ordered_children(&self) -> &[usize] {
+        self.child_projection
+            .as_ref()
+            .map_or(&[], |view| &view.order_modified_children)
+    }
+
+    pub(crate) fn child_projection_mut(&mut self) -> &mut ChildProjection {
+        self.child_projection.get_or_insert_default()
+    }
+
+    pub(crate) fn invalidate_grid_rows(&mut self) {
+        let Some(view) = self.child_projection.as_deref_mut() else {
+            return;
+        };
+        // Other placement data remains available until grid layout replaces it.
+        view.grid_item_row_starts = Box::new([]);
+        view.grid_item_rows = Box::new([]);
+        view.grid_column_count = 0;
+        if view.order_modified_children.is_empty()
+            && view.grid_item_column_starts.is_empty()
+            && view.grid_item_areas.is_empty()
+            && view.grid_items_without_baseline.is_empty()
+        {
+            self.child_projection = None;
+        }
+    }
+
     /// The values every node starts from, before any cascade or layout.
     fn initial() -> Self {
         Self {
@@ -890,13 +936,7 @@ impl BoxState {
             },
             text_group_align: shodo::style::TextGroupAlign::None,
             order: 0,
-            order_modified_children: Box::new([]),
-            grid_item_row_starts: Box::new([]),
-            grid_item_rows: Box::new([]),
-            grid_column_count: 0,
-            grid_item_column_starts: Box::new([]),
-            grid_item_areas: Box::new([]),
-            grid_items_without_baseline: Box::new([]),
+            child_projection: None,
             cache: LayoutCache::new(),
             ifc: None,
             percent_basis_height: None,
@@ -1563,10 +1603,11 @@ impl Node {
         {
             return &[];
         }
-        if self.order_modified_children.is_empty() {
+        let ordered = self.ordered_children();
+        if ordered.is_empty() {
             &self.children
         } else {
-            &self.order_modified_children
+            ordered
         }
     }
 

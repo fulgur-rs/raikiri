@@ -919,7 +919,7 @@ fn resolved_image_intrinsic_size_changes_flex_grid_column_count_and_page_order()
         )
         .expect("layout Ok");
         (
-            doc.nodes[grid].grid_column_count,
+            doc.nodes[grid].child_projection().grid_column_count,
             first_page_name(&doc, &cascade),
         )
     };
@@ -1106,7 +1106,7 @@ fn layout_pages_orders_implicit_and_repeated_single_column_grids() {
         assert_eq!(first_page_name(&doc, &cascade).as_deref(), Some("narrow"));
 
         let slices = layout_pages(&mut doc, &cascade, PageBox::A4).expect("pagination Ok");
-        assert_eq!(doc.nodes[body].grid_column_count, 1);
+        assert_eq!(doc.nodes[body].child_projection().grid_column_count, 1);
         assert_eq!(slices.len(), 2);
         assert_eq!(slices[0].page_name.as_deref(), Some("narrow"));
         assert_eq!(slices[1].page_name.as_deref(), Some("wide"));
@@ -1189,8 +1189,8 @@ fn pagination_child_order_falls_back_when_grid_row_details_are_incomplete() {
     let rules = build_rule_tree(&doc);
     let cascade = cascade(&doc, &rules).expect("cascade Ok");
     layout_single_page(&mut doc, &cascade, PageBox::A4).expect("layout Ok");
-    assert_eq!(doc.nodes[grid].grid_column_count, 1);
-    doc.nodes[grid].grid_item_row_starts = Vec::new().into_boxed_slice();
+    assert_eq!(doc.nodes[grid].child_projection().grid_column_count, 1);
+    doc.nodes[grid].child_projection_mut().grid_item_row_starts = Vec::new().into_boxed_slice();
 
     assert_eq!(
         pagination_child_order(&doc, &cascade, grid),
@@ -1217,7 +1217,7 @@ fn pagination_child_order_orders_grid_items_inside_contents_wrappers_by_row() {
     let rules = build_rule_tree(&doc);
     let cascade = cascade(&doc, &rules).expect("cascade Ok");
     layout_single_page(&mut doc, &cascade, PageBox::A4).expect("layout Ok");
-    assert_eq!(doc.nodes[grid].grid_column_count, 1);
+    assert_eq!(doc.nodes[grid].child_projection().grid_column_count, 1);
 
     // The wrapper generates no box: its children are the grid items, in
     // resolved row order.
@@ -1782,7 +1782,7 @@ fn resolved_grid_row_ranges_are_discarded_when_order_or_tree_changes() {
         let rules = build_rule_tree(&doc);
         let cascade = cascade(&doc, &rules).expect("cascade");
         layout_single_page(&mut doc, &cascade, PageBox::A4).expect("layout");
-        assert_eq!(doc.nodes[grid].grid_item_rows.len(), 2);
+        assert_eq!(doc.nodes[grid].child_projection().grid_item_rows.len(), 2);
         if reorder {
             // A new bridge writes order before rebuilding its child view.
             doc.nodes[first].order = 1;
@@ -1790,8 +1790,13 @@ fn resolved_grid_row_ranges_are_discarded_when_order_or_tree_changes() {
             doc.append_element(Some(grid), "div", Some("height:30px"));
         }
         refresh_order_modified_children(&mut doc, &cascade);
-        assert!(doc.nodes[grid].grid_item_rows.is_empty());
-        assert!(doc.nodes[grid].grid_item_row_starts.is_empty());
+        assert!(doc.nodes[grid].child_projection().grid_item_rows.is_empty());
+        assert!(
+            doc.nodes[grid]
+                .child_projection()
+                .grid_item_row_starts
+                .is_empty()
+        );
     }
 }
 

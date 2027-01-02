@@ -2017,7 +2017,10 @@ fn flex_items_follow_order_modified_source_order() {
 
     assert_eq!(doc.nodes[flex].children, vec![a, absolute, b, c, d]);
     assert_eq!(
-        doc.nodes[flex].order_modified_children.as_ref(),
+        doc.nodes[flex]
+            .child_projection()
+            .order_modified_children
+            .as_ref(),
         &[b, absolute, d, a, c]
     );
     let x = |id: usize| doc.nodes[id].layout.location.x;
@@ -2046,7 +2049,10 @@ fn relayout_invalidates_cache_when_order_modified_view_returns_to_dom_order() {
     let cascade_result = cascade(&doc, &rules).expect("initial cascade Ok");
     layout_single_page(&mut doc, &cascade_result, PageBox::A4).expect("initial layout Ok");
     assert_eq!(
-        doc.nodes[flex].order_modified_children.as_ref(),
+        doc.nodes[flex]
+            .child_projection()
+            .order_modified_children
+            .as_ref(),
         &[second, first]
     );
     assert!(doc.nodes[second].layout.location.x < doc.nodes[first].layout.location.x);
@@ -2060,7 +2066,12 @@ fn relayout_invalidates_cache_when_order_modified_view_returns_to_dom_order() {
     let updated_cascade = cascade(&doc, &rules).expect("updated cascade Ok");
     layout_single_page(&mut doc, &updated_cascade, PageBox::A4).expect("updated layout Ok");
 
-    assert!(doc.nodes[flex].order_modified_children.is_empty());
+    assert!(
+        doc.nodes[flex]
+            .child_projection()
+            .order_modified_children
+            .is_empty()
+    );
     assert!(doc.nodes[first].layout.location.x < doc.nodes[second].layout.location.x);
 }
 
@@ -2089,7 +2100,12 @@ fn order_is_ignored_for_non_flex_grid_children() {
 
     layout_single_page(&mut doc, &cr, PageBox::A4).expect("layout Ok");
 
-    assert!(doc.nodes[block].order_modified_children.is_empty());
+    assert!(
+        doc.nodes[block]
+            .child_projection()
+            .order_modified_children
+            .is_empty()
+    );
     // cov:ignore: panic-message text is only executed when the assertion fails.
     assert!(
         doc.nodes[b].layout.location.y > doc.nodes[a].layout.location.y,
@@ -2226,7 +2242,10 @@ fn grid_auto_placement_uses_order_modified_source_order() {
 
     assert_eq!(doc.nodes[grid].children, vec![a, b, c, d]);
     assert_eq!(
-        doc.nodes[grid].order_modified_children.as_ref(),
+        doc.nodes[grid]
+            .child_projection()
+            .order_modified_children
+            .as_ref(),
         &[b, d, a, c]
     );
     let loc = |id: usize| doc.nodes[id].layout.location;

@@ -66,11 +66,12 @@ struct ItemView<'a> {
 
 impl<'a> ItemView<'a> {
     fn of(node: &'a Node) -> Self {
+        let view = node.child_projection();
         Self {
-            rows: &node.grid_item_row_starts,
-            columns: &node.grid_item_column_starts,
-            excluded: &node.grid_items_without_baseline,
-            areas: &node.grid_item_areas,
+            rows: &view.grid_item_row_starts,
+            columns: &view.grid_item_column_starts,
+            excluded: &view.grid_items_without_baseline,
+            areas: &view.grid_item_areas,
         }
     }
 }

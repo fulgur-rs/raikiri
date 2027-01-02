@@ -538,6 +538,7 @@ fn grid_members(
     block: Option<GridAxes>,
 ) -> Vec<Member> {
     tree.nodes[idx]
+        .child_projection()
         .grid_item_column_starts
         .iter()
         .zip(grid.items())

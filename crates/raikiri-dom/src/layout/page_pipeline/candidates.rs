@@ -3334,7 +3334,8 @@ impl<'a, 'doc, 'c> CandidateCollector<'a, 'doc, 'c> {
                                     && flex_column_parent),
                             grid_single_column_parent: document.nodes[node_id].formatting_context
                                 == FormattingContext::Grid
-                                && document.nodes[node_id].grid_column_count == 1,
+                                && document.nodes[node_id].child_projection().grid_column_count
+                                    == 1,
                             inside_flex: inside_flex
                                 || (document.nodes[node_id].display().is_flex_container()
                                     && !holds_sole_table

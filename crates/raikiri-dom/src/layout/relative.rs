@@ -320,6 +320,7 @@ fn grid_item_area(
     }
     document
         .ifc_layout_node(container)?
+        .child_projection()
         .grid_item_areas
         .iter()
         .find_map(|&(item, area)| (item == node_id).then_some(area))

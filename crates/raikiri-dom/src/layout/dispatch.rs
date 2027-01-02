@@ -3886,6 +3886,7 @@ fn normal_flow_top(doc: &LayoutSession<'_>, idx: usize) -> f32 {
         let parent = &doc.nodes[parent];
         if parent.formatting_context == FormattingContext::Grid {
             parent
+                .child_projection()
                 .grid_item_areas
                 .iter()
                 .find(|&&(item, _)| item == idx)
@@ -8229,12 +8230,13 @@ impl LayoutSession<'_> {
     pub(crate) fn set_detailed_grid_info(&mut self, node_id: NodeId, info: GridInfo) {
         let parent = usize::from(node_id);
         let items = grid_baseline::recorded_items(self, parent, &info);
-        self.nodes[parent].grid_item_row_starts = items.rows;
-        self.nodes[parent].grid_item_rows = items.row_areas;
-        self.nodes[parent].grid_item_column_starts = items.columns;
-        self.nodes[parent].grid_items_without_baseline = items.excluded;
-        self.nodes[parent].grid_item_areas = items.areas;
-        self.nodes[parent].grid_column_count = info.column_count();
+        let view = self.nodes[parent].child_projection_mut();
+        view.grid_item_row_starts = items.rows;
+        view.grid_item_rows = items.row_areas;
+        view.grid_item_column_starts = items.columns;
+        view.grid_items_without_baseline = items.excluded;
+        view.grid_item_areas = items.areas;
+        view.grid_column_count = info.column_count();
         let gap_layout = self
             .source_computed(parent)
             .filter(|values| crate::gap_decorations::has_gap_rules(values))

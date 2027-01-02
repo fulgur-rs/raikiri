@@ -16,9 +16,9 @@ fn layout(doc: &mut Document) -> String {
             "{:?} {:?} {:?} {:?} {:?}",
             n.layout,
             n.display(),
-            n.order_modified_children,
-            n.grid_item_rows,
-            n.grid_item_row_starts
+            n.child_projection().order_modified_children,
+            n.child_projection().grid_item_rows,
+            n.child_projection().grid_item_row_starts
         )
         .unwrap();
         writeln!(
@@ -199,7 +199,7 @@ fn removing_order_drops_the_projection_but_keeps_a_flattened_summary_first() {
             let parent = &doc.nodes[doc.parent_of(id).unwrap()];
             let summary = doc.nodes[parent.children[0]].children[1];
             assert_eq!(
-                parent.order_modified_children[0],
+                parent.child_projection().order_modified_children[0],
                 if step == 1 { summary } else { id }
             );
         },
@@ -237,8 +237,11 @@ fn removing_grid_order_discards_the_previous_projection() {
         },
         |doc, id, step| {
             let grid = &doc.nodes[doc.parent_of(id).unwrap()];
-            assert_eq!(grid.order_modified_children.is_empty(), step == 1);
-            assert_eq!(grid.grid_item_rows.len(), 2);
+            assert_eq!(
+                grid.child_projection().order_modified_children.is_empty(),
+                step == 1
+            );
+            assert_eq!(grid.child_projection().grid_item_rows.len(), 2);
         },
     );
 }
