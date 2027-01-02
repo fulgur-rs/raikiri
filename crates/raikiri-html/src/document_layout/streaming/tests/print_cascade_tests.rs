@@ -66,7 +66,7 @@ fn requested_print_rules_supply_root_style_and_font_registry() {
         .unwrap();
     let document = stream
         .settings
-        .cascade(stream.input.sink().snapshot(), true, None, &[])
+        .cascade(stream.input.sink().snapshot(), true, None, &[], &[])
         .unwrap()
         .document;
     assert!(!document.reuse_stream_cascade);

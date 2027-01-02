@@ -73,7 +73,11 @@ pub(crate) fn resolve_images_with_base(
         document.set_base_url(Some(base_url.clone()));
     }
     let mut intrinsic_size_changed = false;
-    document.resolved_image_urls.clear();
+    // Layout resolves images again on every pass. An absolute `src` whose
+    // URL serializes back to itself resolves to the same URL whatever the
+    // base, so the URL of the previous pass is kept rather than parsed and
+    // copied again; for a long `data:` URL that parse dominates the pass.
+    let mut previous_urls = std::mem::take(&mut document.resolved_image_urls);
     let result = (|| {
         for (id, node) in document.nodes.iter_mut().enumerate() {
             if !node.is_in_document() {
@@ -88,18 +92,25 @@ pub(crate) fn resolve_images_with_base(
             let previous_size = element.image_intrinsic_size;
             let src = element.attribute("src");
             let next_size = if let Some(src) = src {
-                let url = document
+                let selected = document
                     .selected_image_urls
                     .get(&id)
-                    .filter(|(selected_for, _)| selected_for == src)
-                    .map(|(_, url)| url.clone())
-                    .or_else(|| Url::parse(src).ok())
-                    .or_else(|| base_url.and_then(|base| base.join(src).ok()));
-                if let Some(url) = url {
-                    document
-                        .resolved_image_urls
-                        .insert(id, (src.to_owned(), url.clone()));
-                    match resolver.resolve(ResolverRequest::new(&url)) {
+                    .filter(|(selected_for, _)| selected_for == src);
+                let reused = previous_urls
+                    .remove(&id)
+                    .filter(|(_, url)| selected.is_none() && url.as_str() == src);
+                let resolved = reused.or_else(|| {
+                    selected
+                        .map(|(_, url)| url.clone())
+                        .or_else(|| Url::parse(src).ok())
+                        .or_else(|| base_url.and_then(|base| base.join(src).ok()))
+                        .map(|url| (src.to_owned(), url))
+                });
+                if let Some((src, url)) = resolved {
+                    let request = ResolverRequest::new(&url);
+                    let result = resolver.resolve(request);
+                    document.resolved_image_urls.insert(id, (src, url));
+                    match result {
                         Ok(resolved) => Some(resolved.intrinsic),
                         Err(error) => {
                             if previous_size.is_some() {

@@ -69,7 +69,7 @@ fn a_stream_only_reuses_the_cascade_of_a_compatible_snapshot() {
     let reusable = |stream: &StreamingLayout<'_, '_, &mut Record>| {
         let document = stream
             .settings
-            .cascade(stream.input.sink().snapshot(), true, None, &[])
+            .cascade(stream.input.sink().snapshot(), true, None, &[], &[])
             .unwrap()
             .document;
         let (LayoutStatus::Completed(layout), _) = stream

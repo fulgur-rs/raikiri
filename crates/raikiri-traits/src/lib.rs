@@ -30,6 +30,7 @@
 pub mod config;
 pub mod consumer;
 pub mod dom;
+pub mod element_hook;
 pub mod error;
 pub mod image;
 #[doc(hidden)]
@@ -54,6 +55,7 @@ pub use config::{
 };
 pub use consumer::{ConsumerPropertyEvent, ConsumerPropertyObserver, ConsumerPropertyValue};
 pub use dom::{Dom, Element, Node, NodeId, NodeKind, QuirksMode, StylesheetKind, Symbol};
+pub use element_hook::{ElementHook, ElementHookError, ElementName, HookedContent, HookedElement};
 pub use error::{
     CascadeError, EmittedSlotInfo, ExhaustionPolicy, LayoutError, LimitKind, ParseError,
     RenderError, RenderSummary, RenderWarning, TargetDiscrepancy, TargetKind, TargetSlotId,

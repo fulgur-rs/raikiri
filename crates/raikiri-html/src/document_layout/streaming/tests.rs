@@ -11,6 +11,7 @@ mod checkpoint_budget_tests;
 #[cfg(feature = "streaming-diagnostics")]
 mod diagnostics_tests;
 mod earlier_warnings_tests;
+mod element_hook_tests;
 mod fixed_range_tests;
 mod head_checkpoint_tests;
 mod open_table_skip_tests;

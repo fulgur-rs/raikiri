@@ -23,6 +23,7 @@ mod css_urls;
 mod document;
 mod document_layout;
 mod document_parse;
+mod element_hooks;
 mod fetch;
 mod font_collection;
 mod import;

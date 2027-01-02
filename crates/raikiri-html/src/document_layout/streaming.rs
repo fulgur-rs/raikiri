@@ -674,6 +674,8 @@ struct Settings<'r, 'a> {
     /// once per stream, and the CSS image requests of the stream, which its
     /// layouts count with.
     shared_fetches: crate::resources::SharedFetches,
+    /// What the element hook of the resources drew in earlier copies.
+    drawn: std::cell::RefCell<crate::element_hooks::DrawnElements>,
     /// Whether the last layout resumed after delivered pages.
     last_resumed: std::cell::Cell<bool>,
     /// How many layouts resumed after delivered pages.
@@ -861,6 +863,7 @@ impl Settings<'_, '_> {
         forward_dependent: bool,
         late_nodes_from: Option<usize>,
         hidden: &[usize],
+        open: &[usize],
     ) -> Result<Cascaded, RenderError> {
         let mut ignored = Vec::new();
         let body_sheets = collect_body_inline_stylesheet_ids(&parsed.dom);
@@ -883,7 +886,20 @@ impl Settings<'_, '_> {
             .resources
             .parse_options(&extra_stylesheets, network_ref);
         let limits = self.resources.parse_limits();
-        let uncascaded = finish_document(parsed, &options).map_err(RenderError::Parse)?;
+        let mut uncascaded = finish_document(parsed, &options).map_err(RenderError::Parse)?;
+        // An element the hook matches is drawn once its end tag has arrived;
+        // until then it is laid out as it stands, and the open element holds
+        // the pages after it back.
+        let drew = self.resources.element_hook.is_some_and(|hook| {
+            crate::element_hooks::draw_hooked_elements(
+                &mut uncascaded,
+                hook,
+                &self.resources,
+                &limits,
+                &open.iter().copied().collect(),
+                &mut self.drawn.borrow_mut(),
+            )
+        });
         // `target-counter()` shows where later content lands, and the
         // counters it reaches.
         let asked = forward_dependent;
@@ -902,7 +918,9 @@ impl Settings<'_, '_> {
 
         let late =
             late_nodes_from.map_or_else(Vec::new, |from| late_fixed_elements(&document, from));
-        let source_modified = !late.is_empty() || !hidden.is_empty();
+        // The images are not source data either: a later copy draws them
+        // again from its own snapshot.
+        let source_modified = drew || !late.is_empty() || !hidden.is_empty();
         if source_modified {
             ignored.extend(late.iter().map(|&id| ignored_warning(id, LATE_FIXED)));
             ignored.extend(hidden.iter().map(|&id| ignored_warning(id, LATE_ABSOLUTE)));
@@ -1290,6 +1308,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
                 svg: SvgSettings::default(),
                 network,
                 shared_fetches: crate::resources::SharedFetches::default(),
+                drawn: Default::default(),
                 last_resumed: std::cell::Cell::new(false),
                 #[cfg(test)]
                 resumed: std::cell::Cell::new(0),
@@ -1537,7 +1556,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             document,
             forward_dependent,
             ..
-        }) = self.settings.cascade(parsed, true, None, &[])
+        }) = self.settings.cascade(parsed, true, None, &[], &traced)
         else {
             return;
         };
@@ -1739,6 +1758,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             true,
             self.progress.late_nodes_from,
             &self.progress.hidden_late,
+            &traced,
         )?;
         let frontier = stable_frontier(
             &document.uncascaded.dom,
@@ -1957,6 +1977,7 @@ impl<'r, 'a, S: PageSink> StreamingLayout<'r, 'a, S> {
             false,
             progress.late_nodes_from,
             &progress.hidden_late,
+            &[],
         )?;
         document.uncascaded.warnings.append(&mut ignored);
         let Some((document, laid_out, events)) = progress.lay_out(&settings, document)? else {
