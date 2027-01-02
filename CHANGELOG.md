@@ -2,6 +2,29 @@
 
 All published crates share one version and one changelog.
 
+## 0.0.26
+
+<!-- changelog: since=raikiri-v0.0.25 through=e9b864ba290b59bd3c7faa0f1c71f3c79e01660a -->
+
+### Performance
+
+- **style**: reuse text styles across alternating inline parents (#2923)
+- **html**: resume paragraphs with simple emphasis without remeasuring (#2924)
+- **dom**: reduce memory for table cells with a single text source (#2926)
+- **dom**: reduce memory for paragraphs without boxes or column placements (#2927)
+- **dom**: reduce line layout memory for plain paragraphs and table cells (#2928)
+- **dom**: allocate column and gap data only for boxes that use it (#2931)
+- **dom**: reduce memory for boxes without grid placement or reordered children (#2932)
+- **dom**: reduce memory for parsed and cloned nodes without intrinsic size limits (#2933)
+- **dom**: reduce layout cache memory for large tables (#2934)
+- **dom**: reduce memory for paginated text without fragment clips (#2935)
+- **dom**: reduce page fragment memory for tables and inline text (#2936)
+- **dom**: reduce memory for text candidates during pagination (#2938)
+- **dom**: reduce memory for boxes without cached layout results (#2939)
+- **dom**: reduce layout memory by sharing neutral text styles (#2940)
+- **dom**: reduce memory for repeated non-atomic inline styles (#2941)
+- **dom**: reduce excess memory when projecting page fragments (#2942)
+
 ## 0.0.25
 
 <!-- changelog: since=raikiri-v0.0.24 through=f98d889d8305baca41f1cc5978b9a914dc59e2f9 -->
