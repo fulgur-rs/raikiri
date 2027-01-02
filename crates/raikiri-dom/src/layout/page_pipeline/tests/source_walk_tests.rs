@@ -539,3 +539,32 @@ fn an_open_axis_does_not_reopen_an_empty_closed_axis() {
     assert!(!result.clip_y);
     assert_eq!(result.rect.width, 0.0);
 }
+
+#[test]
+fn repeated_list_placements_keep_box_and_content_clips_separate() {
+    let (mut doc, cascade, root) = ahem_paragraph_with(
+        "width:200px;display:list-item;list-style-type:disc",
+        |doc, root| {
+            doc.append_text(root, "item");
+        },
+    );
+    layout_single_page(with_ahem(&mut doc), &cascade, page_box_800x600()).unwrap();
+    let mut first = fragment(root, None, clip_rect(10.0, 20.0, 42.0, 31.0));
+    first.fragmentainer_clip.as_mut().unwrap().clips_content = false;
+    let second = fragment(root, None, clip_rect(10.0, 20.0, 74.0, 51.0));
+    doc.fragment_tree
+        .replace_finalized_fragments(vec![first, second]);
+    let walked = walk_with(&doc, &cascade, &PageLayoutControl::default()).unwrap();
+    let [marker, body, next_marker, next_body] = walked.text_roots[..] else {
+        panic!("expected two placements of the marker and paragraph");
+    };
+    assert_eq!(body.node, root);
+    assert_eq!(body.fragment_clip, None);
+    let first = walked.text_clips.get(marker.fragment_clip.unwrap());
+    assert!(!first.clips_content);
+    assert_eq!(first.rect.width, 42.0);
+    assert_eq!(next_marker.fragment_clip, next_body.fragment_clip);
+    let second = walked.text_clips.get(next_body.fragment_clip.unwrap());
+    assert!(second.clips_content);
+    assert_eq!(second.rect.width, 74.0);
+}
