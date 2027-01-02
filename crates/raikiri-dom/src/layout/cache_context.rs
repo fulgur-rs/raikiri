@@ -481,7 +481,13 @@ impl LayoutSession<'_> {
             .then(|| self.layout_cache_context.epoch());
         SavedLayoutCache {
             key,
-            cache: self.nodes[idx].cache.clone(),
+            // Restore clears the working cache when the snapshot has no valid
+            // epoch. Avoid copying entries that it can never publish.
+            cache: if epoch.is_some() {
+                self.nodes[idx].cache.clone()
+            } else {
+                LayoutCache::new()
+            },
             epoch,
         }
     }
