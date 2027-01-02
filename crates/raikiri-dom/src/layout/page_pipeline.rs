@@ -6225,6 +6225,7 @@ fn paginate_flow(
     document.context.spanner_column_slack.clear();
     document.table_objects.cut_bottom_spacing.clear();
     document.table_objects.row_ends.get_mut().clear();
+    document.table_objects.has_row_spans.get_mut().clear();
     document.context.planned_spanners.clear();
     // So are the moves of the boxes after each owner, which are applied to a
     // parent's children before they are read.

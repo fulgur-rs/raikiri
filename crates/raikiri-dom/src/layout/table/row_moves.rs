@@ -7,24 +7,32 @@ use std::collections::{BTreeSet, HashMap};
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static SPAN_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The moved rows [`follow_moved_rows`] was given, summed over its
-    /// calls, and the calls of [`has_row_spanning_cell`].
+    /// calls, and the table scans in [`has_row_spanning_cell`].
     pub(crate) static ROW_MOVE_WORK: std::cell::Cell<(usize, usize)> =
         const { std::cell::Cell::new((0, 0)) };
 }
 
 /// Whether a cell of `table` spans more than one row.
 pub(crate) fn has_row_spanning_cell(document: &Document, table: usize) -> bool {
-    #[cfg(test)]
-    ROW_MOVE_WORK.with(|work| {
-        let (rows, checks) = work.get();
-        work.set((rows, checks + 1));
-    });
-    document.table_objects.rows.get(&table).is_some_and(|rows| {
-        rows.iter()
-            .flat_map(|row| row.cells.iter().copied())
-            .any(|cell| super::get_rowspan(document, cell) != 1)
-    })
+    *document
+        .table_objects
+        .has_row_spans
+        .borrow_mut()
+        .entry(table)
+        .or_insert_with(|| {
+            #[cfg(test)]
+            ROW_MOVE_WORK.with(|work| {
+                let (rows, checks) = work.get();
+                work.set((rows, checks + 1));
+            });
+            document.table_objects.rows.get(&table).is_some_and(|rows| {
+                rows.iter()
+                    .flat_map(|row| row.cells.iter().copied())
+                    .any(|cell| super::get_rowspan(document, cell) != 1)
+            })
+        })
 }
 
 /// Whether `cell` spans more than one row.
@@ -40,11 +48,14 @@ pub(crate) fn row_beside_spanning_cell(document: &Document, table: usize, row: u
 
 /// The cells of earlier rows of `table` that span the row box `row`.
 pub(crate) fn spanning_cells_beside(document: &Document, table: usize, row: usize) -> Vec<usize> {
-    let rows = document
-        .table_objects
-        .rows
-        .get(&table)
-        .map_or(&[][..], Vec::as_slice);
+    // Page breaks repeatedly ask about the same table. Without spans
+    // there is no need to find the row or rebuild the row group ends.
+    if !has_row_spanning_cell(document, table) {
+        return Vec::new();
+    }
+    #[cfg(test)]
+    SPAN_SEARCHES.set(SPAN_SEARCHES.get() + 1);
+    let rows = &document.table_objects.rows[&table];
     let holds_row = |entry: &super::anonymous::Row| {
         entry.marker == row
             || entry
