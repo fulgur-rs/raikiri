@@ -154,3 +154,19 @@ fn clearing_absent_column_results_never_creates_a_record() {
     assert!(nodes.gap_layout(0).is_none());
     assert!(nodes.multicol_style(0).is_none());
 }
+
+#[test]
+fn removing_grid_rules_preserves_other_grids_and_allows_reinsertion() {
+    let mut nodes = arena();
+    nodes.set_gap_layout(0, Some(grid_gaps(false)));
+    nodes.set_gap_layout(1, Some(grid_gaps(true)));
+    nodes.set_gap_layout(0, None);
+    assert!(nodes.gap_layout(0).is_none());
+    assert_eq!(nodes.gap_layout(1), Some(&grid_gaps(true)));
+    nodes.set_gap_layout(0, Some(grid_gaps(true)));
+    assert_eq!(nodes.gap_layout(0), Some(&grid_gaps(true)));
+    nodes.set_gap_layout(1, None);
+    nodes.set_gap_layout(0, None);
+    assert!(nodes.gap_layout(0).is_none());
+    assert!(nodes.gap_layout(1).is_none());
+}
