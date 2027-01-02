@@ -110,7 +110,7 @@ fn text_in_another_column_is_suppressed_and_consumption_resets_per_visit() {
             .take_text_lines(&doc, second, node)
             .unwrap()
             .groups()
-            .is_some_and(|groups| !groups.is_empty())
+            .is_some_and(|groups| groups.len() == 1 && groups[0].2 == 1)
     );
     assert!(
         paragraphs
@@ -151,7 +151,7 @@ fn a_cached_owner_without_an_active_column_remains_suppressed() {
         .take_column(&doc, &cascade, root, None, false, &mut work)
         .unwrap();
     let active = paragraphs.selected.remove(&root).unwrap();
-    assert!(active.view.data.owners.contains_key(&text));
+    assert!(active.view.data.groups(text).is_some());
     let hidden = paragraphs
         .take_text_lines(&doc, text, doc.get_node(text).unwrap())
         .unwrap();

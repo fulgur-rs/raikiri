@@ -310,7 +310,7 @@ fn nested_elements() -> (Document, usize, [usize; 4]) {
 fn column_holding(sources: &[usize]) -> ColumnProjection {
     let mut data = ColumnProjection::default();
     for &source in sources {
-        data.bounds.insert(source, Vec::new());
+        data.add_empty_bounds(source);
     }
     data
 }
@@ -377,4 +377,42 @@ fn a_plain_paragraph_has_no_markers_in_any_column() {
     assert!(projection.extras.is_none());
     assert!(projection.markers(None).is_empty());
     assert!(projection.markers(Some(0)).is_empty());
+}
+
+#[test]
+fn many_inline_owners_keep_their_lines_with_generated_content() {
+    for sheet in [
+        "",
+        r#"div::before { content:"B"; background:red } div::after { content:"A"; background:blue } div::first-letter { color:green }"#,
+    ] {
+        let (doc, root, projection) =
+            prepared(sheet, "width:200px;line-height:10px", |doc, root| {
+                for i in 0..16 {
+                    let child = span(
+                        doc,
+                        root,
+                        if i % 2 == 0 {
+                            "display:inline"
+                        } else {
+                            "display:inline;font-style:italic"
+                        },
+                    );
+                    doc.append_text(child, "foo ");
+                }
+            });
+        let owners = doc.ifc_text_lines_by_node(root);
+        assert_eq!(projection.combined.owners().count(), owners.len());
+        assert!(owners.len() >= 16);
+        for (id, lines) in owners {
+            let groups = projection.combined.groups(id).unwrap();
+            let actual: Vec<_> = groups
+                .iter()
+                .flat_map(|g| g.3.lines.iter().map(|l| l.line))
+                .collect();
+            assert_eq!(
+                actual,
+                lines.lines.iter().map(|l| l.line).collect::<Vec<_>>()
+            );
+        }
+    }
 }
