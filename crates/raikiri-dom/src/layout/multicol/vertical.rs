@@ -153,7 +153,7 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
         // Lines that run up the page are placed from the far end of the
         // container's whole height, not of their column, so they keep the
         // ordinary layout.
-        let reversed = tree.nodes[index].multicol.is_some_and(|style| {
+        let reversed = tree.nodes.multicol_style(index).is_some_and(|style| {
             style.rtl != (tree.nodes[index].used_writing_mode == WritingMode::SidewaysLr)
         });
         return (!reversed && has_rendered_children(tree, index) && holds_only_text(tree, index))
@@ -792,7 +792,7 @@ pub(super) fn layout(
             }
         }
     }
-    tree.nodes[index].vertical_column_gaps = gaps;
+    tree.nodes.column_results_mut(index).vertical_column_gaps = gaps;
     output.scrollable_overflow_rect = Edges {
         left: reach.left,
         right: reach.right,

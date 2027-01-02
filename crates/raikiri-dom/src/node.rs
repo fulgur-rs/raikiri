@@ -15,7 +15,6 @@ use raikiri_layout_geometry::{BoxLayout, Size};
 use raikiri_layout_style::values::{Display, Position};
 use smol_str::SmolStr;
 
-use crate::fragment::{MulticolGroup, MulticolStyle};
 use crate::layout::taffy_adapter::LayoutCache;
 
 use raikiri_style::property::{
@@ -730,33 +729,10 @@ pub struct BoxState {
     /// path, which pieces of the box painted one by one would each apply
     /// apart. Recomputed by the style bridge before every layout pass.
     pub(crate) paints_whole_box_group: bool,
-    /// Computed multicolumn settings consumed by the custom Taffy dispatch.
-    pub(crate) multicol: Option<MulticolStyle>,
+    /// Presence only, for queries on a standalone node. Updated with the arena style.
+    has_columns: bool,
     /// Whether this normal-flow block spans its owning column group.
     pub(crate) column_span_all: bool,
-    /// Column groups retained by layout, including their occupied slots.
-    pub(crate) multicol_groups: Vec<MulticolGroup>,
-    /// The rows of columns of a nested column container that continues in
-    /// later columns of its outer container, one per outer column. Only
-    /// column rules read them.
-    pub(crate) multicol_rows: Vec<MulticolGroup>,
-    /// The gaps between the columns of a multicol container in a vertical
-    /// writing mode, which run along the physical x axis: for each, the left
-    /// edge, the middle along the y axis and the length, relative to the
-    /// border box, and which gap of its row it is. Column rules are drawn in
-    /// them.
-    pub(crate) vertical_column_gaps: Vec<(f32, f32, f32, crate::gap_decorations::GapIndex)>,
-    /// The gaps between the columns of the rows of a horizontal container
-    /// that `column-height` or `column-wrap` gives rows, every gap of every
-    /// row; `None` when the columns of the container do not form rows.
-    pub(crate) row_column_gaps: Option<Vec<RowColumnGap>>,
-    /// The gaps between the rows of columns of such a container that lie in
-    /// the same box: the physical y of the middle of the gap, from the border
-    /// box of that box, with its fragmentainer. Row rules are drawn in them.
-    pub(crate) column_row_gaps: Vec<(f32, usize)>,
-    /// Where the tracks, lines and items of a grid or flex container that
-    /// paints gap decorations lie, from its last layout.
-    pub(crate) gap_layout: Option<Box<crate::gap_decorations::GapLayout>>,
     /// Authored writing mode retained for layout features that need the logical axes.
     pub(crate) authored_writing_mode: Option<WritingMode>,
     /// Writing mode inherited through the current DOM at the last style bridge.
@@ -891,14 +867,8 @@ impl BoxState {
             paints_background_color: false,
             clones_box_decorations: false,
             paints_whole_box_group: false,
-            multicol: None,
+            has_columns: false,
             column_span_all: false,
-            multicol_groups: Vec::new(),
-            multicol_rows: Vec::new(),
-            vertical_column_gaps: Vec::new(),
-            row_column_gaps: None,
-            column_row_gaps: Vec::new(),
-            gap_layout: None,
             authored_writing_mode: None,
             used_writing_mode: WritingMode::HorizontalTb,
             under_vertical_writing: false,
@@ -1034,7 +1004,7 @@ impl Node {
     /// The display layout sees for this box, derived from its CSS identity.
     pub(crate) fn layout_display(&self) -> Display {
         self.box_properties.layout_display(
-            self.multicol.is_some() || self.roots_block_context(),
+            self.has_columns || self.roots_block_context(),
             self.kind(),
             self.flags.contains(NodeFlags::IS_ROOT_ELEMENT),
         )
@@ -1502,7 +1472,7 @@ impl Node {
     /// Layout 1, 2), so a flex, grid or table box with them is not one.
     #[doc(hidden)]
     pub fn is_multicol_container(&self) -> bool {
-        self.multicol.is_some()
+        self.has_columns
     }
 
     /// Line ranges of an ifc root's lines split across the columns of a
@@ -1526,7 +1496,7 @@ impl Node {
         &self,
         fragment: &crate::fragment::LayoutFragment,
     ) -> Option<usize> {
-        let in_own_columns = self.multicol.is_some()
+        let in_own_columns = self.has_columns
             && fragment.fragment_count == 1
             && fragment.line_start.is_none()
             && self.ifc.as_ref().is_some_and(|root| {

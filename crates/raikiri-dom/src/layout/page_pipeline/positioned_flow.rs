@@ -417,7 +417,7 @@ pub(super) fn keep(
                     continue;
                 }
                 if document.nodes[node].used_writing_mode.is_vertical()
-                    || document.nodes[node].multicol.is_some()
+                    || document.nodes[node].is_multicol_container()
                     || matches!(
                         document.nodes[node].formatting_context,
                         FormattingContext::Flex

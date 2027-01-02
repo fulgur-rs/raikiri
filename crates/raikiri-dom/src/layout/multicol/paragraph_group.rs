@@ -677,7 +677,9 @@ fn spans_the_columns(tree: &LayoutSession<'_>, id: usize) -> bool {
         return false;
     }
     let mut current = tree.parent_of(id);
-    while let Some(ancestor) = current.filter(|&ancestor| tree.nodes[ancestor].multicol.is_none()) {
+    while let Some(ancestor) =
+        current.filter(|&ancestor| !tree.nodes[ancestor].is_multicol_container())
+    {
         if starts_formatting_context(&tree.nodes[ancestor]) {
             return false;
         }

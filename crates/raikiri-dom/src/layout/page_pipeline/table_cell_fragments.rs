@@ -166,7 +166,7 @@ fn fits(
             PositionValue::Static | PositionValue::Relative
         ) || *node.position() == PositionValue::Relative
             && (!inset_is_auto(&computed.top) || !inset_is_auto(&computed.bottom))
-            || node.multicol.is_some()
+            || node.is_multicol_container()
             || node.used_writing_mode.is_vertical()
             || node.size_containment.height
             || element_clips_overflow(document, cascade, id)
@@ -1399,6 +1399,6 @@ fn plain_block(document: &Document, block: usize) -> bool {
     matches!(
         node.display(),
         DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem
-    ) && node.multicol.is_none()
+    ) && !node.is_multicol_container()
         && !node.used_writing_mode.is_vertical()
 }

@@ -549,7 +549,7 @@ fn a_horizontal_override_keeps_the_vertical_ancestor_fragmentation_guard() {
         let context = crate::fragment::FragmentationContext::resolve(
             200.0,
             Some(100.0),
-            doc.nodes[columns].multicol.unwrap(),
+            doc.nodes.multicol_style(columns).unwrap(),
         )
         .unwrap();
         let mut session = LayoutSession::bridged(&mut doc, &cascade);

@@ -58,7 +58,7 @@ macro_rules! layout_phase {
 }
 
 pub(crate) mod block_axis_style;
-mod box_sparse_table;
+pub(crate) mod box_sparse_table;
 pub(crate) mod box_style_data;
 pub(crate) mod context;
 pub(crate) mod dispatch;

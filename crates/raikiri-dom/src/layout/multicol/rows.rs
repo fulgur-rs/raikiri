@@ -746,7 +746,7 @@ fn forced_runs(items: &[Item], count: usize) -> Vec<usize> {
 /// Whether `index` is a horizontal multicol container whose rows of columns
 /// this strategy lays out, with the children it places.
 pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<usize>> {
-    let style = tree.nodes[index].multicol?;
+    let style = tree.nodes.multicol_style(index)?;
     if !style.rows.is_active()
         || !style.horizontal
         || tree.nodes[index].used_writing_mode.is_vertical()
@@ -768,7 +768,7 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
         block_axis_is_y: true,
     };
     for child in flow_children(tree, index) {
-        if tree.nodes[child].multicol.is_some() {
+        if tree.nodes[child].is_multicol_container() {
             placed.push(child);
             continue;
         }
@@ -789,7 +789,7 @@ pub(super) fn supported(tree: &LayoutSession<'_>, index: usize) -> Option<Vec<us
 /// its children that the rows break (see [`nested_children`]).
 fn holds_columns_only_as_children(tree: &LayoutSession<'_>, index: usize) -> bool {
     flow_children(tree, index).into_iter().all(|child| {
-        if tree.nodes[child].multicol.is_some() {
+        if tree.nodes[child].is_multicol_container() {
             nested_children(tree, index, child).is_some()
         } else {
             !multicol_has_nested_descendant(tree, child)
@@ -815,7 +815,7 @@ fn breaks_in_outer_columns(tree: &LayoutSession<'_>, index: usize, style: Multic
         // Only the outer container's own children go on in its columns.
         && tree
             .taffy_parent_of(index)
-            .is_some_and(|parent| tree.nodes[parent].multicol.is_some())
+            .is_some_and(|parent| tree.nodes[parent].is_multicol_container())
         && style.rows.wrap
         && style.rows.height.is_some_and(|height| height >= MIN_PROGRESS)
         && !style.height_definite
@@ -1022,7 +1022,7 @@ pub(super) fn plan_nested(
     height: f32,
     basis: f32,
 ) -> Option<NestedRows> {
-    let style = tree.nodes[index].multicol?;
+    let style = tree.nodes.multicol_style(index)?;
     let children = supported(tree, index)?;
     let insets = container_insets(tree, index, basis);
     let width = size.width;
@@ -1179,7 +1179,7 @@ pub(super) fn apply_nested(
         });
         slice_start += height;
     }
-    tree.nodes[first.node_id].multicol_rows = slices;
+    tree.nodes.column_results_mut(first.node_id).multicol_rows = slices;
     for (column, &height) in plan.heights.iter().enumerate().skip(1) {
         let origin = Point {
             x: column as f32 * row_step,
@@ -1433,7 +1433,7 @@ pub(super) struct NestedColumns {
 /// inside, whose children are boxes cut anywhere and nothing else.
 fn nested_children(tree: &LayoutSession<'_>, index: usize, child: usize) -> Option<Vec<usize>> {
     let node = layout_node(tree, child);
-    let style = node.multicol?;
+    let style = tree.nodes.multicol_style(child)?;
     let css = style_of(tree, child);
     (node.is_in_document()
         && node.display() == DisplayValue::Block
@@ -1478,7 +1478,7 @@ fn nested_columns(
     width: f32,
     room: f32,
 ) -> Option<NestedColumns> {
-    let style = tree.nodes[child].multicol?;
+    let style = tree.nodes.multicol_style(child)?;
     let children = nested_children(tree, index, child)?;
     let length = lineless::even_length(tree, &children)?;
     let css = style_of(tree, child);
@@ -1525,7 +1525,9 @@ fn record(
     })?;
     // The container is one box, not a slice of a box broken across outer
     // columns.
-    tree.nodes[index].multicol_rows.clear();
+    if let Some(results) = tree.nodes.existing_column_results_mut(index) {
+        results.multicol_rows.clear();
+    }
     let boxes = Boxes {
         records: vec![(container, Point::ZERO)],
         breaks: None,
@@ -1895,7 +1897,7 @@ fn record_in(
             });
         }
     }
-    tree.nodes[index].row_column_gaps = Some(gaps);
+    tree.nodes.column_results_mut(index).row_column_gaps = Some(gaps);
     // Row rules go in the gaps between two rows of columns in the same box;
     // a spanner is a row of its own and has none.
     let spans = |row: usize| {
@@ -1916,7 +1918,7 @@ fn record_in(
             ));
         }
     }
-    tree.nodes[index].column_row_gaps = row_gaps;
+    tree.nodes.column_results_mut(index).column_row_gaps = row_gaps;
     // How far the columns reach, past the container where they overflow it.
     Some(reach)
 }
@@ -2021,8 +2023,9 @@ fn record_nested_columns(
         }
     }
     // The groups of its own layout give way to those of its pieces.
-    tree.nodes[child].multicol_groups.clear();
-    tree.nodes[child].multicol_rows = groups;
+    let results = tree.nodes.column_results_mut(child);
+    results.multicol_groups.clear();
+    results.multicol_rows = groups;
     Some(())
 }
 

@@ -1014,7 +1014,7 @@ fn layout_ignores_open_height_room(tree: &LayoutSession<'_>, idx: usize) -> bool
     if !matches!(
         node.formatting_context,
         FormattingContext::Block | FormattingContext::Inline
-    ) || node.multicol.is_some()
+    ) || node.is_multicol_container()
         || node.used_writing_mode.is_vertical()
         || node.size_containment.height
         || node.children.is_empty()
@@ -2188,7 +2188,7 @@ pub(crate) fn compute_ifc_root(
         .is_some_and(|root| root.writing_mode != shodo::geometry::WritingMode::HorizontalTb);
     // The columns of a multicol container fill the height the ratio gives and
     // spill sideways into more columns, so its lines raise no height.
-    let multicol = tree.nodes[idx].multicol.is_some();
+    let multicol = tree.nodes[idx].is_multicol_container();
     let flex_item_ratio = layout_style.aspect_ratio.is_some()
         && (flex_item_follows_main_size(tree, idx, &inputs)
             || (!vertical_paragraph && flex_item_height_from_ratio(tree, idx, &inputs)));
@@ -2380,7 +2380,7 @@ pub(crate) fn compute_ifc_root(
             && !style.overflow.y.is_scroll_container()
             && !style.contain.establishes_independent_formatting_context()
             && style.align_content.keyword == AlignContentKeyword::Normal
-            && tree.nodes[idx].multicol.is_none()
+            && !tree.nodes[idx].is_multicol_container()
             && block_start_inset == 0.0,
         // CSS 2.1 8.3.1: the bottom margin of a last in-flow child and that
         // of its parent are adjoining when the parent has no bottom padding
@@ -2405,8 +2405,9 @@ pub(crate) fn compute_ifc_root(
         .is_some_and(|root| root.writing_mode != shodo::geometry::WritingMode::HorizontalTb)
         && !measure.stretched_width;
     let mut measured_size = None;
-    measure.column_height = tree.nodes[idx]
-        .multicol
+    measure.column_height = tree
+        .nodes
+        .multicol_style(idx)
         .filter(|multicol| multicol.height_definite)
         .and_then(|_| {
             crate::layout::multicol_definite_dimension(
@@ -3180,8 +3181,9 @@ fn measure_ifc_root(
     );
     // The lines of a multicol container are laid out in its columns, so the
     // inline sizes of the container repeat the inline sizes of its lines.
-    let multicol_sizes = tree.nodes[idx]
-        .multicol
+    let multicol_sizes = tree
+        .nodes
+        .multicol_style(idx)
         .map(|style| style.intrinsic_inline_sizes((min_content, max_content), (0.0, 0.0)));
     // A horizontal paragraph is measured along its width, so its widths
     // become the container's. A vertical paragraph keeps the widths of its
@@ -3263,8 +3265,8 @@ fn measure_ifc_root(
     } else if !atomics_only && !spanner_groups {
         None
     } else {
-        tree.nodes[idx]
-            .multicol
+        tree.nodes
+            .multicol_style(idx)
             .filter(|style| style.horizontal)
             .and_then(|style| {
                 crate::fragment::FragmentationContext::resolve(width, measure.column_height, style)
@@ -3509,7 +3511,7 @@ fn measure_ifc_root(
     // The groups of an earlier layout of this root no longer apply when it
     // is not laid out in groups now, for instance once it holds a float.
     if perform && group_baselines.is_none() {
-        tree.nodes[idx].multicol_groups.clear();
+        tree.nodes.clear_column_groups(idx);
         crate::layout::multicol::paragraph_spanners::retire_pieces(tree, &boxes);
     }
     // The fragments of a paragraph laid out across the columns by the engine
@@ -3633,7 +3635,7 @@ fn fragmentation_context_for_ifc(
     let mut has_row_flex = false;
     for node_id in tree.ancestors(idx) {
         let node = &tree.nodes[node_id];
-        if let Some(multicol) = node.multicol {
+        if let Some(multicol) = tree.nodes.multicol_style(node_id) {
             return (has_row_flex && multicol.horizontal).then_some(context);
         }
         has_row_flex |= node.formatting_context == FormattingContext::Flex
@@ -8233,14 +8235,15 @@ impl LayoutSession<'_> {
         self.nodes[parent].grid_items_without_baseline = items.excluded;
         self.nodes[parent].grid_item_areas = items.areas;
         self.nodes[parent].grid_column_count = info.column_count();
-        self.nodes[parent].gap_layout = self
+        let gap_layout = self
             .source_computed(parent)
             .filter(|values| crate::gap_decorations::has_gap_rules(values))
             .map(|values| {
                 let rtl = values.direction == raikiri_style::property::Direction::Rtl;
                 let vertical = grid_oof::right_to_left(self, parent);
-                Box::new(crate::gap_decorations::grid_layout(&info, rtl, vertical))
+                crate::gap_decorations::grid_layout(&info, rtl, vertical)
             });
+        self.nodes.set_gap_layout(parent, gap_layout);
         self.context.grid_layout_info.insert(parent, info);
     }
 }

@@ -263,8 +263,9 @@ pub(crate) fn vertical_own_paragraph(
 ) -> Option<LayoutOutput> {
     let index = usize::from(node_id);
     // Past the record limit, the ordinary layout takes the container.
-    let style = tree.nodes[index]
-        .multicol
+    let style = tree
+        .nodes
+        .multicol_style(index)
         .filter(|_| !tree.fragment_tree.limit_exceeded)?;
     clear_vertical_gaps(tree, index, inputs);
     let children = vertical::supported(tree, index)?;
@@ -275,10 +276,12 @@ pub(crate) fn vertical_own_paragraph(
 /// Forget the column gaps of the last vertical layout of `index` before a
 /// layout, which records them again only when it places the columns.
 fn clear_vertical_gaps(tree: &mut LayoutSession<'_>, index: usize, inputs: LayoutInput) {
-    if inputs.run_mode == RunMode::PerformLayout {
-        tree.nodes[index].vertical_column_gaps.clear();
-        tree.nodes[index].row_column_gaps = None;
-        tree.nodes[index].column_row_gaps.clear();
+    if inputs.run_mode == RunMode::PerformLayout
+        && let Some(results) = tree.nodes.existing_column_results_mut(index)
+    {
+        results.vertical_column_gaps.clear();
+        results.row_column_gaps = None;
+        results.column_row_gaps.clear();
     }
 }
 
@@ -299,7 +302,7 @@ pub(crate) fn compute_multicol_layout(
     if tree.fragment_tree.limit_exceeded {
         return crate::layout::dispatch::block_layout(tree, node_id, inputs, block_ctx);
     }
-    let Some(style) = tree.nodes[index].multicol else {
+    let Some(style) = tree.nodes.multicol_style(index) else {
         return crate::layout::dispatch::block_layout(tree, node_id, inputs, block_ctx);
     };
     let inputs = with_keyword_width(tree, node_id, inputs);
@@ -1261,7 +1264,7 @@ fn passes_lines_through(tree: &Document, id: usize) -> bool {
     let node = &tree.nodes[id];
     node.kind() == NodeKind::Element
         && node.ifc.is_none()
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && node.formatting_context == FormattingContext::Block
         && node.position() == &PositionValue::Static
         && !node.claims_absolute_oof
@@ -1788,7 +1791,7 @@ fn multicol_authored_content_height(
 fn multicol_has_nested_descendant(tree: &Document, node_id: usize) -> bool {
     let mut pending = tree.nodes[node_id].children.clone();
     while let Some(child) = pending.pop() {
-        if tree.nodes[child].multicol.is_some() {
+        if tree.nodes[child].is_multicol_container() {
             return true;
         }
         pending.extend(tree.nodes[child].children.iter().copied());
@@ -1906,7 +1909,7 @@ pub(super) fn leaves_the_columns(tree: &Document, id: usize) -> bool {
         && node.layout_position() == Position::Absolute
         && tree.taffy_parent_of(id).is_some_and(|parent| {
             let container = &tree.nodes[parent];
-            container.multicol.is_some()
+            container.is_multicol_container()
                 && container.formatting_context != FormattingContext::Inline
         })
 }
@@ -2355,7 +2358,7 @@ pub(super) fn is_whole_button(tree: &LayoutSession<'_>, child: usize) -> bool {
     node.is_html_button()
         // A button that is a column container lays its own lines out in
         // columns, which a single whole piece would replace.
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && !node.display().is_inline_level()
         && node.display() != DisplayValue::Contents
         && !node.layout_position().is_out_of_flow()
@@ -2396,7 +2399,7 @@ fn holds_text_and_no_breaking_box(tree: &LayoutSession<'_>, id: usize) -> bool {
             NodeData::Text(content) => text |= !content.text_content.trim().is_empty(),
             _ if is_floated(tree, child)
                 || node.layout_position() == Position::Absolute
-                || node.multicol.is_some() =>
+                || node.is_multicol_container() =>
             {
                 return false;
             }
@@ -2650,8 +2653,7 @@ fn relayout_nested_multicol_children(
     else {
         return fallback_height;
     };
-    tree.nodes[index].multicol_groups.clear();
-    tree.nodes[index].multicol_rows.clear();
+    tree.nodes.clear_column_groups_and_rows(index);
     let used = if has_spanners {
         spanning::layout(
             tree,
@@ -2706,8 +2708,9 @@ fn relayout_nested_multicol_children(
         }
         used
     };
-    let fragment_height = if tree.nodes[index]
-        .multicol
+    let fragment_height = if tree
+        .nodes
+        .multicol_style(index)
         .is_some_and(|style| style.height_definite)
     {
         fallback_height
@@ -3811,7 +3814,7 @@ fn sits_beside_column_floats(tree: &LayoutSession<'_>, parent: usize, child: usi
         )
         && !style_of(tree, child).float().is_floated()
         // A nested column container keeps its own placement in the columns.
-        && tree.nodes[child].multicol.is_none()
+        && !tree.nodes[child].is_multicol_container()
         && !crate::layout::dispatch::block_flow::child_shares_parent_context(
             tree,
             NodeId::from(parent),
@@ -4426,7 +4429,7 @@ fn out_of_flow_boxes(
         };
         // Boxes inside monolithic content or a nested column container stay
         // in it, whether that content is the child or lies deeper.
-        if tree.nodes[child].multicol.is_some()
+        if tree.nodes[child].is_multicol_container()
             || column_line_boxes::is_monolithic(tree, cascade, child)
         {
             continue;
@@ -4438,7 +4441,7 @@ fn out_of_flow_boxes(
                 continue;
             }
             let monolithic = column_line_boxes::is_monolithic(tree, cascade, node);
-            if !monolithic && element.multicol.is_none() {
+            if !monolithic && !element.is_multicol_container() {
                 pending.extend_from_slice(&element.children);
             }
             if element.layout_position() != Position::Absolute
@@ -5802,7 +5805,8 @@ fn layout_column_group(
                 && tree.context.fragmentation_stack.len() <= 1)
             && !tree.context.unpaged_plain_columns
     {
-        tree.nodes[index]
+        tree.nodes
+            .column_results_mut(index)
             .multicol_groups
             .push(crate::fragment::MulticolGroup {
                 context: FragmentationContext {
@@ -5985,7 +5989,7 @@ fn plan_nested_continuation(
     border_box_size: Size<f32>,
     break_before: bool,
 ) -> Option<NestedContinuation> {
-    let style = layout_node(tree, child).multicol?;
+    let style = tree.nodes.multicol_style(child)?;
     let row_step = outer.column_offset_x(1) - outer.column_offset_x(0);
     // Rows of columns of a height of their own go on in the outer columns
     // whole, or cut at their ends. A container whose rows fit, or that the
@@ -6419,7 +6423,7 @@ fn apply_nested_continuation(
             rows[piece.row].occupied.insert(piece.column);
         }
     }
-    tree.nodes[root.node_id].multicol_rows = rows;
+    tree.nodes.column_results_mut(root.node_id).multicol_rows = rows;
     for (child, fragments) in text {
         let first = first_rects[&child];
         let node = &mut tree.nodes[child];
@@ -6446,7 +6450,7 @@ fn apply_nested_continuation(
 fn keeps_lines_in_own_columns(tree: &LayoutSession<'_>, id: usize) -> bool {
     use crate::layout::ifc::boxes::IfcBoxKind;
     let node = &tree.nodes[id];
-    node.multicol.is_some()
+    node.is_multicol_container()
         && node.display() != DisplayValue::Inline
         && !node
             .ifc
@@ -6608,7 +6612,7 @@ fn record_nested_ifc_box_fragments(
             // paragraph is no such root: its ranges name its own columns, and
             // the container stays one box in the column it was placed in.
             let root_owns_fragments = node_id == subtree_root
-                && tree.nodes[node_id].multicol.is_none()
+                && !tree.nodes[node_id].is_multicol_container()
                 && tree.fragment_tree.fragments[parent_fragment].node_id == node_id;
             // Its ranges give each line its block offset in the paragraph,
             // so lines in a later column would be drawn that far below the
@@ -6671,7 +6675,7 @@ fn record_nested_ifc_box_fragments(
             // otherwise.
             if (root_owns_fragments || plain_block_path)
                 && !nested_row_flex_scope
-                && tree.nodes[node_id].multicol.is_none()
+                && !tree.nodes[node_id].is_multicol_container()
                 && let (Some(ranges), Some(lines)) = (&line_ranges, &lines)
             {
                 let (recorded, mut atomics) =
@@ -7198,7 +7202,7 @@ impl FlexFloatChain {
                             .any(|placement| is_floated(tree, placement.node_id))
                     })
         };
-        if let Some(multicol) = node.multicol {
+        if let Some(multicol) = tree.nodes.multicol_style(node_id) {
             return Self::Multicol {
                 horizontal: multicol.horizontal,
                 row_flex: false,
@@ -7662,7 +7666,7 @@ fn refresh_nested_text_fragments_in(
 ) {
     // A nested column container assigns the lines below it to its own
     // columns when it is laid out; the outer columns only move it as a whole.
-    if tree.nodes[node_id].multicol.is_some() {
+    if tree.nodes[node_id].is_multicol_container() {
         return;
     }
     let nested_row_flex_scope = chain.is_scope();
@@ -7974,7 +7978,7 @@ fn roots_formatting_context(
         || cv.contain.contains(raikiri_style::property::Contain::PAINT)
         || cv.align_content != raikiri_style::property::ContentAlignmentValue::Normal
         || doc.nodes[id].is_html_button()
-        || doc.nodes[id].multicol.is_some()
+        || doc.nodes[id].is_multicol_container()
 }
 
 impl AncestorFacts {
@@ -8108,7 +8112,7 @@ impl AncestorFacts {
         };
         let values = &cascade.computed[parent];
         self.multicol_ancestor[id] =
-            self.multicol_ancestor[parent] || doc.nodes[parent].multicol.is_some();
+            self.multicol_ancestor[parent] || doc.nodes[parent].is_multicol_container();
         self.vertical[id] = vertical_self || self.vertical[parent];
         self.out_of_flow_ancestor[id] = self.out_of_flow_ancestor[parent]
             || matches!(

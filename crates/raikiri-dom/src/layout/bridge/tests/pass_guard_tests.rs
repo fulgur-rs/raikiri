@@ -8,7 +8,9 @@ fn layout(doc: &mut Document) -> String {
     let cascade = cascaded(doc);
     crate::layout_single_page(doc, &cascade, page_box_800x600()).unwrap();
     let mut out = String::new();
-    for n in doc.nodes.layout_nodes() {
+    for key in doc.nodes.layout_keys() {
+        let n = &doc.nodes[key];
+        let columns = doc.nodes.column_results(key);
         writeln!(
             out,
             "{:?} {:?} {:?} {:?} {:?}",
@@ -27,11 +29,11 @@ fn layout(doc: &mut Document) -> String {
             n.under_vertical_writing,
             n.central_baseline,
             n.multicol_flow,
-            n.multicol_groups,
-            n.multicol_rows,
-            n.vertical_column_gaps,
-            n.row_column_gaps,
-            n.column_row_gaps
+            columns.multicol_groups,
+            columns.multicol_rows,
+            columns.vertical_column_gaps,
+            columns.row_column_gaps,
+            columns.column_row_gaps
         )
         .unwrap();
         for line in n.ifc_lines().unwrap_or_default() {
@@ -158,7 +160,7 @@ fn removing_columns_clears_groups_and_flow_even_with_a_spanner_left() {
             let text = &doc.nodes[doc.nodes[node.children[0]].children[0]];
             assert_eq!(text.multicol_flow, matches!(step, 0 | 3));
             assert_eq!(
-                node.multicol_groups.len(),
+                doc.nodes.column_results(id).multicol_groups.len(),
                 if text.multicol_flow { 2 } else { 0 }
             );
             if step == 0 {
@@ -171,10 +173,10 @@ fn removing_columns_clears_groups_and_flow_even_with_a_spanner_left() {
                     &mut cloned,
                     &cascade,
                 ));
-                assert!(cloned.nodes[id].multicol.is_none());
-                assert_eq!(cloned.nodes[id].multicol_groups.len(), 2);
+                assert!(!cloned.nodes[id].is_multicol_container());
+                assert_eq!(cloned.nodes.column_results(id).multicol_groups.len(), 2);
                 layout(&mut cloned);
-                assert!(cloned.nodes[id].multicol_groups.is_empty());
+                assert!(cloned.nodes.column_results(id).multicol_groups.is_empty());
             }
         },
     );

@@ -499,7 +499,7 @@ pub(super) fn place_child(
         || style.overflow().y != Overflow::Visible
         || node.has_before_or_after_content
         || node.used_writing_mode != tree.nodes[index].used_writing_mode
-        || node.multicol.is_some()
+        || node.is_multicol_container()
         // Cloned decorations repeat at each column edge, which a box
         // placed whole at each column does not draw.
         || node.clones_box_decorations

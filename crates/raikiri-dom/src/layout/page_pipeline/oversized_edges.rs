@@ -105,7 +105,7 @@ fn eligible_box(
     cascade.computed.get(node).is_some()
         && height_follows_content(document, node)
         && matches!(document.nodes[node].position(), PositionValue::Static)
-        && document.nodes[node].multicol.is_none()
+        && !document.nodes[node].is_multicol_container()
         && !document.nodes[node].used_writing_mode.is_vertical()
         && !element_clips_overflow(document, cascade, node)
         && !is_floating_box_for_pagination(document, cascade, node)

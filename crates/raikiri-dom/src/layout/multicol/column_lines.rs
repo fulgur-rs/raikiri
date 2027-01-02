@@ -246,7 +246,7 @@ fn kind(tree: &LayoutSession<'_>, node: usize, columns: Columns) -> Kind {
     );
     let own_layout = matches!(element.display(), DisplayValue::Flex | DisplayValue::Grid)
         || element.formatting_context == FormattingContext::Table
-        || (block && element.multicol.is_some());
+        || (block && element.is_multicol_container());
     let monolithic = block
         && (scrolls(tree, node)
             || element

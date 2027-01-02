@@ -91,12 +91,12 @@ fn inside_atomic_inline(tree: &LayoutSession<'_>, owner: usize) -> bool {
 /// the document are not broken along the page axis.
 pub(in crate::layout) fn release_unspanned_groups(tree: &mut LayoutSession<'_>) {
     for owner in 0..tree.nodes.len() {
-        if tree.nodes[owner].multicol_groups.is_empty() {
+        if tree.nodes.column_results(owner).multicol_groups.is_empty() {
             continue;
         }
         let children = flow_children(tree, owner);
         if !children.iter().any(|&id| spanning::is_spanner(tree, id)) {
-            tree.nodes[owner].multicol_groups.clear();
+            tree.nodes.clear_column_groups(owner);
         }
     }
 }
@@ -115,7 +115,7 @@ pub(in crate::layout) fn paginate_spanning_columns(
     page_for: &impl Fn(f32) -> (u32, f32, f32),
     work: &mut ProjectionWork<'_, '_>,
 ) -> Result<f32, LayoutError> {
-    let old_groups = tree.nodes[owner].multicol_groups.clone();
+    let old_groups = tree.nodes.column_results(owner).multicol_groups.clone();
     // A multicol container is not broken when pagination runs on transposed
     // axes: its columns lay out on the horizontal axes of the page. The groups
     // of a container that is a paragraph of its own are kept for the rules
@@ -149,8 +149,9 @@ pub(in crate::layout) fn paginate_spanning_columns(
     // A container of a definite height without a spanner fills the columns
     // of the pages it runs onto up to its content box (CSS Multi-column 1,
     // 8.1). Its height stays as it is.
-    let definite = tree.nodes[owner]
-        .multicol
+    let definite = tree
+        .nodes
+        .multicol_style(owner)
         .is_some_and(|columns| columns.height_definite);
     // Forced breaks that start more columns than a container of `auto`
     // height has go on in the columns of the next page, as Chromium prints
@@ -167,7 +168,7 @@ pub(in crate::layout) fn paginate_spanning_columns(
         });
     if whole || definite && (!spanner_free || cloned.is_some()) {
         if spanner_free {
-            tree.nodes[owner].multicol_groups.clear();
+            tree.nodes.clear_column_groups(owner);
         }
         return Ok(0.0);
     }
@@ -685,7 +686,7 @@ pub(in crate::layout) fn paginate_spanning_columns(
             old.context.origin_y + old.height + layout.border.bottom + layout.padding.bottom;
         delta = (old_end + delta).max(old.min_height) - old_end.max(old.min_height);
     }
-    tree.nodes[owner].multicol_groups = groups;
+    tree.nodes.column_results_mut(owner).multicol_groups = groups;
     tree.nodes[owner].layout.size.height += delta;
     edits.grow(owner, delta);
     Ok(delta)
@@ -714,7 +715,10 @@ fn paginate_own_lines(
         - layout.padding.left
         - layout.padding.right;
     let Some((style, context, lines, old, boxes)) = node.ifc.as_ref().and_then(|root| {
-        let style = node.multicol.filter(|style| style.horizontal)?;
+        let style = tree
+            .nodes
+            .multicol_style(owner)
+            .filter(|style| style.horizontal)?;
         let context = FragmentationContext::resolve(width, None, style)?;
         Some((
             style,
@@ -742,7 +746,7 @@ fn paginate_own_lines(
         || old.iter().any(|fragment| {
             fragment.line_start >= fragment.line_end || fragment.line_end > extents.len()
         })
-        || !node.multicol_groups.is_empty()
+        || !tree.nodes.column_results(owner).multicol_groups.is_empty()
         || cloned_page_insets(tree, owner).is_some()
         || inside_atomic_inline(tree, owner)
         || inside_other_multicol(tree, owner)
@@ -885,7 +889,7 @@ fn paginate_own_lines(
     if let Some(root) = tree.nodes[owner].ifc.as_mut() {
         root.multicol_fragments = Some(fragments);
     }
-    tree.nodes[owner].multicol_groups = groups;
+    tree.nodes.column_results_mut(owner).multicol_groups = groups;
     tree.context.page_filled_columns.push(owner);
     if definite {
         return Ok(0.0);
@@ -904,7 +908,7 @@ fn inside_other_multicol(tree: &LayoutSession<'_>, owner: usize) -> bool {
     let mut walk = AncestorCursor::new(Some(owner), ParentRelation::Layout);
     walk.advance(tree);
     while let Some(id) = walk.current() {
-        if tree.nodes[id].multicol.is_some() {
+        if tree.nodes[id].is_multicol_container() {
             return true;
         }
         walk.advance(tree);

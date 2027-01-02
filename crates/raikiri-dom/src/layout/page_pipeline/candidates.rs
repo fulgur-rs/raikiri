@@ -3629,7 +3629,7 @@ fn lays_out_children_in_block_flow(document: &Document, parent: usize) -> bool {
             | DisplayValue::TableCell
             | DisplayValue::Table
             | DisplayValue::TableRow
-    ) && node.multicol.is_none()
+    ) && !node.is_multicol_container()
 }
 
 /// Whether `node_id` sits in the columns of a multicol container, other than

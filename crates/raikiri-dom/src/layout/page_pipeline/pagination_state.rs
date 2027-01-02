@@ -4293,7 +4293,7 @@ impl PaginationState {
                 && !document.nodes[node_id].used_writing_mode.is_vertical()
                 && !document
                     .layout_ancestors(node_id)
-                    .any(|id| document.nodes[id].multicol.is_some())
+                    .any(|id| document.nodes[id].is_multicol_container())
                 && !super::floats_or_clearance_follow(
                     document,
                     cascade,

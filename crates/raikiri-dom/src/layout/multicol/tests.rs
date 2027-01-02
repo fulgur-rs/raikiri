@@ -1197,7 +1197,7 @@ fn relayout_nested_flex_float_records_column_local_geometry() {
     let (mut doc, multicol, second_float) = nested_flex_float_fixture("row", "horizontal-tb", 160);
     layout_nested_flex_float_fixture(&mut doc);
 
-    let style = doc.nodes[multicol].multicol.expect("multicol style");
+    let style = doc.nodes.multicol_style(multicol).expect("multicol style");
     let context = FragmentationContext::resolve(300.0, None, style).expect("fragment context");
     assert_eq!(context.column_count, 2);
     assert!((context.column_width - 142.0).abs() < 0.01);
@@ -3466,7 +3466,7 @@ fn a_nested_multicol_taller_than_the_outer_column_continues_in_the_next_one() {
             (2, 216.0, 0.0, 100.0)
         ]
     );
-    assert_eq!(doc.nodes[inner].multicol_rows.len(), 2);
+    assert_eq!(doc.nodes.column_results(inner).multicol_rows.len(), 2);
     // Layout numbers the records of the container once it finishes, so the
     // later row's box is not a first fragment.
     let records: Vec<_> = doc
@@ -3650,7 +3650,7 @@ fn a_cloned_nested_multicol_fills_its_rows_with_paragraph_lines_between_its_padd
         .map(|fragment| fragment.rect.height)
         .collect();
     assert_eq!(heights, [100.0, 100.0, 60.0]);
-    assert_eq!(doc.nodes[inner].multicol_rows.len(), 3);
+    assert_eq!(doc.nodes.column_results(inner).multicol_rows.len(), 3);
 }
 
 /// A column container of `columns` columns, 100px high and filled in order,
@@ -3748,14 +3748,14 @@ fn the_paragraph_rows_of_a_nested_multicol_continue_in_outer_overflow_columns() 
         .map(|fragment| fragment.rect.height)
         .collect();
     assert_eq!(heights, [100.0, 100.0, 50.0]);
-    assert_eq!(doc.nodes[inner].multicol_rows.len(), 3);
+    assert_eq!(doc.nodes.column_results(inner).multicol_rows.len(), 3);
 
     // A box that clones its padding has less room in each row, which can
     // need one more outer column than the lines alone.
     let (doc, inner, ranges) =
         nested_paragraph_rows(2, "padding:10px 0;box-decoration-break:clone", 20);
     assert_eq!(ranges, [(0, 8, 0), (8, 16, 1), (16, 20, 2)]);
-    assert_eq!(doc.nodes[inner].multicol_rows.len(), 3);
+    assert_eq!(doc.nodes.column_results(inner).multicol_rows.len(), 3);
 }
 
 #[test]
@@ -3811,7 +3811,7 @@ fn paragraph_rows_the_fragment_budget_cannot_hold_report_exhaustion() {
         let (doc, inner, result) = nested_paragraph_with_limit(3, 0.0, "", 25, limit);
         match result {
             Ok(()) => assert_eq!(
-                doc.nodes[inner].multicol_rows.len(),
+                doc.nodes.column_results(inner).multicol_rows.len(),
                 3,
                 "limit {limit} dropped the rows"
             ),
@@ -3828,7 +3828,7 @@ fn a_nested_multicol_without_room_or_lines_for_paragraph_rows_does_not_continue(
     // content in a 100px column.
     let (doc, inner, ranges) =
         nested_paragraph_rows(2, "padding:60px 0;box-decoration-break:clone", 25);
-    assert!(doc.nodes[inner].multicol_rows.is_empty());
+    assert!(doc.nodes.column_results(inner).multicol_rows.is_empty());
     assert!(
         ranges
             .iter()
@@ -3839,7 +3839,7 @@ fn a_nested_multicol_without_room_or_lines_for_paragraph_rows_does_not_continue(
     // empty block has no paragraph to fill rows with.
     let (mut doc, inner, _) = styled_nested_paragraph_document(2, 0.0, "", "margin-top:150px", 0);
     layout_nested_flex_float_fixture(&mut doc);
-    assert!(doc.nodes[inner].multicol_rows.is_empty());
+    assert!(doc.nodes.column_results(inner).multicol_rows.is_empty());
 }
 
 #[test]
@@ -3851,7 +3851,9 @@ fn a_nested_multicol_that_cannot_afford_its_rows_here_may_start_in_the_next_colu
     let rows: Vec<Option<usize>> = (1..40)
         .map(|limit| {
             let (doc, inner, result) = nested_paragraph_with_limit(3, 60.0, "", 25, limit);
-            result.ok().map(|()| doc.nodes[inner].multicol_rows.len())
+            result
+                .ok()
+                .map(|()| doc.nodes.column_results(inner).multicol_rows.len())
         })
         .collect();
     assert!(rows.contains(&None), "some budget is too small");
@@ -3871,7 +3873,9 @@ fn a_nested_multicol_that_fits_the_next_column_whole_moves_there_when_its_rows_d
     let rows: Vec<Option<usize>> = (1..16)
         .map(|limit| {
             let (doc, inner, result) = nested_paragraph_with_limit(3, 60.0, "", 8, limit);
-            result.ok().map(|()| doc.nodes[inner].multicol_rows.len())
+            result
+                .ok()
+                .map(|()| doc.nodes.column_results(inner).multicol_rows.len())
         })
         .collect();
     let first_ok = rows
@@ -3894,7 +3898,7 @@ fn paragraph_rows_planning_stops_at_the_fragment_budget() {
         result,
         Err(LayoutError::FragmentLimitExceeded { .. })
     ));
-    assert!(doc.nodes[inner].multicol_rows.is_empty());
+    assert!(doc.nodes.column_results(inner).multicol_rows.is_empty());
 
     // So are the fragments of a single row: ten inner columns cut the lines of
     // the first row into ten fragments, more than the budget has records for
@@ -3905,13 +3909,13 @@ fn paragraph_rows_planning_stops_at_the_fragment_budget() {
         result,
         Err(LayoutError::FragmentLimitExceeded { .. })
     ));
-    assert!(doc.nodes[inner].multicol_rows.is_empty());
+    assert!(doc.nodes.column_results(inner).multicol_rows.is_empty());
 }
 
 #[test]
 fn the_rows_of_a_cloned_nested_multicol_start_their_column_rules_below_the_padding() {
     let (doc, inner, ..) = continued_nested_multicol("box-decoration-break:clone");
-    let rows = &doc.nodes[inner].multicol_rows;
+    let rows = &doc.nodes.column_results(inner).multicol_rows;
     assert_eq!(
         rows.iter()
             .map(|row| (row.context.origin_y, row.height))
@@ -3922,7 +3926,9 @@ fn the_rows_of_a_cloned_nested_multicol_start_their_column_rules_below_the_paddi
     assert!(rows.iter().all(|row| row.slice.is_none()));
 
     let (doc, inner, ..) = continued_nested_multicol("");
-    let slices: Vec<_> = doc.nodes[inner]
+    let slices: Vec<_> = doc
+        .nodes
+        .column_results(inner)
         .multicol_rows
         .iter()
         .map(|row| row.slice)
@@ -3936,9 +3942,9 @@ fn a_cloned_nested_multicol_whose_padding_leaves_a_row_no_room_is_not_continued_
     // no room for content. A box that slices gives up only its first row's
     // padding, and continues in three.
     let (doc, inner, ..) = continued_nested_multicol("padding:150px 0;box-decoration-break:clone");
-    assert!(doc.nodes[inner].multicol_rows.is_empty());
+    assert!(doc.nodes.column_results(inner).multicol_rows.is_empty());
     let (doc, inner, ..) = continued_nested_multicol("padding:150px 0");
-    assert_eq!(doc.nodes[inner].multicol_rows.len(), 3);
+    assert_eq!(doc.nodes.column_results(inner).multicol_rows.len(), 3);
 }
 
 #[test]
@@ -3983,7 +3989,7 @@ fn a_nested_multicol_moves_to_the_next_outer_column_rather_than_cutting_a_box() 
     doc.append_element(Some(inner), "div", Some("display:block;height:100px"));
     layout_nested_flex_float_fixture(&mut doc);
     assert_eq!(doc.nodes[inner].layout.location, Point { x: 100.0, y: 0.0 });
-    assert!(doc.nodes[inner].multicol_rows.is_empty());
+    assert!(doc.nodes.column_results(inner).multicol_rows.is_empty());
 
     // A break avoided before the container leaves cutting the box instead.
     doc.set_element_inline_style(
@@ -3992,7 +3998,7 @@ fn a_nested_multicol_moves_to_the_next_outer_column_rather_than_cutting_a_box() 
     );
     layout_nested_flex_float_fixture(&mut doc);
     assert_eq!(doc.nodes[inner].layout.location.x, 0.0);
-    assert_eq!(doc.nodes[inner].multicol_rows.len(), 2);
+    assert_eq!(doc.nodes.column_results(inner).multicol_rows.len(), 2);
 }
 
 #[test]
@@ -5234,11 +5240,11 @@ fn a_nested_multicol_whose_last_row_and_bottom_padding_overflow_the_outer_column
     doc.append_element(Some(inner), "div", Some("display:block;height:400px"));
     layout_nested_flex_float_fixture(&mut doc);
     // The last row fills the outer column, so its bottom padding has no room.
-    assert!(doc.nodes[inner].multicol_rows.is_empty());
+    assert!(doc.nodes.column_results(inner).multicol_rows.is_empty());
 
     doc.set_element_inline_style(inner, Some("display:block;columns:2;column-gap:0".into()));
     layout_nested_flex_float_fixture(&mut doc);
-    assert_eq!(doc.nodes[inner].multicol_rows.len(), 2);
+    assert_eq!(doc.nodes.column_results(inner).multicol_rows.len(), 2);
 }
 
 /// A multicol container whose children are each a containing block for the
@@ -6752,7 +6758,9 @@ fn the_groups_around_spanners_are_kept_for_the_rules_between_their_columns() {
     let (mut doc, container, _) =
         column_container("", &[Part::Lines(4), Part::Spanner(""), Part::Lines(4)]);
     lay_out_in_ahem(&mut doc, 180.0, 160.0);
-    let groups: Vec<_> = doc.nodes[container]
+    let groups: Vec<_> = doc
+        .nodes
+        .column_results(container)
         .multicol_groups
         .iter()
         .map(|group| {
@@ -6787,7 +6795,10 @@ fn a_paragraph_with_other_boxes_than_spanners_is_not_split_in_groups() {
         );
         lay_out_in_ahem(&mut doc, 180.0, 160.0);
         assert!(
-            doc.nodes[container].multicol_groups.is_empty(),
+            doc.nodes
+                .column_results(container)
+                .multicol_groups
+                .is_empty(),
             "groups with {css}"
         );
     }
@@ -7110,7 +7121,7 @@ fn a_block_that_avoids_breaks_inside_moves_whole_to_the_next_column() {
     assert_eq!(box_rect(&doc, boxes[0]), (60.0, 0.0, 40.0, 40.0));
     // The rules between the columns run beside the column that holds only
     // the block too.
-    let occupied: Vec<_> = doc.nodes[container].multicol_groups[0]
+    let occupied: Vec<_> = doc.nodes.column_results(container).multicol_groups[0]
         .occupied
         .iter()
         .copied()
@@ -7229,7 +7240,12 @@ fn a_paragraph_with_a_block_that_holds_a_float_is_not_split_in_groups() {
         Some("display:block;float:left;width:20px;height:20px"),
     );
     lay_out_in_ahem(&mut doc, 180.0, 160.0);
-    assert!(doc.nodes[container].multicol_groups.is_empty());
+    assert!(
+        doc.nodes
+            .column_results(container)
+            .multicol_groups
+            .is_empty()
+    );
 }
 
 #[test]
@@ -7257,7 +7273,7 @@ fn a_paragraph_in_the_columns_of_another_container_is_split_in_groups_too() {
     );
     doc.append_text(inner, "x");
     lay_out_in_ahem(&mut doc, 400.0, 160.0);
-    assert_eq!(doc.nodes[inner].multicol_groups.len(), 2);
+    assert_eq!(doc.nodes.column_results(inner).multicol_groups.len(), 2);
 }
 
 #[test]
@@ -7267,7 +7283,7 @@ fn a_container_with_a_height_is_split_in_groups_too() {
         &[Part::Lines(4), Part::Spanner(""), Part::Lines(4)],
     );
     lay_out_in_ahem(&mut doc, 180.0, 400.0);
-    assert_eq!(doc.nodes[container].multicol_groups.len(), 2);
+    assert_eq!(doc.nodes.column_results(container).multicol_groups.len(), 2);
 }
 
 /// A flex container that aligns its items by their baselines: a box of one
@@ -10432,7 +10448,7 @@ fn a_column_end_cuts_an_empty_block_among_the_lines_of_a_paragraph() {
     );
     lay_out_in_ahem(&mut doc, 180.0, 160.0);
     assert_eq!(pieces_of(&doc, boxes[0]).len(), 2);
-    let occupied: Vec<_> = doc.nodes[container].multicol_groups[0]
+    let occupied: Vec<_> = doc.nodes.column_results(container).multicol_groups[0]
         .occupied
         .iter()
         .copied()

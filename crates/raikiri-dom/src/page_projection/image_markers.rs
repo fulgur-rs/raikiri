@@ -68,7 +68,7 @@ pub(crate) fn image_offset_y(
         let top = line.baseline - height;
         // An oversized outside marker stays above the column flow's
         // text, but not above the item's content-box start.
-        if document.nodes[owner].multicol.is_some() {
+        if document.nodes[owner].is_multicol_container() {
             let layout = document.nodes[owner].layout;
             top.max(layout.border.top + layout.padding.top)
         } else {

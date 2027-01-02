@@ -521,7 +521,7 @@ impl Document {
         // inside one cannot resume from a single page start.
         let in_columns = self
             .ancestors(target)
-            .any(|id| self.nodes[id].multicol.is_some());
+            .any(|id| self.nodes[id].is_multicol_container());
         // Generated `::after` text of a box that began on an earlier page and
         // ends in the flow before the token is content of the page that no
         // token names: a relayout from the token would leave it out.

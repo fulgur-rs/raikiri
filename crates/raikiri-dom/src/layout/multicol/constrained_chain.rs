@@ -45,7 +45,7 @@ pub(super) fn supported(tree: &LayoutSession<'_>, parent: usize) -> Option<Vec<u
             || sets_break_in_columns(node.break_before)
             || sets_break_in_columns(node.break_after)
             || node.has_before_or_after_content
-            || node.multicol.is_some()
+            || node.is_multicol_container()
         {
             return None;
         }

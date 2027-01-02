@@ -113,7 +113,7 @@ pub(crate) fn record_out_of_flow_boxes_on_column_lines(
                 .get_or_insert_with(|| {
                     let container = tree
                         .inclusive_ancestors(paragraph)
-                        .find(|&id| tree.nodes[id].multicol.is_some())?;
+                        .find(|&id| tree.nodes[id].is_multicol_container())?;
                     Some((container, Columns::of(tree, cascade, container)?))
                 })
                 .as_ref()
@@ -279,7 +279,7 @@ fn held_whole(tree: &Document, cascade: &CascadeResult, container: usize, node: 
     tree.inclusive_ancestors(node)
         .skip(1)
         .take_while(|&id| id != container)
-        .any(|id| tree.nodes[id].multicol.is_some() || is_monolithic(tree, cascade, id))
+        .any(|id| tree.nodes[id].is_multicol_container() || is_monolithic(tree, cascade, id))
 }
 
 /// How far a box of `layout` reaches below its top, with the descendants
@@ -366,8 +366,9 @@ impl Columns {
     /// from the row the strategy kept, whose height counts the positioned
     /// boxes in them.
     fn of(tree: &Document, cascade: &CascadeResult, container: usize) -> Option<Self> {
-        let style = tree.nodes[container]
-            .multicol
+        let style = tree
+            .nodes
+            .multicol_style(container)
             .filter(|style| style.horizontal)?;
         let records = &tree.fragment_tree;
         let mut live = records
@@ -382,7 +383,7 @@ impl Columns {
         // in one row of the container's own boxes.
         let balanced = style.column_fill != ColumnFillValue::Auto;
         if balanced
-            && (tree.nodes[container].multicol_groups.len() != 1
+            && (tree.nodes.column_results(container).multicol_groups.len() != 1
                 || tree.nodes[container].ifc.is_some()
                 || flow_children(tree, container)
                     .into_iter()
@@ -393,7 +394,7 @@ impl Columns {
         // The rows that the strategy kept, each in the container's border
         // box, with the block size its columns had to fill. Layouts with a
         // spanner always keep them.
-        if let Some(row) = tree.nodes[container].multicol_groups.last() {
+        if let Some(row) = tree.nodes.column_results(container).multicol_groups.last() {
             let height = row.context.available_height.unwrap_or(row.height);
             return (height > 0.0).then_some(Self {
                 context: row.context,

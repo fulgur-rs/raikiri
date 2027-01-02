@@ -136,7 +136,8 @@ fn relative_insets_with_box_tree(
         if let Some(area) = grid_area {
             return Some(area.width);
         }
-        let block = document.ifc_layout_node(block?.key)?;
+        let key = block?.key;
+        let block = document.ifc_layout_node(key)?;
         if vertical() {
             // The width layout found definite for the paragraph, else the one
             // it found definite for a box without lines.
@@ -148,7 +149,7 @@ fn relative_insets_with_box_tree(
         Some(if is_spanner_in(document, cascade, node_id) {
             block.layout.content_box_width()
         } else {
-            column_content_width(block)
+            column_content_width(document, key, block)
         })
     };
     let height = || {
@@ -371,10 +372,11 @@ pub(super) fn is_non_atomic_inline(
 
 /// The content-box width of `block`, or of one of its columns when it is a
 /// multi-column container.
-fn column_content_width(block: &Node) -> f32 {
+fn column_content_width(document: &Document, key: usize, block: &Node) -> f32 {
     let width = block.layout.content_box_width();
-    block
-        .multicol
+    document
+        .nodes
+        .multicol_style(key)
         .and_then(|style| FragmentationContext::resolve(width, None, style))
         .map_or(width, |context| context.column_width)
 }

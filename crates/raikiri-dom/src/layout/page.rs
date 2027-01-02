@@ -1008,8 +1008,8 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             state.grid_item_row_starts = Box::new([]);
             state.grid_item_rows = Box::new([]);
             state.grid_column_count = 0;
-            state.gap_layout = None;
         }
+        doc.nodes.clear_gap_layouts();
     } else if grid_details_stale {
         // A DOM mutation will invalidate layout caches in Taffy's normal path;
         // discard placement metadata until the next grid layout repopulates it.
@@ -1021,8 +1021,8 @@ pub(crate) fn refresh_order_modified_children(doc: &mut Document, cascade: &Casc
             state.grid_item_row_starts = Box::new([]);
             state.grid_item_rows = Box::new([]);
             state.grid_column_count = 0;
-            state.gap_layout = None;
         }
+        doc.nodes.clear_source_gap_layouts();
     }
 }
 
@@ -1830,7 +1830,7 @@ pub(crate) fn page_names_meet(
     let ignores_names = |id: usize| {
         is_item_of(boxes, id, DisplayValue::is_flex_or_grid_container)
             || document.ancestors(id).any(|ancestor| {
-                document.nodes[ancestor].multicol.is_some()
+                document.nodes[ancestor].is_multicol_container()
                     || floating_box_with_boxes(cascade, ancestor, boxes)
                     || matches!(
                         boxes.identity(ancestor).position(),
@@ -1910,7 +1910,7 @@ fn end_page_name<'name>(
         // Generated boxes after the children, a monolithic box, and a
         // multicol container, whose columns pass no page value up, end the
         // box on its own page.
-        if document.nodes[node_id].multicol.is_some()
+        if document.nodes[node_id].is_multicol_container()
             || crate::generated_content::is_in_flow_generated_text(
                 cascade,
                 node_id,
@@ -2125,7 +2125,7 @@ fn start_page_name<'name>(
             boxes,
             pagination_on_transposed_axes,
         ) || (matches!(ignored, IgnoredNames::MulticolContents)
-            && document.nodes[node_id].multicol.is_some())
+            && document.nodes[node_id].is_multicol_container())
         {
             return (true, used_page_name);
         }

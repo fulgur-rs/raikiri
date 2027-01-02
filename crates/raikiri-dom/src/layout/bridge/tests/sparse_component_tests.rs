@@ -91,7 +91,7 @@ fn width_of_an_ordinary_multicol_child_changes_breaks_and_positions() {
         },
         |doc, _, [_, child], auto| {
             let node = &doc.nodes[child];
-            assert!(node.multicol.is_none());
+            assert!(!node.is_multicol_container());
             assert_eq!(node.layout.size.width, if auto { 160.0 } else { 80.0 });
             let parts = node.ifc_multicol_fragments().unwrap();
             assert!(parts.iter().any(|p| p.fragmentainer == 1 && p.x > 0.0));

@@ -229,7 +229,7 @@ fn inline_size_in(container_css: &str, height: AvailableSpace) -> Option<f32> {
     doc.mark_in_document_flags();
     let cascade = crate::layout::test_support::cascaded(&doc);
     let mut session = crate::layout::context::LayoutSession::bridged(&mut doc, &cascade);
-    session.nodes[html].multicol = Some(two_columns());
+    session.nodes.set_multicol_style(html, Some(two_columns()));
     // A vertical block in the flow of a multicol container runs on
     // horizontal axes, as in a vertical multicol container.
     session.nodes[container].multicol_flow = true;
@@ -305,7 +305,7 @@ fn automatic_vertical_containing_block_measurement_restores_its_stack_entry() {
     let mut session = crate::layout::context::LayoutSession::bridged(&mut doc, &cascade);
     // Model the vertical block as a box in the flow of a multicol container,
     // which runs on horizontal axes, as in a vertical multicol container.
-    session.nodes[html].multicol = Some(two_columns());
+    session.nodes.set_multicol_style(html, Some(two_columns()));
     session.nodes[container].multicol_flow = true;
     assert_eq!(
         session.nodes[container].formatting_context,

@@ -563,7 +563,7 @@ fn a_new_node_reads_the_initial_box_state_without_holding_one() {
         assert_eq!(node.used_writing_mode, WritingMode::HorizontalTb);
         assert_eq!(node.layout, BoxLayout::with_order(0));
         assert!(node.ifc.is_none());
-        assert!(node.multicol_groups.is_empty());
+        assert!(!node.is_multicol_container());
         // Reading allocates nothing.
         assert!(!node.has_box_state());
     }
@@ -606,7 +606,7 @@ fn a_node_without_box_state_stays_small() {
     // shared between threads as the initial state is; the other layout-side
     // fields are behind one pointer.
     assert_eq!(std::mem::size_of::<Node>(), 264);
-    assert!(std::mem::size_of::<BoxState>() > 1000);
+    assert!(std::mem::size_of::<BoxState>() <= 944);
 }
 
 #[test]

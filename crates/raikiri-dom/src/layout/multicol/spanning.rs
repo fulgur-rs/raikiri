@@ -257,7 +257,7 @@ pub(super) fn clear_column_state(tree: &mut LayoutSession<'_>, root: usize) {
     while let Some(node_id) = pending.pop() {
         let node = &mut tree.nodes[node_id];
         node.cache.clear();
-        if node_id != root && node.multicol.is_some() {
+        if node_id != root && node.is_multicol_container() {
             continue;
         }
         if let Some(root) = node.ifc.as_mut() {
