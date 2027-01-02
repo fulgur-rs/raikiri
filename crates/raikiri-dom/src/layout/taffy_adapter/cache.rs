@@ -18,7 +18,7 @@ pub(super) const MAX_WIDTHS: usize = 128;
 pub(crate) struct LayoutCache {
     // Many boxes never store a result. Keep the allocation across clears
     // so repeated measurements of a table cell can reuse it.
-    cache: Option<Box<taffy::Cache>>,
+    cache: Option<Results>,
     // Taffy keeps one full final output; size entries reconstruct zero overflow.
     final_overflow_origin: OverflowOrigin,
     // Taffy's outputs have no flag for a box without a last baseline either.
@@ -27,6 +27,55 @@ pub(crate) struct LayoutCache {
     /// Whether the final layout it holds no longer stands for the boxes inside
     /// the box (see [`LayoutCache::forget_final_layout`]).
     final_layout_stale: bool,
+}
+
+// Keep the first store until another store needs the full library
+// cache. A width probe followed by a clear and a final layout can reuse
+// the same small allocation without ever needing multiple entries.
+#[derive(Debug, Clone)]
+enum Results {
+    Single(Box<Option<(LayoutInput, LayoutOutput)>>),
+    Full(Box<taffy::Cache>),
+}
+
+impl Results {
+    fn store(&mut self, input: LayoutInput, output: LayoutOutput) {
+        match self {
+            Self::Single(slot) if slot.is_none() => **slot = Some((input, output)),
+            Self::Single(slot) => {
+                let (first, result) = slot.take().unwrap();
+                let mut cache = Box::<taffy::Cache>::default();
+                cache.store(&first.into_taffy(), result.into_taffy());
+                cache.store(&input.into_taffy(), output.into_taffy());
+                *self = Self::Full(cache);
+            }
+            Self::Full(cache) => cache.store(&input.into_taffy(), output.into_taffy()),
+        }
+    }
+
+    fn get(&mut self, input: LayoutInput) -> Option<taffy::LayoutOutput> {
+        match self {
+            Self::Single(slot) => {
+                let (first, result) = slot.as_ref().as_ref()?;
+                // Replay through the library even for one entry. It decides
+                // whether the result can be stored and which keys match.
+                // A single measure is already marked recently used on store.
+                let mut cache = taffy::Cache::new();
+                cache.store(&(*first).into_taffy(), result.clone().into_taffy());
+                cache.get(&input.into_taffy())
+            }
+            Self::Full(cache) => cache.get(&input.into_taffy()),
+        }
+    }
+
+    fn clear(&mut self) {
+        match self {
+            Self::Single(slot) => **slot = None,
+            Self::Full(cache) => {
+                cache.clear();
+            }
+        }
+    }
 }
 
 impl LayoutCache {
@@ -48,17 +97,23 @@ impl LayoutCache {
         if self.final_layout_stale && input.run_mode == RunMode::PerformLayout {
             return None;
         }
-        self.cache
-            .as_mut()?
-            .get(&(*input).into_taffy())
-            .map(|cached| {
-                let mut output = LayoutOutput::from_taffy(cached);
-                if input.run_mode == RunMode::PerformLayout {
-                    output.overflow_origin = self.final_overflow_origin;
-                    output.baselines.no_last = self.final_no_last_baseline;
-                }
-                output
-            })
+        self.cache.as_mut()?.get(*input).map(|cached| {
+            let mut output = LayoutOutput::from_taffy(cached);
+            if input.run_mode == RunMode::PerformLayout {
+                output.overflow_origin = self.final_overflow_origin;
+                output.baselines.no_last = self.final_no_last_baseline;
+            }
+            output
+        })
+    }
+
+    // Table cells usually have just one result between clears. Other
+    // boxes often need several measurements on their first layout.
+    pub(crate) fn store_cell(&mut self, input: &LayoutInput, output: LayoutOutput) {
+        if self.cache.is_none() && input.run_mode != RunMode::PerformHiddenLayout {
+            self.cache = Some(Results::Single(Box::default()));
+        }
+        self.store(input, output);
     }
 
     /// Store the `output` computed for `input`.
@@ -73,8 +128,8 @@ impl LayoutCache {
             self.final_no_last_baseline = output.baselines.no_last;
         }
         self.cache
-            .get_or_insert_with(Box::default)
-            .store(&(*input).into_taffy(), output.into_taffy());
+            .get_or_insert_with(|| Results::Full(Box::default()))
+            .store(*input, output);
     }
 
     /// Stop answering a performed layout from the final layout held.

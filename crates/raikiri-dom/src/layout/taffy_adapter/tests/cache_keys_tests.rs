@@ -11,6 +11,7 @@ use super::*;
 /// The same operations on the wrapped cache and on the library's.
 struct Pair {
     own: LayoutCache,
+    cell: LayoutCache,
     taffy: taffy::Cache,
 }
 
@@ -18,12 +19,14 @@ impl Pair {
     fn new() -> Self {
         Self {
             own: LayoutCache::new(),
+            cell: LayoutCache::new(),
             taffy: taffy::Cache::new(),
         }
     }
 
     fn store(&mut self, input: &LayoutInput, output: &LayoutOutput) {
         self.own.store(input, output.clone());
+        self.cell.store_cell(input, output.clone());
         self.taffy
             .store(&(*input).into_taffy(), output.clone().into_taffy());
     }
@@ -35,11 +38,14 @@ impl Pair {
             .taffy
             .get(&(*input).into_taffy())
             .map(|output| bits_of(&LayoutOutput::from_taffy(output)));
+        let cell = self.cell.get(input).map(|output| bits_of(&output));
+        assert_eq!(cell, taffy, "{context}: cell lookup of {input:?}");
         assert_eq!(own, taffy, "{context}: lookup of {input:?}");
     }
 
     fn clear(&mut self) {
         self.own.clear();
+        self.cell.clear();
         self.taffy.clear();
     }
 }

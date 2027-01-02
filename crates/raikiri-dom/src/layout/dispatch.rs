@@ -1097,7 +1097,11 @@ impl LayoutSession<'_> {
             self.nodes[idx].cache.clear();
         }
         let inputs = self.cache_key_inputs(idx, inputs);
-        self.nodes[idx].cache.store(&inputs, layout_output);
+        if self.nodes[idx].display() == DisplayValue::TableCell {
+            self.nodes[idx].cache.store_cell(&inputs, layout_output);
+        } else {
+            self.nodes[idx].cache.store(&inputs, layout_output);
+        }
         self.layout_cache_context.mark_stored(key);
     }
 
