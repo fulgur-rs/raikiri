@@ -114,6 +114,32 @@ impl<T> BoxSparseTable<T> {
         }
     }
 
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut().flat_map(|entries| {
+            entries
+                .source
+                .iter_mut()
+                .map(|(_, value)| value)
+                .chain(
+                    entries
+                        .tables
+                        .iter_mut()
+                        .chain(&mut entries.cells)
+                        .flatten(),
+                )
+                .chain(&mut entries.icb)
+        })
+    }
+
+    pub(crate) fn clear_generated(&mut self) {
+        if let Some(entries) = self.0.as_mut() {
+            entries.tables.clear();
+            entries.cells.clear();
+            entries.icb = None;
+            self.release_if_empty();
+        }
+    }
+
     pub(crate) fn clear_sources(&mut self) {
         if let Some(entries) = self.0.as_mut() {
             entries.source.clear();

@@ -229,13 +229,6 @@ pub(crate) fn apply_computed_to_style_in_session(
     let old_calc_len = doc.document.box_style_data.calc_values.len();
     let result = apply_computed_to_style_in_session_inner(doc, cascade);
     if result.is_ok() {
-        let expected = doc
-            .nodes
-            .iter()
-            .filter(|node| node.kind() == NodeKind::Element)
-            .count()
-            + 8;
-        doc.document.layout_cache_context.configure_nodes(expected);
         doc.finish_style_bridge(old_calc_len);
     }
     result
