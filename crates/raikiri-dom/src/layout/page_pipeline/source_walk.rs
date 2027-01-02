@@ -257,6 +257,26 @@ struct SourceWalk<'a> {
     placement_overflow_clips: Vec<PlacementOverflowClipSource>,
 }
 
+// Most nodes emit at most one source. Try the node count only when it saves
+// at least a quarter of the next doubled capacity. Smaller savings can still
+// force an extra allocation for repeated boxes or inline pieces. If they
+// exceed the estimate, resume growth at the next power of two.
+fn push_source(
+    sources: &mut Vec<PageFragmentSource>,
+    node_count: usize,
+    source: PageFragmentSource,
+) {
+    let len = sources.len();
+    if len == sources.capacity() && len != 0 {
+        let mut next = (len + 1).next_power_of_two();
+        if node_count > len && node_count - len <= len / 2 {
+            next = node_count;
+        }
+        sources.reserve_exact(next - len);
+    }
+    sources.push(source);
+}
+
 impl<'a> SourceWalk<'a> {
     fn visit(
         &mut self,
@@ -572,7 +592,7 @@ impl<'a> SourceWalk<'a> {
                     ),
                     (placed.area.x, placed.area.y),
                 );
-                self.sources.push(line);
+                push_source(&mut self.sources, self.document.node_count(), line);
             }
         } else if let Some((origin, pieces, column_override)) =
             self.paragraphs.pieces_of(self.document, placed.id, node)
@@ -587,10 +607,10 @@ impl<'a> SourceWalk<'a> {
                 fragment.inline_lines_y = piece
                     .lines_y
                     .map(|(top, bottom)| (origin.1 + top, origin.1 + bottom));
-                self.sources.push(fragment);
+                push_source(&mut self.sources, self.document.node_count(), fragment);
             }
         } else {
-            self.sources.push(source);
+            push_source(&mut self.sources, self.document.node_count(), source);
         }
     }
 
