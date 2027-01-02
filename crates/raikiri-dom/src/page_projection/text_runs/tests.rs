@@ -1393,3 +1393,80 @@ fn inline_min_tracks_the_fragment_not_the_glyph_origin() {
         assert_eq!(link.advance, 20.0);
     }
 }
+
+fn placement(node: usize, fragmentainer: Option<usize>) -> ProjectedTextRoot {
+    ProjectedTextRoot {
+        node,
+        fragmentainer,
+        x: 0.0,
+        y: 0.0,
+        width: 10.0,
+        lines_along_x: false,
+        is_repeat: false,
+        fragment_clip: None,
+        overflow_chain: None,
+        painted_shift: 0.0,
+    }
+}
+
+#[test]
+fn distinct_roots_keep_only_the_first_column() {
+    let roots: Vec<_> = (0..1000)
+        .map(|id| placement(id, (id % 2 == 0).then_some(id)))
+        .collect();
+    let seen = root_placements(&roots);
+    assert_eq!(seen.len(), roots.len());
+    for r in roots {
+        assert!(matches!(seen[&r.node], Placements::Once(column) if column == r.fragmentainer));
+    }
+}
+
+#[test]
+fn repeated_roots_check_only_the_placed_column_ranges() {
+    let fixture = crate::layout::ifc::test_support::block_fixture_with_ahem(
+        "white-space:pre;line-height:10px",
+        |doc, root| {
+            doc.append_text(root, "a\nb\nc");
+        },
+    );
+    let (mut doc, cascade, root) = (fixture.doc, fixture.cascade, fixture.root);
+    crate::layout_single_page(&mut doc, &cascade, raikiri_traits::PageBox::A4).unwrap();
+    let overlaps = |doc: &Document, cols: &[Option<usize>]| {
+        let roots: Vec<_> = cols.iter().map(|&c| placement(root, c)).collect();
+        RunContext::new(doc, &roots, &[])
+            .overlapping
+            .contains(&root)
+    };
+    assert!(overlaps(&doc, &[Some(0), Some(1)]));
+    doc.nodes[root].ifc.as_mut().unwrap().multicol_fragments = Some(
+        [(0, 1, 3), (1, 0, 1), (2, 0, 2)]
+            .into_iter()
+            .map(
+                |(fragmentainer, line_start, line_end)| crate::node::MulticolTextFragment {
+                    fragmentainer,
+                    line_start,
+                    line_end,
+                    x: 0.0,
+                    y: 0.0,
+                },
+            )
+            .collect(),
+    );
+    assert!(!overlaps(&doc, &[Some(0), Some(1)]));
+    assert!(overlaps(&doc, &[Some(0), Some(2)]));
+    assert!(overlaps(&doc, &[Some(0), Some(0)]));
+    assert!(overlaps(&doc, &[Some(0), Some(1), Some(1)]));
+    assert!(overlaps(&doc, &[None, Some(0)]));
+}
+
+#[test]
+fn repeated_generated_roots_are_attributed_to_their_owner() {
+    let mut doc = Document::new();
+    let owner = doc.append_element(Some(0), "p", None::<&str>);
+    let id = crate::generated_content::generated_node_id(owner, PseudoElem::Before);
+    let roots = [placement(id, None), placement(id, None)];
+    assert_eq!(
+        RunContext::new(&doc, &roots, &[]).overlapping,
+        HashSet::from([owner])
+    );
+}
