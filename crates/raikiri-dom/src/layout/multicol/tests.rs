@@ -9092,8 +9092,9 @@ fn balanced_columns_are_as_tall_as_the_content_in_one_column_divided_among_them(
     // The height is the content in one column, with the margin below the last
     // paragraph, divided by the number of columns, or the least height that
     // holds the paragraphs when that is more. The margin below the last
-    // paragraph is not part of what has to fit, so [4, 4, 4] stays at 135px
-    // though the columns' content reaches 140px with it.
+    // paragraph is not part of what has to fit. With three four-line
+    // paragraphs, the height stays at 135px even though the content
+    // reaches 140px with that margin.
     for (lines, orphans, widows, height) in [
         (&[2, 2][..], 2, 2, 50.0),
         (&[3, 3], 1, 1, 70.0),

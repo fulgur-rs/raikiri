@@ -517,7 +517,7 @@ fn class_list_assignment_forwards_to_its_value() {
         &mut rt,
         "document.body.getAttribute('class') === 'undefined'",
     );
-    // The assignment goes through an ordinary [[Set]] on the list.
+    // Assigning to `classList` invokes the list's custom `value` setter.
     ok(
         &mut rt,
         "var seen; Object.defineProperty(list, 'value', { set(v) { seen = v; }, configurable: true }); \

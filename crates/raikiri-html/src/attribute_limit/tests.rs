@@ -294,8 +294,8 @@ fn the_tree_builder_rules_out_text_read_as_tags() {
     // A style in foreign content is no text element: its tag counts.
     let svg_style = format!("<svg><style><p {slashes}>");
     attribute_error(parse(svg_style.as_bytes(), &ParseOptions::new()));
-    // In foreign content, `<![CDATA[` holds text up to `]]>`; elsewhere it
-    // is a bogus comment up to `>`, and the tag after that counts.
+    // In foreign content, a CDATA section holds text up to `]]>`.
+    // Elsewhere the bogus comment ends at the first `>`, so the next tag counts.
     let cdata = |context: &str| format!("<{context}><![CDATA[ x > <p {slashes}]]><p id=ok>");
     let document = parse(cdata("svg").as_bytes(), &ParseOptions::new()).expect("parses");
     assert!(document.dom.preorder(document.dom.root_index()).any(|id| {
