@@ -3,7 +3,7 @@
 //! pagination, the paragraphs and list markers that own text, and the clips of
 //! boxes placed more than once.
 
-use super::column_projection::{ColumnProjection, InlineBounds, TextGroups};
+use super::column_projection::{ColumnProjection, InlineBounds, TextGroup};
 use super::{
     BoxRect, CascadeResult, DisplayValue, Document, IfcTextLines, LayoutError, NodeId, NodeKind,
     OverflowClipSource, PageFragmentInsets, PageFragmentSource, PaintInsets, PaintRect,
@@ -808,18 +808,13 @@ impl Paragraphs {
                 column.unwrap_or(0),
                 work,
             )?;
-            self.owner_roots.extend(
-                prepared
-                    .combined
-                    .owners
-                    .keys()
-                    .map(|&owner| (owner, root_id)),
-            );
+            self.owner_roots
+                .extend(prepared.combined.owners().map(|owner| (owner, root_id)));
             entry.insert(prepared);
         }
         let selected = column_data(&self.cache[&root_id], column, repeated, work)?;
         self.fragmented_inline_nodes
-            .extend(selected.data.fragmented.iter().copied());
+            .extend(selected.data.fragmented());
         self.selected.insert(
             root_id,
             ActiveColumn {
@@ -846,12 +841,8 @@ impl Paragraphs {
             .flatten()?;
         let origin = *self.origin.get(&root)?;
         let selected = &self.selected.get(&root)?.view;
-        let pieces = selected.data.bounds.get(&node_id);
-        Some((
-            origin,
-            pieces.map_or(&[], Vec::as_slice),
-            selected.column_override,
-        ))
+        let pieces = selected.data.pieces(node_id);
+        Some((origin, pieces, selected.column_override))
     }
 
     /// The area of an inline element of an inline-engine paragraph, from the
@@ -886,9 +877,9 @@ impl Paragraphs {
         }
         let root = *self.owner_roots.get(&node_id)?;
         if let Some(active) = self.selected.get_mut(&root)
-            && active.view.data.owners.contains_key(&node_id)
+            && active.view.data.groups(node_id).is_some()
         {
-            let visible = if active.view.data.owners.len() == 1 {
+            let visible = if active.view.data.has_one_owner() {
                 !std::mem::replace(&mut active.single_consumed, true)
             } else {
                 active.consumed.insert(node_id)
@@ -903,8 +894,8 @@ impl Paragraphs {
         let prepared = self.cache.get(&root)?;
         prepared
             .combined
-            .owners
-            .contains_key(&node_id)
+            .groups(node_id)
+            .is_some()
             .then(|| TextGroupsView {
                 data: Arc::clone(&prepared.combined),
                 owner: node_id,
@@ -1014,10 +1005,8 @@ struct TextGroupsView {
 }
 
 impl TextGroupsView {
-    fn groups(&self) -> Option<&TextGroups> {
-        self.visible
-            .then(|| self.data.owners.get(&self.owner))
-            .flatten()
+    fn groups(&self) -> Option<&[TextGroup]> {
+        self.visible.then(|| self.data.groups(self.owner)).flatten()
     }
 }
 

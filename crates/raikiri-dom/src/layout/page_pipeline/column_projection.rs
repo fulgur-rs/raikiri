@@ -94,7 +94,7 @@ fn generated_kind(node: usize) -> Option<(usize, crate::GeneratedKind)> {
 /// its rectangle from the root's content-box origin.
 pub(crate) type PreparedContentImage = (f32, f32, usize, crate::PositionedContentImage);
 
-pub(super) type TextGroups = Vec<(f32, usize, u32, IfcTextLines)>;
+pub(super) type TextGroup = (f32, usize, u32, IfcTextLines);
 
 pub(super) struct InlineBounds {
     pub(super) rect: BoxRect,
@@ -104,10 +104,110 @@ pub(super) struct InlineBounds {
 
 #[derive(Default)]
 pub(super) struct ColumnProjection {
-    pub(super) bounds: HashMap<usize, Vec<InlineBounds>>,
-    pub(super) fragmented: HashSet<usize>,
-    pub(super) owners: HashMap<usize, TextGroups>,
+    // A text owner can exist even if none of its lines were placed.
+    // Promotion moves the owner into the map and clears this slot.
+    single: Option<(usize, Option<TextGroup>)>,
+    full: Option<Box<FullColumnProjection>>,
     pub(super) record_count: usize,
+}
+
+#[derive(Default)]
+struct FullColumnProjection {
+    bounds: HashMap<usize, Vec<InlineBounds>>,
+    fragmented: HashSet<usize>,
+    owners: HashMap<usize, Groups>,
+}
+
+// Most owners have just one group even in a paragraph with many spans.
+#[derive(Default)]
+enum Groups {
+    #[default]
+    Empty,
+    One(TextGroup),
+    Many(Vec<TextGroup>),
+}
+
+impl Groups {
+    fn as_slice(&self) -> &[TextGroup] {
+        match self {
+            Self::Empty => &[],
+            Self::One(group) => std::slice::from_ref(group),
+            Self::Many(groups) => groups,
+        }
+    }
+
+    fn last_mut(&mut self) -> Option<&mut TextGroup> {
+        match self {
+            Self::Empty => None,
+            Self::One(group) => Some(group),
+            Self::Many(groups) => groups.last_mut(),
+        }
+    }
+
+    fn push(&mut self, group: TextGroup) {
+        *self = match std::mem::take(self) {
+            Self::Empty => Self::One(group),
+            Self::One(first) => Self::Many(vec![first, group]),
+            Self::Many(mut groups) => {
+                groups.push(group);
+                Self::Many(groups)
+            }
+        };
+    }
+}
+
+impl ColumnProjection {
+    fn full_mut(&mut self) -> &mut FullColumnProjection {
+        self.full.get_or_insert_with(|| {
+            let mut full = Box::<FullColumnProjection>::default();
+            if let Some((owner, group)) = self.single.take() {
+                full.owners
+                    .insert(owner, group.map_or(Groups::Empty, Groups::One));
+            }
+            full
+        })
+    }
+
+    fn register(&mut self, owner: usize) {
+        if self.full.is_none() && self.single.get_or_insert((owner, None)).0 == owner {
+            return;
+        }
+        self.full_mut().owners.entry(owner).or_default();
+    }
+
+    pub(super) fn owners(&self) -> impl Iterator<Item = usize> + '_ {
+        self.single
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(self.full.iter().flat_map(|f| f.owners.keys().copied()))
+    }
+
+    pub(super) fn has_one_owner(&self) -> bool {
+        self.single.is_some() || self.full.as_ref().is_some_and(|f| f.owners.len() == 1)
+    }
+
+    pub(super) fn groups(&self, id: usize) -> Option<&[TextGroup]> {
+        if let Some((owner, group)) = &self.single {
+            return (*owner == id).then_some(group.as_slice());
+        }
+        self.full.as_ref()?.owners.get(&id).map(Groups::as_slice)
+    }
+
+    pub(super) fn pieces(&self, id: usize) -> &[InlineBounds] {
+        self.full
+            .as_ref()
+            .and_then(|f| f.bounds.get(&id))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn fragmented(&self) -> impl Iterator<Item = usize> + '_ {
+        self.full.iter().flat_map(|f| f.fragmented.iter().copied())
+    }
+
+    #[cfg(test)]
+    pub(super) fn add_empty_bounds(&mut self, id: usize) {
+        self.full_mut().bounds.insert(id, Vec::new());
+    }
 }
 
 pub(crate) struct ParagraphProjection {
@@ -143,6 +243,7 @@ struct ParagraphProjectionBuilder {
 
 fn add_bounds(data: &mut ColumnProjection, node: usize, piece: InlineBounds, split: bool) {
     data.record_count += 1;
+    let data = data.full_mut();
     let pieces = data.bounds.entry(node).or_default();
     if !pieces.is_empty() {
         data.fragmented.insert(node);
@@ -178,14 +279,8 @@ fn add_line(
     column: u32,
 ) {
     data.record_count += 1;
-    let groups = data.owners.entry(owner).or_default();
-    if let Some((previous_x, _, previous_column, previous)) = groups.last_mut()
-        && *previous_x == x
-        && *previous_column == column
-    {
-        previous.lines.push(line);
-    } else {
-        groups.push((
+    let make_group = || {
+        (
             x,
             source_index,
             column,
@@ -194,7 +289,31 @@ fn add_line(
                 width: owned.width,
                 lines: vec![line],
             },
-        ));
+        )
+    };
+    let append = |(previous_x, _, previous_column, previous): &mut TextGroup| {
+        if *previous_x == x && *previous_column == column {
+            previous.lines.push(line);
+            true
+        } else {
+            false
+        }
+    };
+    if data.full.is_none() {
+        let (id, group) = data.single.get_or_insert((owner, None));
+        if *id == owner {
+            if group.is_none() {
+                *group = Some(make_group());
+                return;
+            }
+            if group.as_mut().is_some_and(append) {
+                return;
+            }
+        }
+    }
+    let groups = data.full_mut().owners.entry(owner).or_default();
+    if !groups.last_mut().is_some_and(append) {
+        groups.push(make_group());
     }
 }
 
@@ -273,7 +392,7 @@ impl ParagraphProjectionBuilder {
                 work.charge(1)?;
             }
             self.combined.record_count += 1;
-            self.combined.owners.entry(owner).or_default();
+            self.combined.register(owner);
             for (index, raw) in owned.lines.iter().enumerate() {
                 work.check()?;
                 if lines.multicol {
@@ -428,7 +547,10 @@ pub(super) fn index_children(
 ) -> Result<HashMap<(usize, usize), Vec<usize>>, LayoutError> {
     let mut membership = HashMap::<usize, BTreeSet<usize>>::new();
     for (&column, data) in columns {
-        for &source in data.owners.keys().chain(data.bounds.keys()) {
+        for source in data
+            .owners()
+            .chain(data.full.iter().flat_map(|f| f.bounds.keys().copied()))
+        {
             for current in document
                 .inclusive_ancestors(source)
                 .take_while(|&current| current != root)
@@ -951,3 +1073,6 @@ impl ParagraphProjectionBuilder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
