@@ -335,6 +335,7 @@ fn apply_computed_to_style_in_session_inner(
     let initial = ComputedValues::initial();
     let unshown = bridge_flow_and_visibility(doc, cascade);
     let mut horizontal_columns = false;
+    let mut reserved_contents = false;
     let mut settled_styles = vec![Settled::default(); doc.nodes.len()];
     for (idx, slot) in settled_styles.iter_mut().enumerate() {
         if doc.nodes[idx].kind() == NodeKind::Text {
@@ -663,6 +664,26 @@ fn apply_computed_to_style_in_session_inner(
         // any handle to them is published.
         doc.document.box_style_data.calc_values.extend(calc_values);
         if is_contents {
+            // Contents recipes are published before the inline classification.
+            if !reserved_contents {
+                let count = doc
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, node)| {
+                        node.kind() != NodeKind::Text
+                            && (node.kind() != NodeKind::Element
+                                || cascade
+                                    .computed
+                                    .get(*i)
+                                    .is_some_and(|cv| cv.display != DisplayValue::Inline))
+                    })
+                    .count();
+                doc.document
+                    .box_style_data
+                    .reserve_sources(doc.document.nodes.len(), count);
+                reserved_contents = true;
+            }
             let key = doc.nodes.box_key(idx).expect("source node has a box key");
             let recipe = super::box_style_data::recipes::contents(
                 super::box_style_data::recipes::BoxFacts {

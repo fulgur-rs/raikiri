@@ -103,7 +103,7 @@ pub(crate) struct PreparedBox<'a> {
 // boxes need a lookup by their separate, potentially sparse keys.
 #[derive(Default)]
 struct PreparedBoxes<'a> {
-    source: SourceStyles<PreparedBox<'a>>,
+    source: SourceStyles<PreparedBox<'a>, (StyleMetadata, Option<usize>)>,
     generated: HashMap<BoxKey, PreparedBox<'a>>,
     // Adjacent cells and paragraphs often share their immutable inputs. Keep
     // one unmodified reduction across boxes, even when their borders differ.
@@ -185,15 +185,35 @@ impl<'a> StyleViews<'a> {
 
     // A validation covers exactly one immutable pair of values and bindings.
     // Keep borrowed and recipe-owned values in separate lifetime domains.
-    fn same_inputs(&self, a: &BoxStyleData, b: &BoxStyleData) -> bool {
+    fn same_inputs(
+        &self,
+        (ak, a): (BoxKey, &BoxStyleData),
+        (bk, b): (BoxKey, &BoxStyleData),
+    ) -> bool {
         Arc::ptr_eq(&a.prepared, &b.prepared)
-            && match (&a.base, &b.base) {
-                (LayoutBase::Source(x), LayoutBase::Source(y)) => {
-                    std::ptr::eq(&self.cascade.computed[*x], &self.cascade.computed[*y])
+            && match (ak, &a.base, bk, &b.base) {
+                (BoxKey::Source(x), LayoutBase::Source, BoxKey::Source(y), LayoutBase::Source) => {
+                    std::ptr::eq(&self.cascade.computed[x], &self.cascade.computed[y])
                 }
-                (LayoutBase::Synthetic(x), LayoutBase::Synthetic(y)) => Arc::ptr_eq(x, y),
+                (_, LayoutBase::Synthetic(x), _, LayoutBase::Synthetic(y)) => Arc::ptr_eq(x, y),
                 _ => false,
             }
+    }
+
+    fn bind(cascade: &'a CascadeResult, idx: usize, record: &BoxStyleData) -> PreparedStyle<'a> {
+        match &record.base {
+            LayoutBase::Source => PreparedStyle::from_data(
+                &cascade.computed[idx],
+                record.metadata,
+                record.prepared.clone(),
+            ),
+            LayoutBase::Synthetic(values) => PreparedStyle::from_shared_data(
+                values.clone(),
+                record.metadata,
+                record.prepared.clone(),
+            ),
+        }
+        .expect("foundation data is checked against the current computed values")
     }
 
     fn prepare(&mut self, doc: &mut Document, scoped: &ScopedOverrides) {
@@ -201,12 +221,13 @@ impl<'a> StyleViews<'a> {
         doc.layout_cache_context.publish_metadata();
         doc.box_style_data.invalidate_metadata();
         self.prepared_stamp = None;
-        self.prepare_foundations(doc);
+        let non_text = self.prepare_foundations(doc);
         self.boxes.clear();
         self.boxes
             .source
             .reserve(doc.nodes.len(), doc.box_style_data.private_sources());
         // Text recipes often alternate with elements sharing a computed style.
+        let mut reserved_fallback = false;
         let mut last_source = None::<(&BoxStyleData, usize)>;
         let mut last_recipe = None::<(&BoxStyleData, usize)>;
         for idx in doc.nodes.layout_keys() {
@@ -215,47 +236,44 @@ impl<'a> StyleViews<'a> {
                 .box_style_data
                 .get(key)
                 .expect("box foundation is prepared");
-            if doc.box_style_data.shared_text(key)
-                && let LayoutBase::Synthetic(values) = &record.base
-            {
-                self.boxes
-                    .source
-                    .share(idx, record.metadata, || PreparedBox {
-                        prepared: PreparedStyle::from_shared_data(
-                            values.clone(),
-                            record.metadata,
-                            record.prepared.clone(),
-                        )
-                        .expect("neutral text has empty bindings"),
-                        context: ViewContext::default(),
-                        physical: OnceCell::new(),
-                    });
-                continue;
+            if doc.box_style_data.shared_source(key) {
+                // The cascade is borrowed for the entire preparation. Its addresses
+                // distinguish character styles with identical layout metadata.
+                // Bound the linear search for documents with many distinct styles.
+                let identity = match record.base {
+                    LayoutBase::Synthetic(_) => None,
+                    LayoutBase::Source => {
+                        Some(std::ptr::from_ref(&self.cascade.computed[idx]).addr())
+                    }
+                };
+                const SHARING_LIMIT: usize = 16;
+                if identity.is_none() || self.boxes.source.shared_count() < SHARING_LIMIT {
+                    self.boxes
+                        .source
+                        .share(idx, (record.metadata, identity), || PreparedBox {
+                            prepared: Self::bind(self.cascade, idx, record),
+                            context: ViewContext::default(),
+                            physical: OnceCell::new(),
+                        });
+                    continue;
+                }
+                if !reserved_fallback {
+                    self.boxes.source.reserve(doc.nodes.len(), non_text);
+                    reserved_fallback = true;
+                }
             }
             let last = match record.base {
-                LayoutBase::Source(_) => &mut last_source,
+                LayoutBase::Source => &mut last_source,
                 LayoutBase::Synthetic(_) => &mut last_recipe,
             };
             let prepared = if let Some((previous, index)) = *last
-                && self.same_inputs(previous, record)
+                && self.same_inputs((BoxKey::Source(index), previous), (key, record))
             {
                 let mut prepared = self.boxes.source.get(index).unwrap().prepared.clone();
                 prepared.set_metadata(record.metadata);
                 prepared
             } else {
-                match &record.base {
-                    LayoutBase::Source(source) => PreparedStyle::from_data(
-                        &self.cascade.computed[*source],
-                        record.metadata,
-                        record.prepared.clone(),
-                    ),
-                    LayoutBase::Synthetic(values) => PreparedStyle::from_shared_data(
-                        values.clone(),
-                        record.metadata,
-                        record.prepared.clone(),
-                    ),
-                }
-                .expect("foundation data is checked against the current computed values")
+                Self::bind(self.cascade, idx, record)
             };
             let entry = PreparedBox {
                 prepared,
@@ -278,12 +296,20 @@ impl<'a> StyleViews<'a> {
         self.prepared_publication = Some(doc.layout_cache_context.publication_epoch());
     }
 
-    fn prepare_foundations(&mut self, doc: &mut Document) {
-        // Explicit preparation can also run without a preceding bridge.
-        doc.box_style_data.reserve_sources(&doc.nodes);
+    fn prepare_foundations(&mut self, doc: &mut Document) -> usize {
         // Every live box needs a foundation even when Taffy never queries its view.
         // The range iterator owns indices; source values stay externally borrowed.
         let inline_boxes = metadata::inline_boxes(doc, self.cascade);
+        let mut non_text = 0;
+        let mut private = 0;
+        for (node, inline) in doc.nodes.iter().zip(&inline_boxes) {
+            if node.kind() != NodeKind::Text {
+                non_text += 1;
+                private += usize::from(!inline);
+            }
+        }
+        doc.box_style_data.reserve_sources(doc.nodes.len(), private);
+        let mut counted_calcs = false;
         let mut last_empty: Option<&ComputedValues> = None;
         let mut last_recipe = None;
         for idx in doc.nodes.layout_keys() {
@@ -298,7 +324,7 @@ impl<'a> StyleViews<'a> {
                 && record.recipe.is_some()
                 && let Some(recipe) = recipes::refresh(doc, self.cascade, key, idx, record)
             {
-                if doc.box_style_data.shared_text(key) {
+                if doc.box_style_data.shared_source(key) {
                     doc.box_style_data.publish_neutral(idx, &doc.nodes[idx]);
                 } else {
                     doc.box_style_data.refresh_recipe(key, recipe);
@@ -312,8 +338,8 @@ impl<'a> StyleViews<'a> {
                         record.recipe.is_some(),
                         "synthetic bases carry an explicit recipe origin"
                     );
-                    if let LayoutBase::Source(source) = &record.base {
-                        let source = *source;
+                    if let LayoutBase::Source = &record.base {
+                        let source = idx;
                         let metadata = metadata::prepare_metadata(
                             doc,
                             self.cascade,
@@ -326,7 +352,14 @@ impl<'a> StyleViews<'a> {
                             record.prepared.clone(),
                         )
                         .is_ok();
-                        if valid {
+                        if valid
+                            && doc.box_style_data.shared_source(key)
+                            && metadata
+                                .flags
+                                .contains(raikiri_layout_style::StyleFlags::INLINE_BOX)
+                        {
+                            doc.box_style_data.share_inline(idx, metadata);
+                        } else if valid {
                             doc.box_style_data.get_mut(key).unwrap().metadata = metadata;
                         } else {
                             let prepared = self.prepare_data(doc, &self.cascade.computed[source]);
@@ -336,7 +369,7 @@ impl<'a> StyleViews<'a> {
                             doc.box_style_data.insert(
                                 key,
                                 BoxStyleData {
-                                    base: LayoutBase::Source(source),
+                                    base: LayoutBase::Source,
                                     recipe: None,
                                     metadata,
                                     pass,
@@ -347,8 +380,8 @@ impl<'a> StyleViews<'a> {
                         }
                     } else if let LayoutBase::Synthetic(values) = &record.base
                         && !last_recipe
-                            .and_then(|old| doc.box_style_data.get(old))
-                            .is_some_and(|old| self.same_inputs(old, record))
+                            .and_then(|old| doc.box_style_data.get(old).map(|data| (old, data)))
+                            .is_some_and(|old| self.same_inputs(old, (key, record)))
                         && PreparedStyle::from_shared_data(
                             values.clone(),
                             record.metadata,
@@ -408,17 +441,46 @@ impl<'a> StyleViews<'a> {
                         }
                         data
                     };
-                    doc.box_style_data.insert(
-                        key,
-                        BoxStyleData {
-                            base: LayoutBase::Source(source),
-                            recipe: None,
-                            metadata,
-                            pass: Vec::new(),
-                            prepared,
-                            stamp: doc.box_style_data.stamp(),
-                        },
-                    );
+                    if metadata
+                        .flags
+                        .contains(raikiri_layout_style::StyleFlags::INLINE_BOX)
+                        && prepared.owners().len() == 0
+                    {
+                        doc.box_style_data.share_inline(idx, metadata);
+                    } else {
+                        // Count exceptional bindings only if we actually encounter one.
+                        if inline_boxes[idx] && !counted_calcs {
+                            let empty = recipes::empty_prepared_data();
+                            let calcs = inline_boxes
+                                .iter()
+                                .enumerate()
+                                .skip(idx)
+                                .filter(|&(i, inline)| {
+                                    *inline
+                                        && PreparedStyle::from_data(
+                                            &self.cascade.computed[i],
+                                            StyleMetadata::default(),
+                                            empty.clone(),
+                                        )
+                                        .is_err()
+                                })
+                                .count();
+                            doc.box_style_data
+                                .reserve_sources(doc.nodes.len(), private + calcs);
+                            counted_calcs = true;
+                        }
+                        doc.box_style_data.insert(
+                            key,
+                            BoxStyleData {
+                                base: LayoutBase::Source,
+                                recipe: None,
+                                metadata,
+                                pass: Vec::new(),
+                                prepared,
+                                stamp: doc.box_style_data.stamp(),
+                            },
+                        );
+                    }
                 }
             }
             if let Some(pending) = doc.box_style_data.pending.remove(key) {
@@ -431,13 +493,14 @@ impl<'a> StyleViews<'a> {
         }
         // Recipe creation may advance epochs while filling neutral source holes.
         let stamp = doc.box_style_data.stamp();
-        doc.box_style_data.stamp_text(stamp);
+        doc.box_style_data.stamp_shared(stamp);
         for idx in doc.nodes.layout_keys() {
             let key = doc.nodes.box_key(idx).unwrap();
-            if !doc.box_style_data.shared_text(key) {
+            if !doc.box_style_data.shared_source(key) {
                 doc.box_style_data.get_mut(key).unwrap().stamp = stamp;
             }
         }
+        non_text
     }
 
     fn prepare_data(&mut self, doc: &mut Document, values: &ComputedValues) -> Arc<PreparedData> {
@@ -589,10 +652,10 @@ impl LayoutSession<'_> {
     /// it is generated by one.
     pub(crate) fn source_computed(&self, idx: usize) -> Option<&raikiri_style::ComputedValues> {
         let key = self.nodes.box_key(idx)?;
-        let LayoutBase::Source(source) = self.box_style_data.get(key)?.base else {
+        let LayoutBase::Source = self.box_style_data.get(key)?.base else {
             return None;
         };
-        self.style_views.cascade().computed.get(source)
+        self.style_views.cascade().computed.get(idx)
     }
 
     /// The authored height keyword retained by a source box, unless a pass
@@ -613,10 +676,10 @@ impl LayoutSession<'_> {
         {
             return None;
         }
-        let LayoutBase::Source(source) = record.base else {
+        let LayoutBase::Source = record.base else {
             return None;
         };
-        self.style_views.cascade().computed[source].height_keyword
+        self.style_views.cascade().computed[idx].height_keyword
     }
 
     /// Reduce a physical view, retaining the result for later sizing passes.
@@ -663,10 +726,12 @@ impl LayoutSession<'_> {
         let recent = &self.style_views.boxes.recent;
         let mut style = if let Some(own) = prepared.physical.get() {
             (**own).clone()
-        } else if let Some((previous, style)) = &*recent.borrow()
-            && let Some(previous) = self.document.box_style_data.get(*previous)
+        } else if let Some((previous_key, style)) = &*recent.borrow()
+            && let Some(previous) = self.document.box_style_data.get(*previous_key)
             && previous.metadata == record.metadata
-            && self.style_views.same_inputs(previous, record)
+            && self
+                .style_views
+                .same_inputs((*previous_key, previous), (key, record))
         {
             style.clone()
         } else {
@@ -1638,7 +1703,7 @@ impl LayoutSession<'_> {
         self.document.box_style_data.begin_bridge();
         self.document
             .box_style_data
-            .reserve_sources(&self.document.nodes);
+            .reserve_sources(self.document.nodes.len(), 0);
         views.prepared_publication = None;
         views.prepared_stamp = None;
     }

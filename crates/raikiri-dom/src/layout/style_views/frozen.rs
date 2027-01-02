@@ -28,7 +28,7 @@ impl FrozenViewInput {
             .get(key)
             .expect("snapshot has a foundation");
         let values = match &record.base {
-            LayoutBase::Source(index) => Arc::new(views.cascade.computed[*index].clone()),
+            LayoutBase::Source => Arc::new(views.cascade.computed[idx].clone()),
             LayoutBase::Synthetic(values) => values.clone(),
         };
         let prepared =

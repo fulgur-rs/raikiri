@@ -45,8 +45,8 @@ impl Document {
     ) -> Option<FinishedStyle<'a>> {
         let record = self.box_style_data.get(self.nodes.box_key(idx)?)?;
         let prepared: Result<PreparedStyle<'a>, PrepareError> = match &record.base {
-            LayoutBase::Source(source) => PreparedStyle::from_data(
-                cascade.computed.get(*source)?,
+            LayoutBase::Source => PreparedStyle::from_data(
+                cascade.computed.get(idx)?,
                 record.metadata,
                 record.prepared.clone(),
             ),
