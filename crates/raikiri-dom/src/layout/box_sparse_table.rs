@@ -87,6 +87,37 @@ fn take_generated<T>(values: &mut Vec<Option<T>>, index: usize) -> Option<T> {
 }
 
 impl<T> BoxSparseTable<T> {
+    pub(crate) fn get(&self, key: BoxKey) -> Option<&T> {
+        let entries = self.0.as_ref()?;
+        match key {
+            BoxKey::Source(index) => Some(&entries.source[entries.position(index)?].1),
+            BoxKey::AnonymousTable(index) => entries.tables.get(index)?.as_ref(),
+            BoxKey::AnonymousCell(index) => entries.cells.get(index)?.as_ref(),
+            BoxKey::InitialContainingBlock => entries.icb.as_ref(),
+        }
+    }
+
+    pub(crate) fn get_mut(&mut self, key: BoxKey) -> Option<&mut T> {
+        let entries = self.0.as_mut()?;
+        match key {
+            BoxKey::Source(index) => {
+                let pos = entries.position(index)?;
+                Some(&mut entries.source[pos].1)
+            }
+            BoxKey::AnonymousTable(index) => entries.tables.get_mut(index)?.as_mut(),
+            BoxKey::AnonymousCell(index) => entries.cells.get_mut(index)?.as_mut(),
+            BoxKey::InitialContainingBlock => entries.icb.as_mut(),
+        }
+    }
+
+    pub(crate) fn clear_sources(&mut self) {
+        if let Some(entries) = self.0.as_mut() {
+            entries.source.clear();
+            entries.pages.clear();
+            self.release_if_empty();
+        }
+    }
+
     pub(crate) fn get_or_insert_with(&mut self, key: BoxKey, make: impl FnOnce() -> T) -> &mut T {
         let entries = self.0.get_or_insert_with(|| {
             Box::new(Entries {

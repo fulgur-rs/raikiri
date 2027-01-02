@@ -348,7 +348,7 @@ fn content_overflow(
         // their block extent says nothing about how far down it reaches.
         if in_columns.is_none()
             && y < clip.end
-            && node.multicol.is_none()
+            && !node.is_multicol_container()
             && (document.context.pagination_on_transposed_axes
                 || !node
                     .ifc_writing_mode()
@@ -376,7 +376,7 @@ fn content_overflow(
         }
         let in_columns = if let Some(outside) = in_columns {
             Some(outside.descendants(document, node_id, computed))
-        } else if node.multicol.is_some() {
+        } else if node.is_multicol_container() {
             Some(ColumnContainingBlocks {
                 absolute_outside: true,
                 fixed_outside: true,
@@ -1141,7 +1141,7 @@ fn grows_with_paginated_content(
         && !node.is_display_none()
         && (ordinary_block || flex)
         && !assigned_height
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && !node.size_containment.height
         && (block_axis.height().is_auto() || definite_content_height(document, node_id).is_none())
 }
@@ -1786,30 +1786,8 @@ fn prepare_page_root(
     document.fragment_tree.clear();
     document.column_rules.clear();
     document.sticky_offsets.clear();
-    // Test the previous bridge, not the new cascade: the last container
-    // may have lost its columns, leaving groups and gaps to discard.
-    if std::mem::take(&mut document.may_have_column_results) {
-        for state in document
-            .nodes
-            .iter_mut()
-            .filter_map(crate::node::Node::written_state)
-        {
-            state.multicol_groups.clear();
-            state.multicol_rows.clear();
-            state.vertical_column_gaps.clear();
-            state.row_column_gaps = None;
-            state.column_row_gaps.clear();
-        }
-    }
-    #[cfg(test)]
-    assert!(document.nodes.iter().all(|node| {
-        node.multicol_groups.is_empty()
-            && node.multicol_rows.is_empty()
-            && node.vertical_column_gaps.is_empty()
-            && node.row_column_gaps.is_none()
-            && node.column_row_gaps.is_empty()
-    }));
-
+    // A style-only bridge may have removed the last container since layout.
+    document.nodes.clear_source_column_results();
     let (icb, available_space, content_width, content_height, body_id) = document
         .with_style_preparation_batch(|document| {
             // Step 1: bridge the computed values to the node fields and pass overrides.
@@ -3211,7 +3189,7 @@ fn forced_line_breaks(
                 // Generated content of a multicol container sits in its
                 // columns, where a page value breaks nothing.
                 .filter(|forced| {
-                    document.nodes[root].multicol.is_none()
+                    !document.nodes[root].is_multicol_container()
                         && page_break_is_forced(document, cascade, root, forced.value)
                 })
                 .filter_map(move |forced| {
@@ -4104,7 +4082,7 @@ fn clear_floats_at_forced_breaks<'name>(
                 break *name;
             }
             chain.push(id);
-            if (in_float_flow && document.nodes[id].multicol.is_some())
+            if (in_float_flow && document.nodes[id].is_multicol_container())
                 || crate::generated_content::is_in_flow_generated_text(
                     cascade,
                     id,
@@ -4162,7 +4140,7 @@ fn clear_floats_at_forced_breaks<'name>(
     // float's flow can break the page: pagination does not break inside a
     // monolithic box, and a multicol container takes it in its columns.
     let splits_at_page_names = |document: &Document, id: usize| {
-        document.nodes[id].multicol.is_none()
+        !document.nodes[id].is_multicol_container()
             && !is_monolithic_for_pagination_with_transposed_axes(
                 document,
                 cascade,
@@ -4291,7 +4269,7 @@ fn clear_floats_at_forced_breaks<'name>(
                     && splits_at_page_names(document, child)
                     && !document
                         .layout_ancestors(child)
-                        .any(|id| document.nodes[id].multicol.is_some())
+                        .any(|id| document.nodes[id].is_multicol_container())
                 {
                     float_flows.push((child, selected_page_name(cascade, child).or(inherited)));
                 }
@@ -4628,7 +4606,7 @@ pub(super) fn page_break_after_is_forced(
     if !super::is_spanner_in(document, cascade, node_id)
         || !document
             .layout_ancestors(node_id)
-            .any(|id| document.nodes[id].multicol.is_some())
+            .any(|id| document.nodes[id].is_multicol_container())
     {
         return true;
     }
@@ -4658,12 +4636,12 @@ pub(super) fn page_break_after_is_forced(
         match parent {
             Some(parent)
                 if cascade.computed[parent].display == DisplayValue::Contents
-                    || (document.nodes[parent].multicol.is_none()
+                    || (!document.nodes[parent].is_multicol_container()
                         && document.nodes[parent].display() != DisplayValue::Contents) =>
             {
                 current = parent
             }
-            _ => return parent.is_none_or(|parent| document.nodes[parent].multicol.is_some()),
+            _ => return parent.is_none_or(|parent| document.nodes[parent].is_multicol_container()),
         }
     }
 }
@@ -4695,9 +4673,9 @@ fn lays_out_in_columns(document: &Document, id: usize) -> bool {
         .inclusive_layout_ancestors(id)
         .find(|&id| {
             let node = &document.nodes[id];
-            node.multicol.is_some() || node.display() != DisplayValue::Contents
+            node.is_multicol_container() || node.display() != DisplayValue::Contents
         })
-        .is_some_and(|id| document.nodes[id].multicol.is_some())
+        .is_some_and(|id| document.nodes[id].is_multicol_container())
 }
 
 /// The first child of `parent`, after `after` when it is given, that the
@@ -4780,7 +4758,7 @@ pub(super) fn page_break_is_forced(
     let mut spanned = super::is_spanner_in(document, cascade, node_id);
     for id in document.layout_ancestors(node_id) {
         let node = &document.nodes[id];
-        if node.multicol.is_some() {
+        if node.is_multicol_container() {
             if !spanned {
                 return false;
             }
@@ -5077,7 +5055,7 @@ fn starts_with_forced_spanner(
     cascade: &CascadeResult,
     node_id: usize,
 ) -> bool {
-    document.nodes[node_id].multicol.is_some()
+    document.nodes[node_id].is_multicol_container()
         && !generated_on_side(cascade, node_id, true)
         && page_edge_child(document, cascade, node_id, true, 0)
             .ok()
@@ -5118,7 +5096,7 @@ pub(super) fn breaks_through_block_flow(
     matches!(
         document.nodes[id].display(),
         DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem
-    ) && document.nodes[id].multicol.is_none()
+    ) && !document.nodes[id].is_multicol_container()
         && !is_monolithic_for_pagination_with_transposed_axes(document, cascade, id, false)
 }
 
@@ -6223,8 +6201,8 @@ fn paginate_flow(
         .iter()
         .enumerate()
         .filter(|&(id, node)| {
-            !node.multicol_groups.is_empty()
-                || node.multicol.is_some()
+            !document.nodes.column_results(id).multicol_groups.is_empty()
+                || node.is_multicol_container()
                     && (document
                         .children_through_contents(id)
                         .iter()
@@ -7443,7 +7421,7 @@ fn stacks_boxes(
         && computed.flex_wrap == FlexWrapValue::NoWrap;
     (is_plain_block_box(document, node_id) || column_flex)
         && !node.is_ifc_root()
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
 }
 
 /// The in-flow boxes of the flow of the box `node_id`, in pagination order,
@@ -8347,7 +8325,7 @@ fn held_step(
     }
     // A flex container that lays its items out in rows holds the first
     // piece of their content, which no break goes through.
-    if node.multicol.is_none()
+    if !node.is_multicol_container()
         && !node.has_before_or_after_content
         && lays_out_in_flex_rows(document, cascade, current)
         && let Some(end) = first_piece_end(document, cascade, body_id, current, 0)
@@ -8356,7 +8334,7 @@ fn held_step(
     }
     // The generated content of a table sits in anonymous cells of its grid
     // (see `held_table_end`).
-    if node.multicol.is_some()
+    if node.is_multicol_container()
         || (node.has_before_or_after_content && !is_table)
         || !(is_table || is_plain_block_box(document, current))
     {
@@ -9963,8 +9941,9 @@ fn leading_holder_with(
 /// Whether the multicol container `id` lays its content out in one column
 /// of its whole width, which follows the page as block flow does.
 fn is_single_column(document: &Document, id: usize) -> bool {
-    document.nodes[id]
-        .multicol
+    document
+        .nodes
+        .multicol_style(id)
         .is_some_and(|style| style.count == Some(1) && style.width.is_none())
 }
 
@@ -11361,7 +11340,7 @@ fn margins_may_collapse_through(document: &Document, cascade: &CascadeResult, id
         DisplayValue::Block | DisplayValue::ListItem
     ) && visible(computed.overflow.x)
         && visible(computed.overflow.y)
-        && document.nodes[id].multicol.is_none()
+        && !document.nodes[id].is_multicol_container()
         && !document.nodes[id].roots_block_context()
         && !establishes_containment_context(computed)
         && !super::page::establishes_orthogonal_flow(document, cascade, id)
@@ -13503,7 +13482,7 @@ fn cell_line_after_block(
     // A cell that holds columns does not grow with its content (see
     // `growing_cell`).
     if document.nodes[root].display() != DisplayValue::TableCell
-        || document.nodes[root].multicol.is_some()
+        || document.nodes[root].is_multicol_container()
     {
         return None;
     }
@@ -13960,7 +13939,7 @@ fn first_piece_end(
     if depth > FIRST_PIECE_DEPTH
         || node.kind() != NodeKind::Element
         || (node.used_writing_mode.is_vertical() && !orthogonal_item)
-        || node.multicol.is_some()
+        || node.is_multicol_container()
         || (node.has_before_or_after_content && unplaced.is_none())
         || !matches!(
             node.position(),
@@ -14302,24 +14281,25 @@ fn lineless_piece(
     };
     // The page breaks before the relative offset moves the box.
     let top = normal_flow_y(document, cascade, body_id, child);
-    let piece = if root_in_flow && node.multicol.is_some() && document.nodes[child].is_ifc_root() {
-        // The walk does not read the lines that columns hold, so the first
-        // piece of a paragraph that starts them is its first `orphans` lines,
-        // which the first column holds below the edges, as far as it reaches.
-        // A forced break before the paragraph takes the page break there.
-        if forces_page_break(document, cascade, child, true) {
-            return None;
-        }
-        let lines = first_piece_end(document, cascade, body_id, child, depth + 1)?;
-        let column = layout.size.height - layout.border.bottom - layout.padding.bottom - top;
-        LinelessPiece {
-            end: lines.min(column),
-            has_edges: false,
-            monolithic: false,
-        }
-    } else {
-        lineless_piece(document, cascade, body_id, child, depth + 1)?
-    };
+    let piece =
+        if root_in_flow && node.is_multicol_container() && document.nodes[child].is_ifc_root() {
+            // The walk does not read the lines that columns hold, so the first
+            // piece of a paragraph that starts them is its first `orphans` lines,
+            // which the first column holds below the edges, as far as it reaches.
+            // A forced break before the paragraph takes the page break there.
+            if forces_page_break(document, cascade, child, true) {
+                return None;
+            }
+            let lines = first_piece_end(document, cascade, body_id, child, depth + 1)?;
+            let column = layout.size.height - layout.border.bottom - layout.padding.bottom - top;
+            LinelessPiece {
+                end: lines.min(column),
+                has_edges: false,
+                monolithic: false,
+            }
+        } else {
+            lineless_piece(document, cascade, body_id, child, depth + 1)?
+        };
     // A box that no break goes through and that runs out past the bottom of
     // a block whose height is held below its content is visible overflow of
     // that block there, which the page cuts rather than moving the block on
@@ -14340,7 +14320,7 @@ fn lineless_piece(
         has_edges: piece.has_edges
             || edges_above + cloned_below > 0.0
             || (top > 0.01
-                && node.multicol.is_none()
+                && !node.is_multicol_container()
                 && !margins_may_collapse_through(document, cascade, node_id)),
         monolithic: piece.monolithic,
     })
@@ -15651,7 +15631,7 @@ fn ends_with_block_child(document: &Document, node_id: usize) -> bool {
                 | DisplayValue::ListItem
                 | DisplayValue::TableCaption
         )
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && document
             .ifc_layout_node(node_id)
             .and_then(|node| node.ifc.as_ref())
@@ -15712,7 +15692,7 @@ fn content_bottom_edges(
     let edges = node.layout.padding.bottom + node.layout.border.bottom;
     (node.kind() == NodeKind::Element
         && !node.used_writing_mode.is_vertical()
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         // A set height keeps the place of a closing line in the block.
         && (if edges > 0.0 {
             node.is_ifc_root() || moves_later_siblings(document, node_id)
@@ -16054,7 +16034,7 @@ impl SplitEdgesEnd<'_, '_> {
             return edge > end - own + self.tolerance && edge < end - self.tolerance;
         }
         if node.is_ifc_root()
-            || node.multicol.is_some()
+            || node.is_multicol_container()
             || node.used_writing_mode.is_vertical()
             || !(height_follows_content(document, current)
                 || min_height_left_behind(document, current))
@@ -16349,7 +16329,7 @@ fn lone_box_with_floats(
         let node = &document.nodes[current];
         // Generated boxes are not among the children, and the columns of a
         // multicol container break on their own.
-        if node.multicol.is_some() || node.has_before_or_after_content {
+        if node.is_multicol_container() || node.has_before_or_after_content {
             return None;
         }
         // A box that avoids breaks inside moves whole, whatever it holds, but
@@ -17153,7 +17133,7 @@ fn container_can_be_judged(
                 == document.generated_row_cells(node_id).len()
     };
     is_plain_container_box(document, node_id)
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && (!node.has_before_or_after_content || generated_rows_only())
         && !is_floating_box_for_pagination(document, cascade, node_id)
         && !has_mandatory_break_inside(document, cascade, node_id)
@@ -17669,7 +17649,7 @@ fn breaks_only_around(
     let mut current = node_id;
     loop {
         let node = &document.nodes[current];
-        if node.multicol.is_some() {
+        if node.is_multicol_container() {
             return false;
         }
         if is_flex_grid_or_table_display(node.display()) {
@@ -22475,7 +22455,7 @@ fn lays_out_at_planned_top(
         )
         && cascade.computed[id].float == FloatValue::None
         && !node.used_writing_mode.is_vertical()
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
 }
 
 /// Whether the lines of the paragraph `block_id`, moved down with the box
@@ -24076,7 +24056,7 @@ fn placed_in_flow_or_floats_to_body(
                 if through_floats
                     && is_floating_box_for_pagination(document, cascade, child)
                     && document.nodes[parent].is_ifc_root()
-                    && document.nodes[parent].multicol.is_none()
+                    && !document.nodes[parent].is_multicol_container()
                     && matches!(
                         document.nodes[parent].display(),
                         DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem
@@ -24349,7 +24329,7 @@ fn moves_later_siblings(document: &Document, parent: usize) -> bool {
                 | DisplayValue::ListItem
                 | DisplayValue::InlineBlock
                 | DisplayValue::TableCaption
-        ) && document.nodes[parent].multicol.is_none()
+        ) && !document.nodes[parent].is_multicol_container()
             && document
                 .ifc_layout_node(parent)
                 .is_none_or(|node| node.ifc.is_none())
@@ -24472,7 +24452,7 @@ fn spans_box_columns(
     child: usize,
     parent: usize,
 ) -> bool {
-    document.nodes[parent].multicol.is_some()
+    document.nodes[parent].is_multicol_container()
         && document
             .ifc_layout_node(parent)
             .is_none_or(|node| node.ifc.is_none())
@@ -24629,7 +24609,7 @@ fn shift_columns_after_spanner(
         .iter()
         .copied()
         .collect();
-    let groups = &document.nodes[container].multicol_groups;
+    let groups = &document.nodes.column_results(container).multicol_groups;
     let first_group = groups
         .iter()
         .take_while(|group| group.run_start.is_some_and(|run| before.contains(&run)))
@@ -24646,7 +24626,9 @@ fn shift_columns_after_spanner(
                 .count()
         })
         .sum();
-    for group in document.nodes[container]
+    for group in document
+        .nodes
+        .column_results_mut(container)
         .multicol_groups
         .iter_mut()
         .skip(first_group)
@@ -25455,7 +25437,7 @@ fn holds_floats_in_preparation(
                     OverflowValue::Hidden | OverflowValue::Scroll | OverflowValue::Auto
                 )
             })
-        || document.nodes[node_id].multicol.is_some()
+        || document.nodes[node_id].is_multicol_container()
         || document.nodes[node_id].roots_block_context()
         || establishes_containment_context(computed)
         || is_flex_or_grid_item(document, node_id)
@@ -25478,7 +25460,7 @@ fn holds_floats_by_style(
         || matches!(computed.float, FloatValue::Left | FloatValue::Right)
         || document.nodes[node_id].layout_position() == Position::Absolute
         || scrolls_overflow(document, computed, node_id)
-        || document.nodes[node_id].multicol.is_some()
+        || document.nodes[node_id].is_multicol_container()
         || document.nodes[node_id].roots_block_context()
         || establishes_containment_context(computed)
 }
@@ -25690,7 +25672,7 @@ fn clips_at_bounded_height(
 /// grid whose items do not stack like blocks.
 fn puts_boxes_side_by_side(document: &super::context::LayoutSession<'_>, id: usize) -> bool {
     let formatting_context = document.nodes[id].formatting_context;
-    document.nodes[id].multicol.is_some()
+    document.nodes[id].is_multicol_container()
         || formatting_context == FormattingContext::Flex
         || formatting_context == FormattingContext::Grid && !grid_stacks_items(document, id)
 }
@@ -25715,7 +25697,7 @@ fn edges_break_container(
         if puts_boxes_side_by_side(document, id)
             && !spans_box_columns(document, document.style_views.cascade(), below, id)
         {
-            if document.nodes[id].multicol.is_some() || container.is_some() {
+            if document.nodes[id].is_multicol_container() || container.is_some() {
                 return None;
             }
             container = Some(id);
@@ -26571,7 +26553,7 @@ fn growing_cell(
     let cell = document.anonymous_cell_of(child).unwrap_or(parent);
     let node = document.ifc_layout_node(cell)?;
     (node.display() == DisplayValue::TableCell
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && (node.ifc.is_none()
             || document.nodes[child].in_ifc_subtree()
             || lines_hold_block(document, cell, child)))
@@ -26737,8 +26719,8 @@ fn forced_break_growth(
     // which moves down by the whole shift. The columns after a spanner sit
     // below it, floats and all, so a multicol container's content ends
     // that much lower too.
-    let spanned =
-        document.nodes[block].multicol.is_some() && super::is_spanner_in(document, cascade, child);
+    let spanned = document.nodes[block].is_multicol_container()
+        && super::is_spanner_in(document, cascade, child);
     if (!holds || spanned) && old > min + 0.001 && max.is_infinite() {
         return moved;
     }

@@ -4495,8 +4495,8 @@ fn multicol_height(tree: &LayoutSession<'_>, idx: usize, inputs: &LayoutInput) -
 /// that height as the length of its columns, and so a keyword maximum leaves
 /// the container at it.
 fn fills_columns_down_its_line(tree: &LayoutSession<'_>, idx: usize, inputs: &LayoutInput) -> bool {
-    tree.nodes[idx]
-        .multicol
+    tree.nodes
+        .multicol_style(idx)
         .is_some_and(|multicol| multicol.column_fill == ColumnFillValue::Auto)
         && is_flex_grid_item(tree, idx)
         && multicol_height(tree, idx, inputs).is_none()
@@ -4518,7 +4518,7 @@ fn multicol_column_extent(
     width: Bounds,
 ) -> Option<f32> {
     let idx = usize::from(node_id);
-    let multicol = tree.nodes[idx].multicol?;
+    let multicol = tree.nodes.multicol_style(idx)?;
     let stated = multicol_height(tree, idx, inputs);
     if multicol.column_fill == ColumnFillValue::Auto
         && let Some(stated) = stated
@@ -4538,8 +4538,9 @@ fn multicol_column_extent(
     use LengthProperty::*;
     let neutral = neutral_size_overrides(&[Height, MinHeight, MaxHeight]);
     let set_definite = |tree: &mut LayoutSession<'_>, definite: bool| {
-        if let Some(style) = tree.nodes[idx].multicol.as_mut() {
+        if let Some(mut style) = tree.nodes.multicol_style(idx) {
             style.height_definite = definite;
+            tree.nodes.set_multicol_style(idx, Some(style));
         }
     };
     set_definite(tree, false);

@@ -7700,7 +7700,7 @@ pub(crate) fn intrinsics_of_boxes(
                     // along them is its inline size, which the min-content
                     // and max-content constraints decide like the root's own
                     // lines.
-                    let along_root_lines = tree.nodes[b.node].multicol.is_some()
+                    let along_root_lines = tree.nodes[b.node].is_multicol_container()
                         && tree.nodes[b.node].ifc.is_some()
                         && tree.nodes[b.node].used_writing_mode.is_vertical();
                     let across = if along_root_lines {

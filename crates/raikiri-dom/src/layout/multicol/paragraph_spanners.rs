@@ -36,8 +36,8 @@ use crate::layout::protocol::CollapsibleMarginSet;
 /// columns, nor hold a float that the lines after it would flow around where
 /// it was first laid out.
 pub(crate) fn supports(tree: &LayoutSession<'_>, idx: usize, root: &IfcRoot) -> bool {
-    tree.nodes[idx]
-        .multicol
+    tree.nodes
+        .multicol_style(idx)
         .is_some_and(|style| style.horizontal)
         && root.generated_blocks.is_empty()
         && root.boxes.iter().any(|box_| box_.kind == IfcBoxKind::Block)
@@ -266,7 +266,7 @@ pub(crate) fn arrange(
     // The rules between the columns run along each group, not across the
     // spanners between them.
     if perform {
-        tree.nodes[owner].multicol_groups.clear();
+        tree.nodes.clear_column_groups(owner);
     }
     let mut y = 0.0;
     let mut pending = CollapsibleMarginSet::ZERO;
@@ -332,23 +332,26 @@ pub(crate) fn arrange(
             };
             blocks.clear();
             if perform {
-                tree.nodes[owner].multicol_groups.push(MulticolGroup {
-                    // Balanced columns are as tall as the group; those that
-                    // fill in turn reach the height the group has.
-                    context: FragmentationContext {
-                        origin_x: geometry.edges.0,
-                        origin_y: geometry.top_edge + y,
-                        available_height: group
-                            .available_height
-                            .filter(|_| group.column_fill == ColumnFillValue::Auto),
-                        ..group
-                    },
-                    height,
-                    occupied,
-                    slice: None,
-                    run_start: None,
-                    min_height: 0.0,
-                });
+                tree.nodes
+                    .column_results_mut(owner)
+                    .multicol_groups
+                    .push(MulticolGroup {
+                        // Balanced columns are as tall as the group; those that
+                        // fill in turn reach the height the group has.
+                        context: FragmentationContext {
+                            origin_x: geometry.edges.0,
+                            origin_y: geometry.top_edge + y,
+                            available_height: group
+                                .available_height
+                                .filter(|_| group.column_fill == ColumnFillValue::Auto),
+                            ..group
+                        },
+                        height,
+                        occupied,
+                        slice: None,
+                        run_start: None,
+                        min_height: 0.0,
+                    });
             }
             first_baseline = first_baseline.or(baseline);
             last_baseline = last.or(last_baseline);

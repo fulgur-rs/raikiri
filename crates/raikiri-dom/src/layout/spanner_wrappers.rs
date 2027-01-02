@@ -125,7 +125,10 @@ fn collect_wrappers(
         }
         if node.display() == DisplayValue::Contents {
             // It makes no box, so what lies above it holds the spanner.
-        } else if node.multicol.is_some_and(|style| style.horizontal)
+        } else if doc
+            .nodes
+            .multicol_style(id)
+            .is_some_and(|style| style.horizontal)
             && !node.used_writing_mode.is_vertical()
         {
             // The lines that the wrappers hold go in anonymous blocks of the
@@ -263,7 +266,7 @@ fn is_plain_wrapper(doc: &Document, cascade: &CascadeResult, id: usize) -> bool 
                 .pseudo
                 .contains_key(&(raikiri_style::StyleNodeId::new(id as u64), pseudo))
         })
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && !node.column_span_all
         && node.break_before == BreakBetween::Auto
         && node.break_after == BreakBetween::Auto

@@ -132,7 +132,7 @@ impl HeaderRepeats {
     ) -> Self {
         let mut result = Self::default();
         result.owners.resize(document.nodes.len(), None);
-        if document.nodes[body].multicol.is_some() {
+        if document.nodes[body].is_multicol_container() {
             return result;
         }
         // Projection copies every repeated box onto every continuation page
@@ -970,7 +970,7 @@ fn shares_growing_block_flow(document: &Document, cascade: &CascadeResult, id: u
     let node = &document.nodes[id];
     let values = &cascade.computed[id];
     !node.is_ifc_root()
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && !node.size_containment.height
         && !node.used_writing_mode.is_vertical()
         && !values.cssom_writing_mode.is_vertical()

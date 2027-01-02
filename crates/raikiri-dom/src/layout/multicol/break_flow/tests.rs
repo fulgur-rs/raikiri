@@ -260,7 +260,7 @@ fn inside_only_avoidance_keeps_the_existing_strategy() {
     );
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(160.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(160.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     assert!(!with_bridged_session(&mut doc, |session| supports(
         session, root, context
@@ -281,7 +281,7 @@ fn excessive_wrapper_depth_keeps_the_bounded_fallback() {
     apply_computed_to_style(&mut doc, &cascade).unwrap();
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     assert!(!with_bridged_session(&mut doc, |session| supports(
         session, root, context
@@ -300,9 +300,12 @@ fn decorated_and_positioned_boxes_keep_the_existing_geometry_strategy() {
         let (mut doc, cascade) = fixture(&markup);
         apply_computed_to_style(&mut doc, &cascade).unwrap();
         let root = id(&doc, "columns");
-        let context =
-            FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
-                .unwrap();
+        let context = FragmentationContext::resolve(
+            100.0,
+            Some(100.0),
+            doc.nodes.multicol_style(root).unwrap(),
+        )
+        .unwrap();
         assert!(
             !with_bridged_session(&mut doc, |session| supports(session, root, context)),
             "{decoration}"
@@ -320,7 +323,7 @@ fn an_inline_block_that_fits_a_column_stays_atomic() {
     );
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     layout(
         &mut doc,
@@ -370,9 +373,12 @@ fn geometry_inline_margins_keep_the_existing_unfragmented_geometry() {
         assert_eq!(target.size.width, width, "{css}");
         assert_eq!(target.location.x, x, "{css}");
         let root = id(&doc, "columns");
-        let context =
-            FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
-                .unwrap();
+        let context = FragmentationContext::resolve(
+            100.0,
+            Some(100.0),
+            doc.nodes.multicol_style(root).unwrap(),
+        )
+        .unwrap();
         assert!(
             !with_bridged_session(&mut doc, |session| supports(session, root, context)),
             "{css}"
@@ -409,9 +415,12 @@ fn geometry_wrapper_sizing_constraints_keep_the_existing_strategy() {
             differences.push((css, geometry(&doc), geometry(&reference)));
         }
         let root = id(&doc, "columns");
-        let context =
-            FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
-                .unwrap();
+        let context = FragmentationContext::resolve(
+            100.0,
+            Some(100.0),
+            doc.nodes.multicol_style(root).unwrap(),
+        )
+        .unwrap();
         assert!(
             !with_bridged_session(&mut doc, |session| supports(session, root, context)),
             "{css}"
@@ -457,7 +466,7 @@ fn prepared_flow() -> (Document, usize, FragmentationContext) {
     apply_computed_to_style(&mut doc, &cascade).unwrap();
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     (doc, root, context)
 }
@@ -487,7 +496,7 @@ fn fanout_flow(count: usize, atomic: bool) -> (Document, usize, FragmentationCon
     apply_computed_to_style(&mut doc, &cascade).unwrap();
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     (doc, root, context)
 }
@@ -565,7 +574,7 @@ fn security_atomic_measurement_work_is_shared_and_resets_on_clear() {
     let first = id(&doc, "columns");
     let second = id(&doc, "other-columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[first].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(first).unwrap())
             .unwrap();
     let size = Size {
         width: 100.0,
@@ -596,7 +605,7 @@ fn security_remaining_fragment_capacity_bounds_measurement_work() {
     let first = id(&doc, "first");
     let second = id(&doc, "second");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[first].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(first).unwrap())
             .unwrap();
     let size = Size {
         width: 100.0,
@@ -620,9 +629,12 @@ fn security_measurement_budget_charges_repeated_wrapper_visits_at_the_boundary()
         apply_computed_to_style(&mut doc, &cascade).unwrap();
         doc.fragment_tree.limit = limit;
         let root = id(&doc, "columns");
-        let context =
-            FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
-                .unwrap();
+        let context = FragmentationContext::resolve(
+            100.0,
+            Some(100.0),
+            doc.nodes.multicol_style(root).unwrap(),
+        )
+        .unwrap();
         layout(
             &mut doc,
             root,
@@ -654,7 +666,7 @@ fn security_measurement_counts_nested_out_of_flow_but_skips_unmeasured_roots() {
     doc.fragment_tree.limit = 64;
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     assert!(with_bridged_session(&mut doc, |session| supports(
         session, root, context
@@ -802,9 +814,12 @@ fn fragment_budget_exhaustion_stops_each_projection_stage() {
         );
         apply_computed_to_style(&mut doc, &cascade).unwrap();
         let root = id(&doc, "columns");
-        let context =
-            FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
-                .unwrap();
+        let context = FragmentationContext::resolve(
+            100.0,
+            Some(100.0),
+            doc.nodes.multicol_style(root).unwrap(),
+        )
+        .unwrap();
         doc.fragment_tree.limit = limit;
         layout(
             &mut doc,
@@ -823,9 +838,12 @@ fn fragment_budget_exhaustion_stops_each_projection_stage() {
         fixture("<div id='columns' style='columns:2;gap:0;width:100px;height:100px'></div>");
     apply_computed_to_style(&mut empty, &cascade).unwrap();
     let root = id(&empty, "columns");
-    let context =
-        FragmentationContext::resolve(100.0, Some(100.0), empty.nodes[root].multicol.unwrap())
-            .unwrap();
+    let context = FragmentationContext::resolve(
+        100.0,
+        Some(100.0),
+        empty.nodes.multicol_style(root).unwrap(),
+    )
+    .unwrap();
     empty.fragment_tree.limit = 0;
     layout(
         &mut empty,
@@ -904,7 +922,7 @@ fn review_nested_positioned_children_of_projected_wrappers_keep_the_previous_str
     apply_computed_to_style(&mut doc, &cascade).unwrap();
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     assert!(!with_bridged_session(&mut doc, |session| supports(
         session, root, context
@@ -927,7 +945,7 @@ fn review_interacting_floats_keep_the_existing_geometry_strategy() {
     apply_computed_to_style(&mut doc, &cascade).unwrap();
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     assert!(!with_bridged_session(&mut doc, |session| supports(
         session, root, context
@@ -955,7 +973,7 @@ fn review_auto_width_atomic_inline_box_preserves_its_measured_width() {
     );
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     doc.fragment_tree.clear();
     layout(
@@ -1214,7 +1232,7 @@ fn review_directly_projected_text_keeps_the_existing_strategy() {
     apply_computed_to_style(&mut doc, &cascade).unwrap();
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     assert!(!with_bridged_session(&mut doc, |session| supports(
         session, root, context
@@ -1265,9 +1283,12 @@ fn review_internal_flex_and_grid_breaks_keep_the_existing_strategy() {
         ));
         apply_computed_to_style(&mut doc, &cascade).unwrap();
         let root = id(&doc, "columns");
-        let context =
-            FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
-                .unwrap();
+        let context = FragmentationContext::resolve(
+            100.0,
+            Some(100.0),
+            doc.nodes.multicol_style(root).unwrap(),
+        )
+        .unwrap();
         assert!(!with_bridged_session(&mut doc, |session| supports(
             session, root, context
         )));
@@ -1302,9 +1323,12 @@ fn review_inline_formatting_contexts_keep_the_existing_strategy() {
         ));
         apply_computed_to_style(&mut doc, &cascade).unwrap();
         let root = id(&doc, "columns");
-        let context =
-            FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
-                .unwrap();
+        let context = FragmentationContext::resolve(
+            100.0,
+            Some(100.0),
+            doc.nodes.multicol_style(root).unwrap(),
+        )
+        .unwrap();
         assert!(!with_bridged_session(&mut doc, |session| supports(
             session, root, context
         )));
@@ -1392,9 +1416,12 @@ fn review_generated_content_provenance_is_refreshed_by_the_canonical_bridge() {
         apply_computed_to_style(&mut doc, &cascade).unwrap();
         assert_eq!(doc.nodes[wrapper].has_before_or_after_content, expected);
         let root = id(&doc, "columns");
-        let context =
-            FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
-                .unwrap();
+        let context = FragmentationContext::resolve(
+            100.0,
+            Some(100.0),
+            doc.nodes.multicol_style(root).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             with_bridged_session(&mut doc, |session| supports(session, root, context)),
             !expected
@@ -1426,7 +1453,7 @@ fn review_atomic_internal_float_text_keeps_its_measured_subtree() {
     );
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     assert!(with_bridged_session(&mut doc, |session| supports(
         session, root, context
@@ -1514,7 +1541,7 @@ fn flow_supported(markup: &str) -> bool {
     apply_computed_to_style(&mut doc, &cascade).unwrap();
     let root = id(&doc, "columns");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     with_bridged_session(&mut doc, |session| supports(session, root, context))
 }
@@ -1781,7 +1808,7 @@ fn security_fragment_budget_stops_inside_a_grid_row() {
     let first = id(&doc, "item-0");
     let last = id(&doc, "item-7");
     let context =
-        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes[root].multicol.unwrap())
+        FragmentationContext::resolve(100.0, Some(100.0), doc.nodes.multicol_style(root).unwrap())
             .unwrap();
     let filler = fragment(
         root,

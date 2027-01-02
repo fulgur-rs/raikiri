@@ -563,7 +563,7 @@ fn a_new_node_reads_the_initial_box_state_without_holding_one() {
         assert_eq!(node.used_writing_mode, WritingMode::HorizontalTb);
         assert_eq!(node.layout, BoxLayout::with_order(0));
         assert!(node.ifc.is_none());
-        assert!(node.multicol_groups.is_empty());
+        assert!(!node.is_multicol_container());
         // Reading allocates nothing.
         assert!(!node.has_box_state());
     }

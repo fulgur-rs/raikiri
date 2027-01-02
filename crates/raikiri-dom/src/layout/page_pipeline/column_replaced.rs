@@ -53,7 +53,7 @@ fn unbreakable_piece(
     if depth > FIRST_PIECE_DEPTH
         || node.kind() != NodeKind::Element
         || node.used_writing_mode.is_vertical()
-        || node.multicol.is_some()
+        || node.is_multicol_container()
         || node.has_before_or_after_content
         || !matches!(
             node.position(),

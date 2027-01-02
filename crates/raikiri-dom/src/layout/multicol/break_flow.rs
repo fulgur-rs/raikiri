@@ -15,8 +15,9 @@ pub(super) fn supports(
     if !context
         .available_height
         .is_some_and(|height| height.is_finite() && height > 0.0)
-        || !tree.nodes[root]
-            .multicol
+        || !tree
+            .nodes
+            .multicol_style(root)
             .is_some_and(|style| style.horizontal)
     {
         return false;
@@ -133,7 +134,7 @@ pub(super) fn supports(
             || matches!(node.break_inside, BreakInside::AvoidColumn)
             // The other strategies do not place a grid row by its items.
             || (in_row_grid && node.break_inside != BreakInside::Auto);
-        if node.multicol.is_some()
+        if node.is_multicol_container()
             || !(node.display().is_block_flex_or_grid_container()
                 || matches!(
                     node.display(),
@@ -337,7 +338,7 @@ fn has_content(tree: &LayoutSession<'_>, id: usize) -> bool {
 fn row_grid(tree: &LayoutSession<'_>, id: usize) -> bool {
     let node = layout_node(tree, id);
     if node.display() != DisplayValue::Grid
-        || node.multicol.is_some()
+        || node.is_multicol_container()
         || node.used_writing_mode.is_vertical()
         || node.has_logical_min_block_size
         || node.break_inside != BreakInside::Auto

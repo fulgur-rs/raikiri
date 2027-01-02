@@ -1,6 +1,8 @@
 //! Source DOM nodes and separately stored layout-only boxes.
 
 use super::Node;
+use columns::Columns;
+mod columns;
 use std::ops::{Deref, DerefMut, Index, IndexMut};
 
 /// What a layout key names.
@@ -32,6 +34,7 @@ const INITIAL_CONTAINING_BLOCK_KEY: usize = usize::MAX;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct NodeArena {
     source: Vec<Node>,
+    columns: Columns,
     anonymous_tables: Vec<Node>,
     anonymous_cells: Vec<Node>,
     /// The key of the first anonymous table, followed by the anonymous
@@ -137,6 +140,7 @@ impl NodeArena {
     /// Replace the page-area root without adding a source DOM node.
     pub(crate) fn set_initial_containing_block(&mut self, node: Node) -> usize {
         self.advance_generated_generation();
+        self.columns.clear_icb();
         self.initial_containing_block = Some(Box::new(node));
         INITIAL_CONTAINING_BLOCK_KEY
     }
@@ -152,6 +156,7 @@ impl NodeArena {
     /// the source nodes there are now.
     pub(crate) fn set_anonymous_cells(&mut self, cells: Vec<Node>) {
         self.advance_generated_generation();
+        self.columns.clear_cells();
         self.anonymous_cells = cells;
         self.anonymous_base = self.source.len();
     }
@@ -161,6 +166,7 @@ impl NodeArena {
     /// before it creates any cell.
     pub(crate) fn set_anonymous_tables(&mut self, tables: Vec<Node>) {
         self.advance_generated_generation();
+        self.columns.clear_tables();
         self.anonymous_tables = tables;
         self.anonymous_base = self.source.len();
     }
@@ -199,6 +205,7 @@ impl From<Vec<Node>> for NodeArena {
             anonymous_cells: Vec::new(),
             initial_containing_block: None,
             generated_generation: 0,
+            columns: Columns::default(),
         }
     }
 }

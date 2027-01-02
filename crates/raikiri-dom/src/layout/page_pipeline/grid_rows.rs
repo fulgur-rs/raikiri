@@ -249,7 +249,7 @@ fn plain_block_ancestors(
         let node = &document.nodes[id];
         if node.display() != DisplayValue::Contents
             && (!is_plain_block_box(document, id)
-                || node.multicol.is_some()
+                || node.is_multicol_container()
                 || !height_follows_content(document, id)
                 || is_floating_box_for_pagination(document, cascade, id)
                 || cascade.computed[id].overflow.x != OverflowValue::Visible
@@ -276,7 +276,7 @@ fn readable_subtree(document: &Document, cascade: &CascadeResult, grid: usize) -
         if matches!(
             node.position(),
             PositionValue::Absolute | PositionValue::Fixed
-        ) || node.multicol.is_some()
+        ) || node.is_multicol_container()
             // Generated text on the single line of an item is part of that
             // line (see `unbreakable_piece`); other generated content is not
             // read.

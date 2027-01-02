@@ -862,7 +862,7 @@ fn used_columns(document: &Document, id: usize) -> usize {
     let Some(node) = document.get_node(id) else {
         return 1; // cov:ignore: ancestors of a laid-out paragraph are arena nodes
     };
-    let Some(style) = node.multicol else {
+    let Some(style) = document.nodes.multicol_style(id) else {
         return 1;
     };
     let content_width = node.layout.content_box_width();

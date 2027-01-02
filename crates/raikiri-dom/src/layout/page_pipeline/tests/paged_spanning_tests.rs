@@ -67,10 +67,8 @@ fn spanning_pagination_propagates_an_exhausted_ancestor_growth_budget() {
         true,
     )
     .unwrap();
-    let owner = document
-        .nodes
-        .iter()
-        .position(|n| !n.multicol_groups.is_empty())
+    let owner = (0..document.nodes.len())
+        .find(|&id| !document.nodes.column_results(id).multicol_groups.is_empty())
         .unwrap();
     let parent = document.layout_parent_of(owner).unwrap();
     let root = crate::layout::initial_containing_block::root_element(&document).unwrap();
@@ -241,7 +239,10 @@ fn a_multicol_owner_is_monolithic_when_pagination_is_transposed() {
     let slices = layout_pages(&mut document, &cascade, page).unwrap();
     assert!(!slices.is_empty());
     // The owner still holds the groups of its source layout.
-    assert_eq!(document.nodes[owner].multicol_groups.len(), 1);
+    assert_eq!(
+        document.nodes.column_results(owner).multicol_groups.len(),
+        1
+    );
 }
 
 #[test]
@@ -284,7 +285,13 @@ fn a_multicol_owner_without_a_spanner_keeps_no_groups_when_pagination_is_transpo
     let slices = layout_pages(&mut document, &cascade, page).unwrap();
     assert!(!slices.is_empty());
     // Its columns stay as the source layout made them, for the pages to cut.
-    assert!(document.nodes[owner].multicol_groups.is_empty());
+    assert!(
+        document
+            .nodes
+            .column_results(owner)
+            .multicol_groups
+            .is_empty()
+    );
 }
 
 /// A two-column owner whose paragraph fills the first 200px, followed by a

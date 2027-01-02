@@ -82,3 +82,75 @@ fn retained_layout_iteration_includes_anonymous_boxes_and_page_root() {
     assert_eq!(tags, ["a", "b", "table", "cell", "root"]);
     assert_eq!(arena.iter().count(), 2);
 }
+
+fn grid_gaps(rtl: bool) -> crate::gap_decorations::GapLayout {
+    crate::gap_decorations::GapLayout::Grid {
+        columns: vec![(0., 10.)],
+        rows: Vec::new(),
+        items: Vec::new(),
+        rtl,
+        vertical: None,
+    }
+}
+
+#[test]
+fn sparse_placements_follow_box_kind_across_replacements_and_clone() {
+    let mut nodes = arena();
+    nodes.set_anonymous_tables(vec![element("table")]);
+    let icb = nodes.set_initial_containing_block(element("icb"));
+    let table = nodes.anonymous_table_key(0);
+    let cell = nodes.anonymous_cell_key(0);
+    for id in [0, table, cell, icb] {
+        assert!(nodes.column_results(id).row_column_gaps.is_none());
+        assert!(nodes.existing_column_results_mut(id).is_none());
+        nodes.column_results_mut(id).row_column_gaps = Some(Vec::new());
+        nodes
+            .existing_column_results_mut(id)
+            .unwrap()
+            .column_row_gaps
+            .push((1.0, 0));
+        nodes.set_gap_layout(id, Some(grid_gaps(false)));
+        nodes.set_gap_layout(id, Some(grid_gaps(true)));
+    }
+    let mut copy = nodes.clone();
+    copy.clear_source_column_results();
+    copy.clear_source_gap_layouts();
+    assert!(copy.existing_column_results_mut(0).is_none());
+    assert!(copy.gap_layout(0).is_none());
+    assert_eq!(nodes.gap_layout(0), Some(&grid_gaps(true)));
+    assert!(nodes.column_results(0).row_column_gaps.is_some());
+    assert!(!nodes[0].has_box_state());
+    copy.set_anonymous_tables(vec![element("table"), element("table")]);
+    let moved = copy.anonymous_cell_key(0);
+    assert_ne!(moved, cell);
+    for id in [table, cell] {
+        assert!(copy.existing_column_results_mut(id).is_none());
+        assert!(copy.gap_layout(id).is_none());
+    }
+    for id in [moved, icb] {
+        assert_eq!(copy.gap_layout(id), Some(&grid_gaps(true)));
+        assert_eq!(copy.column_results(id).column_row_gaps, [(1.0, 0)]);
+    }
+    copy.set_anonymous_cells(vec![element("replacement")]);
+    assert!(copy.existing_column_results_mut(moved).is_none());
+    assert!(copy.gap_layout(moved).is_none());
+    assert!(copy.gap_layout(icb).is_some());
+    copy.set_initial_containing_block(element("next"));
+    assert!(copy.gap_layout(icb).is_none());
+    assert!(copy.existing_column_results_mut(icb).is_none());
+    nodes.clear_gap_layouts();
+    assert!(nodes.layout_keys().all(|id| nodes.gap_layout(id).is_none()));
+}
+
+#[test]
+fn clearing_absent_column_results_never_creates_a_record() {
+    let mut nodes = arena();
+    nodes.set_multicol_style(0, None);
+    nodes.clear_column_groups(0);
+    nodes.clear_column_groups_and_rows(0);
+    nodes.set_gap_layout(0, None);
+    assert!(!nodes[0].has_box_state());
+    assert!(nodes.existing_column_results_mut(0).is_none());
+    assert!(nodes.gap_layout(0).is_none());
+    assert!(nodes.multicol_style(0).is_none());
+}

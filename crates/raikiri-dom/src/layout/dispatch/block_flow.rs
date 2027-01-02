@@ -365,8 +365,9 @@ fn min_content_width(
     node: NodeId,
     percent_height: Option<f32>,
 ) -> f32 {
-    let multicol = tree.nodes[usize::from(node)]
-        .multicol
+    let multicol = tree
+        .nodes
+        .multicol_style(usize::from(node))
         .filter(|style| style.horizontal);
     let (columns, spanners) = intrinsic_widths(
         tree,
@@ -490,7 +491,7 @@ fn answers_width_alone(tree: &LayoutSession<'_>, node: NodeId, inputs: LayoutInp
     inputs.run_mode == RunMode::ComputeSize
         && inputs.axis == RequestedAxis::Horizontal
         && !tree.nodes[idx].used_writing_mode.is_vertical()
-        && tree.nodes[idx].multicol.is_none()
+        && !tree.nodes[idx].is_multicol_container()
         && tree.context.baseline_measure_owners.last() != Some(&idx)
 }
 
@@ -536,8 +537,9 @@ pub(crate) fn compute_block_flow(
             width
         }
     } else {
-        let multicol = tree.nodes[usize::from(node)]
-            .multicol
+        let multicol = tree
+            .nodes
+            .multicol_style(usize::from(node))
             .filter(|style| style.horizontal);
         let (maximum_columns, maximum_spanners) = intrinsic_widths(
             tree,

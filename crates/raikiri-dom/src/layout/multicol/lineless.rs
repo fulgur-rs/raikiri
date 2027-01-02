@@ -307,7 +307,7 @@ pub(super) fn starts_the_outer_columns(tree: &LayoutSession<'_>, id: usize) -> b
     };
     let outer = layout_node(tree, parent);
     let zero = LengthPercentage::length(0.0);
-    outer.multicol.is_some()
+    outer.is_multicol_container()
         && !outer.has_before_or_after_content
         && style_of(tree, parent).padding().top == zero
         && style_of(tree, parent).border().top == zero
@@ -469,7 +469,7 @@ pub(super) fn is_monolithic_scroll_box(tree: &LayoutSession<'_>, child: usize) -
         })
         && !sets_break_in_columns(node.break_before)
         && !sets_break_in_columns(node.break_after)
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && !is_right_aligned_in_parent(tree, child)
         && holds_no_fragmenting_box(tree, child)
         && (screen
@@ -589,7 +589,7 @@ pub(super) fn is_unbroken_column_container(tree: &LayoutSession<'_>, child: usiz
         node.layout_position(),
         Position::Relative | Position::Static
     );
-    node.multicol.is_some()
+    node.is_multicol_container()
         && column_owner(tree, child).is_some_and(|owner| balances_without_limit(tree, owner))
         && block_margins(&style).is_some()
         && style.inset() == Edges::splat(LengthPercentageAuto::auto())
@@ -630,7 +630,7 @@ fn column_owner(tree: &LayoutSession<'_>, child: usize) -> Option<usize> {
     while layout_node(tree, owner).display() == DisplayValue::Contents {
         owner = tree.nodes[owner].parent?;
     }
-    tree.nodes[owner].multicol.is_some().then_some(owner)
+    tree.nodes[owner].is_multicol_container().then_some(owner)
 }
 
 /// The captions of `table` that sit above its grid box, as laid out.
@@ -708,12 +708,12 @@ fn wrapped_column_owner(tree: &LayoutSession<'_>, child: usize) -> Option<usize>
         DisplayValue::FlowRoot,
     ];
     let mut owner = tree.nodes[child].parent?;
-    while tree.nodes[owner].multicol.is_none()
+    while !tree.nodes[owner].is_multicol_container()
         && WRAPPERS.contains(&layout_node(tree, owner).display())
     {
         owner = tree.nodes[owner].parent?;
     }
-    tree.nodes[owner].multicol.is_some().then_some(owner)
+    tree.nodes[owner].is_multicol_container().then_some(owner)
 }
 
 /// Whether the columns of `owner` balance with no maximum, aspect ratio or
@@ -721,14 +721,14 @@ fn wrapped_column_owner(tree: &LayoutSession<'_>, child: usize) -> Option<usize>
 /// definite height stops them too, which the caller that resolves it checks.
 fn balances_without_limit(tree: &LayoutSession<'_>, owner: usize) -> bool {
     let style = style_of(tree, owner);
-    tree.nodes[owner]
-        .multicol
+    tree.nodes
+        .multicol_style(owner)
         .as_ref()
         .is_some_and(|columns| columns.column_fill != ColumnFillValue::Auto)
         && style.max_size().height.is_auto()
         && style.aspect_ratio().is_none()
         && std::iter::successors(tree.nodes[owner].parent, |&id| tree.nodes[id].parent)
-            .all(|id| tree.nodes[id].multicol.is_none())
+            .all(|id| !tree.nodes[id].is_multicol_container())
 }
 
 /// Whether nothing inside `child` takes part in the fragmentation of the
@@ -754,7 +754,7 @@ fn holds_no_fragmenting_box(tree: &LayoutSession<'_>, child: usize) -> bool {
         // holds it.
         if node.layout_position() == Position::Absolute
             && (!contained || matches!(node.position(), PositionValue::Fixed))
-            || node.multicol.is_some()
+            || node.is_multicol_container()
         {
             return false;
         }
@@ -862,7 +862,7 @@ fn is_plain_box_aligned_or_not(
                         && matches!(value, BreakBetween::Avoid | BreakBetween::AvoidColumn))
             })
         || node.has_before_or_after_content
-        || node.multicol.is_some()
+        || node.is_multicol_container()
         || node.ifc.is_some() && !allow_lines
         || is_right_aligned_in_parent(tree, child) && (!aligned || holds_lines(tree, child)))
 }
@@ -1276,7 +1276,7 @@ fn is_movable_line_unit(tree: &LayoutSession<'_>, id: usize) -> bool {
             || node.break_inside != BreakInside::Auto
             || id != unit && node.layout_position() != Position::Static
             || node.column_span_all
-            || node.multicol.is_some()
+            || node.is_multicol_container()
             || node.paints_whole_box_effects
             || node.size_containment.height
             || !is_horizontal(node)
@@ -1398,7 +1398,7 @@ fn is_sliceable_flex_box(
             || avoids && monolithic::avoids_break_inside(node.break_inside))
         && !node.has_before_or_after_content
         && !node.column_span_all
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && node.ifc.is_none()
         // The painter draws a transform, a shadow, an outline or a filter
         // inside the clip of the piece, past the overflow that layout reports.
@@ -1647,7 +1647,7 @@ fn is_sliceable_clipping_box(tree: &LayoutSession<'_>, child: usize) -> bool {
             && node.break_inside == BreakInside::Auto
             && !node.has_before_or_after_content
             && !node.column_span_all
-            && node.multicol.is_none()
+            && !node.is_multicol_container()
             && !node.paints_whole_box_effects
             && !(node.clones_box_decorations && has_block_edge_decorations(&style))
     };
@@ -1936,7 +1936,7 @@ fn block_flow_children(tree: &LayoutSession<'_>, id: usize) -> Vec<usize> {
     let passes_breaks = matches!(
         node.display(),
         DisplayValue::Block | DisplayValue::FlowRoot | DisplayValue::ListItem
-    ) && node.multicol.is_none()
+    ) && !node.is_multicol_container()
         && !node.is_ifc_root();
     if !passes_breaks {
         return Vec::new();
@@ -2251,7 +2251,7 @@ fn wrapped_block_tree(
     let has_edges = has_block_edge_decorations(&style);
     // A column container lays its blocks out in columns of its own, not
     // stacked in the stream (see `is_unbroken_column_container`).
-    if node.multicol.is_some()
+    if node.is_multicol_container()
         || independent_context && !allow_sliced_wrappers
         || has_edges
             && (!allow_sliced_wrappers || node.clones_box_decorations || !is_root)
@@ -2589,7 +2589,7 @@ fn carries_only_absolute_boxes(tree: &LayoutSession<'_>, id: usize, depth: usize
         && !node.contains_absolute_boxes
         && is_horizontal(node)
         && !style_of(tree, id).float().is_floated()
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && !node.has_before_or_after_content
         && !node.column_span_all
         && !sets_break_in_columns(node.break_before)
@@ -5075,8 +5075,7 @@ pub(super) fn layout(
         move_table_grid(tree, leaf.leaf, moved, &top_captions[..]);
     }
     tree.fragment_tree.retire_previous_roots(parent);
-    tree.nodes[parent].multicol_groups.clear();
-    tree.nodes[parent].multicol_rows.clear();
+    tree.nodes.clear_column_groups_and_rows(parent);
     // Columns that fill in turn under an auto height are one column that
     // nothing limits, and balanced ones are as tall as their share of the
     // content, up to a definite height. Pages that cut the container fill
@@ -5102,24 +5101,27 @@ pub(super) fn layout(
         // The pages place no forced break between the boxes they refill.
         && !items.iter().any(|item| item.break_before)
     {
-        tree.nodes[parent].multicol_groups.push(MulticolGroup {
-            context: FragmentationContext {
-                origin_x: origin.x,
-                origin_y: origin.y,
-                ..context
-            },
-            height: column_height,
-            occupied: placements
-                .pieces
-                .iter()
-                .flatten()
-                .filter(|piece| piece.height > 0.0)
-                .map(|piece| piece.column)
-                .collect(),
-            slice: None,
-            run_start: None,
-            min_height: minimum,
-        });
+        tree.nodes
+            .column_results_mut(parent)
+            .multicol_groups
+            .push(MulticolGroup {
+                context: FragmentationContext {
+                    origin_x: origin.x,
+                    origin_y: origin.y,
+                    ..context
+                },
+                height: column_height,
+                occupied: placements
+                    .pieces
+                    .iter()
+                    .flatten()
+                    .filter(|piece| piece.height > 0.0)
+                    .map(|piece| piece.column)
+                    .collect(),
+                slice: None,
+                run_start: None,
+                min_height: minimum,
+            });
     }
     let container = tree.fragment_tree.try_push(LayoutFragment {
         node_id: parent,
@@ -5244,7 +5246,7 @@ pub(super) fn layout(
             })?;
             // A nested column container is not cut, so the fragments its own
             // layout placed hang under its single piece.
-            if pieces.len() == 1 && tree.nodes[child].multicol.is_some() {
+            if pieces.len() == 1 && tree.nodes[child].is_multicol_container() {
                 tree.fragment_tree.reparent_roots(child, record);
             }
             records.push(record);

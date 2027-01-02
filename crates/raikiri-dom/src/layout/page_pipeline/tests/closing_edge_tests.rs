@@ -1183,7 +1183,7 @@ fn a_multicol_container_breaks_into_its_columns_and_stays() {
         last = block(doc, parent, "display:block;columns:2;column-gap:0");
         block(doc, last, "display:block;height:20px");
     });
-    assert!(doc.nodes[last].multicol.is_some());
+    assert!(doc.nodes[last].is_multicol_container());
     assert_eq!(page_flow_y(&doc, last), 70.0);
 }
 

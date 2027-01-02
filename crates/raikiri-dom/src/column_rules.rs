@@ -132,8 +132,9 @@ pub(crate) fn prepare(
     cascade: &CascadeResult,
 ) -> Result<BTreeMap<usize, Vec<GapRuleRect>>, LayoutError> {
     if !document.nodes.iter().enumerate().any(|(index, node)| {
-        (node.multicol.is_some() && crate::gap_decorations::has_gap_rules(&cascade.computed[index]))
-            || node.gap_layout.is_some()
+        (node.is_multicol_container()
+            && crate::gap_decorations::has_gap_rules(&cascade.computed[index]))
+            || document.nodes.gap_layout(index).is_some()
             || (node.formatting_context == crate::node::FormattingContext::Flex
                 && crate::gap_decorations::has_gap_rules(&cascade.computed[index]))
     }) {
@@ -186,16 +187,18 @@ pub(crate) fn prepare(
         let height = layout.content_box_height().max(0.0);
         // Layout places the columns of a vertical container one under
         // another and records the gaps between them.
+        let columns = document.nodes.column_results(node_id);
         let vertical = node.used_writing_mode.is_vertical();
-        if node.multicol.is_some()
+        if node.is_multicol_container()
             && vertical
             && crate::gap_decorations::has_gap_rules(values)
-            && !node.vertical_column_gaps.is_empty()
+            && !columns.vertical_column_gaps.is_empty()
         {
-            charge(node.vertical_column_gaps.len())?;
+            charge(columns.vertical_column_gaps.len())?;
             result.insert(
                 node_id,
-                node.vertical_column_gaps
+                columns
+                    .vertical_column_gaps
                     .iter()
                     .filter_map(|&(x, middle, length, gap)| {
                         let width =
@@ -212,17 +215,21 @@ pub(crate) fn prepare(
         }
         // Layout places the rows of the columns of a horizontal container
         // with a column height or that wraps, and records their gaps.
-        if node.multicol.is_some()
+        if node.is_multicol_container()
             && !vertical
             && crate::gap_decorations::has_gap_rules(values)
-            && let Some(gaps) = node
+            && let Some(gaps) = columns
                 .row_column_gaps
                 .as_ref()
-                .filter(|gaps| !gaps.is_empty() || !node.column_row_gaps.is_empty())
+                .filter(|gaps| !gaps.is_empty() || !columns.column_row_gaps.is_empty())
         {
-            charge(gaps.len().saturating_add(node.column_row_gaps.len()))?;
-            let rules =
-                document.column_and_row_rules(node_id, values, gaps.iter(), &node.column_row_gaps);
+            charge(gaps.len().saturating_add(columns.column_row_gaps.len()))?;
+            let rules = document.column_and_row_rules(
+                node_id,
+                values,
+                gaps.iter(),
+                &columns.column_row_gaps,
+            );
             charge(rules.len())?;
             if !rules.is_empty() {
                 result.insert(node_id, rules);
@@ -236,7 +243,7 @@ pub(crate) fn prepare(
         // The gaps are built piece by piece before any rule comes out; a
         // container whose pieces the work left cannot pay for draws none
         // rather than failing the layout.
-        if let Some(gap_layout) = flex_layout.as_ref().or(node.gap_layout.as_deref())
+        if let Some(gap_layout) = flex_layout.as_ref().or(document.nodes.gap_layout(node_id))
             && charge(gap_layout.work()).is_ok()
         {
             let rules = crate::gap_decorations::rules(gap_layout, values, layout.size.width);
@@ -245,10 +252,10 @@ pub(crate) fn prepare(
                 result.insert(node_id, rules);
             }
         }
-        let owner = if let Some(style) = node.multicol {
+        let owner = if let Some(style) = document.nodes.multicol_style(node_id) {
             if style.horizontal
                 // Rows of columns record their own gaps, none or some.
-                && node.row_column_gaps.is_none()
+                && columns.row_column_gaps.is_none()
                 && !vertical
                 && crate::gap_decorations::has_gap_rules(values)
                 && height > 0.0
@@ -311,10 +318,15 @@ pub(crate) fn prepare(
     for (owner, group) in groups {
         // A nested container that continues in later outer columns keeps one
         // row of its columns per outer column; its rules follow those rows.
-        let retained_groups = if document.nodes[owner].multicol_groups.is_empty() {
-            &document.nodes[owner].multicol_rows
+        let retained_groups = if document
+            .nodes
+            .column_results(owner)
+            .multicol_groups
+            .is_empty()
+        {
+            &document.nodes.column_results(owner).multicol_rows
         } else {
-            &document.nodes[owner].multicol_groups
+            &document.nodes.column_results(owner).multicol_groups
         };
         if !retained_groups.is_empty() {
             let values = &cascade.computed[owner];
@@ -502,7 +514,7 @@ impl Document {
     fn row_in(&self, owner: usize, fragmentainer: usize) -> Option<&MulticolGroup> {
         // Layout records one row per outer column from the first row's on,
         // so the row is found by its offset from the first.
-        let rows = &self.nodes[owner].multicol_rows;
+        let rows = &self.nodes.column_results(owner).multicol_rows;
         rows.first()
             .and_then(|first| fragmentainer.checked_sub(first.context.column_index))
             .and_then(|row| rows.get(row))
@@ -517,8 +529,10 @@ impl Document {
     ) -> Vec<GapRuleRect> {
         // Rows of columns of a height of their own record their gaps, in the
         // box of each outer column that holds them.
-        if let Some(gaps) = &self.nodes[owner].row_column_gaps {
-            let row_gaps: Vec<_> = self.nodes[owner]
+        if let Some(gaps) = &self.nodes.column_results(owner).row_column_gaps {
+            let row_gaps: Vec<_> = self
+                .nodes
+                .column_results(owner)
                 .column_row_gaps
                 .iter()
                 .copied()
@@ -576,7 +590,7 @@ impl Document {
         owner: usize,
         fragment: Option<usize>,
     ) -> Vec<ColumnRule> {
-        let rows = &self.nodes[owner].multicol_rows;
+        let rows = &self.nodes.column_results(owner).multicol_rows;
         let Some(first) = rows.first() else {
             return self.column_rules(cascade, owner).collect();
         };
@@ -606,7 +620,7 @@ impl Document {
         owner: usize,
         fragment: Option<usize>,
     ) -> Option<(f32, f32)> {
-        let rows = &self.nodes[owner].multicol_rows;
+        let rows = &self.nodes.column_results(owner).multicol_rows;
         if rows.is_empty() {
             return self.paragraph_block_slice(owner, fragment?);
         }
@@ -699,13 +713,22 @@ pub(crate) fn project(
             // A nested container continued in later outer columns has one
             // box per row; each box draws the rules of its own row.
             let row_rules: Vec<GapRuleRect>;
-            let source = if document.nodes[owner].multicol_rows.is_empty() {
+            let source = if document
+                .nodes
+                .column_results(owner)
+                .multicol_rows
+                .is_empty()
+            {
                 source.as_slice()
             } else {
                 row_rules = document.row_column_rules(owner, values, item.fragmentainer as usize);
                 row_rules.as_slice()
             };
-            let in_order = document.nodes[owner].multicol_rows.is_empty()
+            let in_order = document
+                .nodes
+                .column_results(owner)
+                .multicol_rows
+                .is_empty()
                 && match ordered.entry(owner) {
                     std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
                     std::collections::hash_map::Entry::Vacant(entry) => {

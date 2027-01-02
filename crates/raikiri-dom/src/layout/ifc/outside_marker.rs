@@ -59,10 +59,9 @@ fn takes_part(doc: &Document, cascade: &CascadeResult, owner: usize) -> bool {
     crate::generated_content::marker_is_enabled(cascade, owner)
         && !crate::generated_content::inside_marker_in_flow(cascade, owner)
         && !cascade.computed[owner].writing_mode.is_vertical()
-        && doc
-            .nodes
-            .get(owner)
-            .is_none_or(|node| node.multicol.is_none() && !node.used_writing_mode.is_vertical())
+        && doc.nodes.get(owner).is_none_or(|node| {
+            !node.is_multicol_container() && !node.used_writing_mode.is_vertical()
+        })
 }
 
 /// The text the marker of `owner`, whose values are `marker`, shows, so that

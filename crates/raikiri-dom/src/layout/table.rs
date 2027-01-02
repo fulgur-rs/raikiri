@@ -5985,7 +5985,7 @@ fn is_plain_paragraph_cell(doc: &Document, cell_id: usize) -> bool {
         .ifc_layout_node(cell_id)
         .expect("table cell layout view");
     node.is_ifc_root()
-        && node.multicol.is_none()
+        && !node.is_multicol_container()
         && node.ifc.as_ref().is_some_and(|root| {
             root.writing_mode == shodo::geometry::WritingMode::HorizontalTb
                 && root.boxes.is_empty()
@@ -6007,7 +6007,7 @@ fn horizontal_cell_alignment_height(
     }
     let root = node.ifc.as_ref()?;
     if root.writing_mode != shodo::geometry::WritingMode::HorizontalTb
-        || node.multicol.is_some()
+        || node.is_multicol_container()
         || root.multicol_fragments.is_some()
     {
         return None;

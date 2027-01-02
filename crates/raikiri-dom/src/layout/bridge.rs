@@ -379,10 +379,9 @@ fn apply_computed_to_style_in_session_inner(
         // CSS Multi-column Layout 1, 2: the column properties apply to block
         // containers other than table wrapper boxes; a flex, grid or table
         // box lays its content out by its own algorithm, in no columns.
-        set_unless_same!(
-            doc.nodes[idx],
-            multicol,
-            multicol_style_from_computed(cv).filter(|_| !lays_out_without_columns(cv.display))
+        doc.nodes.set_multicol_style(
+            idx,
+            multicol_style_from_computed(cv).filter(|_| !lays_out_without_columns(cv.display)),
         );
         set_unless_same!(
             doc.nodes[idx],
@@ -648,13 +647,13 @@ fn apply_computed_to_style_in_session_inner(
             // §2.5). Where layout still keeps a node for it, the node stands
             // in for the anonymous box its contents would get, so none of
             // the element's own box properties apply to it.
+            doc.nodes.set_multicol_style(idx, None);
             settled = Settled::default();
             // Taffy never lays out a contents element whose children it
             // lifts into their container; zero its layout so it adds
             // nothing to its descendants' positions.
             doc.nodes[idx].layout = BoxLayout::default();
             if let Some(state) = doc.nodes[idx].written_state() {
-                state.multicol = None;
                 state.column_span_all = false;
                 state.multicol_auto_width = true;
                 state.has_logical_min_block_size = false;
@@ -662,10 +661,9 @@ fn apply_computed_to_style_in_session_inner(
             doc.set_box_properties(idx, cv.display, cv.position.clone());
         }
         *slot = settled;
-        if let Some(style) = doc.nodes[idx].multicol {
+        if let Some(style) = doc.nodes.multicol_style(idx) {
             horizontal_columns |=
                 style.horizontal && !doc.nodes[idx].used_writing_mode.is_vertical();
-            doc.may_have_column_results = true;
         }
         // The owners of the limits' payloads stay with the document before
         // any handle to them is published.
@@ -980,7 +978,7 @@ fn classify_formatting_context(node: &Node) -> FormattingContext {
         {
             FormattingContext::Table
         }
-        _ if node.multicol.is_some() => FormattingContext::Multicol,
+        _ if node.is_multicol_container() => FormattingContext::Multicol,
         display => FormattingContext::from_layout_display(display),
     }
 }
