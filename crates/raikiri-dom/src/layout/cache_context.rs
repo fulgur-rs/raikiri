@@ -1,8 +1,8 @@
+use super::box_sparse_table::BoxSparseTable;
 use crate::layout::taffy_adapter::LayoutCache;
 use crate::{layout::context::LayoutSession, node::arena::BoxKey};
 use raikiri_layout_style::{PercentBasis, ViewContext};
 use raikiri_style::property::WritingMode;
-use rustc_hash::FxHashMap;
 use std::cell::{RefCell, RefMut};
 
 mod scopes;
@@ -129,13 +129,12 @@ impl CacheNodeState {
     }
 }
 
-/// Small traversals stay inline; larger traversals share one pre-sized map.
+/// Keep four entries inline. On the fifth insertion, move every entry to
+/// the sparse table so that lookups only search one storage location.
 #[derive(Debug, Default)]
 struct NodeStates {
     first: [Option<(BoxKey, CacheNodeState)>; 4],
-    // Keys come from validated arena identities, never external strings or arbitrary integers.
-    rest: FxHashMap<BoxKey, CacheNodeState>,
-    expected: usize,
+    rest: BoxSparseTable<CacheNodeState>,
 }
 
 impl NodeStates {
@@ -147,7 +146,7 @@ impl NodeStates {
                 .find(|(first, _)| first == key)
                 .map(|(_, state)| state)
         } else {
-            self.rest.get(key)
+            self.rest.get(*key)
         }
     }
     fn get_mut(&mut self, key: &BoxKey) -> Option<&mut CacheNodeState> {
@@ -158,7 +157,7 @@ impl NodeStates {
                 .find(|(first, _)| first == key)
                 .map(|(_, state)| state)
         } else {
-            self.rest.get_mut(key)
+            self.rest.get_mut(*key)
         }
     }
     fn get_or_insert(&mut self, key: BoxKey) -> &mut CacheNodeState {
@@ -177,16 +176,13 @@ impl NodeStates {
                     .expect("inline state was inserted")
                     .1;
             }
-            self.rest.reserve(self.expected.max(self.first.len() + 1));
-            // Once the inline capacity is exceeded, every lookup uses the map directly.
             for slot in &mut self.first {
                 let (key, state) = slot.take().expect("inline states are full");
-                self.rest.insert(key, state);
+                self.rest.get_or_insert_with(key, || state);
             }
         }
         self.rest
-            .entry(key)
-            .or_insert_with(|| CacheNodeState::new(key))
+            .get_or_insert_with(key, || CacheNodeState::new(key))
     }
     fn values_mut(&mut self) -> impl Iterator<Item = &mut CacheNodeState> {
         self.first
@@ -199,13 +195,16 @@ impl NodeStates {
         self.first = Default::default();
         self.rest.clear();
     }
-    fn retain(&mut self, mut keep: impl FnMut(&BoxKey, &mut CacheNodeState) -> bool) {
+    fn clear_generated(&mut self) {
         for slot in &mut self.first {
-            if slot.as_mut().is_some_and(|(key, state)| !keep(key, state)) {
+            if slot
+                .as_ref()
+                .is_some_and(|(key, _)| !matches!(key, BoxKey::Source(_)))
+            {
                 *slot = None;
             }
         }
-        self.rest.retain(keep);
+        self.rest.clear_generated();
     }
 }
 
@@ -258,10 +257,6 @@ impl LayoutCacheContext {
     }
     pub(crate) fn publication_epoch(&self) -> CacheEpoch {
         self.publication_epoch
-    }
-
-    pub(crate) fn configure_nodes(&mut self, expected: usize) {
-        self.entries.get_mut().expected = expected;
     }
 
     pub(crate) fn begin_session(&mut self) {
@@ -329,12 +324,13 @@ impl LayoutCacheContext {
         self.publication_epoch = self.epoch;
         self.metadata = self.metadata.wrapping_add(1);
         // Synthetic identities may be reused after reconstruction; retain only source entries.
-        self.entries.get_mut().retain(|key, state| {
+        let entries = self.entries.get_mut();
+        entries.clear_generated();
+        for state in entries.values_mut() {
             state.context = None;
             state.overrides = 0;
             state.layout.taffy_child_walks = None;
-            matches!(key, BoxKey::Source(_))
-        });
+        }
     }
 
     pub(crate) fn override_changed(&mut self, key: BoxKey) {

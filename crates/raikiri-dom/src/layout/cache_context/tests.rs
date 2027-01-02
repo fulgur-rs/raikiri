@@ -629,3 +629,46 @@ fn invalidated_computation_cannot_stamp_its_old_result() {
     cache.invalidate();
     cache.mark_stored(key);
 }
+
+#[test]
+fn sparse_publication_preserves_source_keys_and_drops_all_generated_kinds() {
+    use BoxKey::{AnonymousCell, AnonymousTable, InitialContainingBlock, Source};
+    let mut cache = LayoutCacheContext::default();
+    let generated = [AnonymousCell(3), AnonymousTable(3), InitialContainingBlock];
+    for key in generated.into_iter().chain([Source(3)]) {
+        cache.local_override_changed(key);
+    }
+    assert!(cache.entries.get_mut().rest.is_empty());
+    for index in 1..=10 {
+        cache.local_override_changed(Source(index * 64));
+    }
+    let entries = cache.entries.get_mut();
+    assert!(entries.first.iter().all(Option::is_none));
+    assert_eq!(entries.values_mut().count(), 14);
+    for state in entries.values_mut() {
+        state.layout.taffy_child_walks = Some(Vec::new());
+    }
+    cache.end_session();
+    assert!(
+        cache
+            .entries
+            .get_mut()
+            .values_mut()
+            .all(|s| s.layout.taffy_child_walks.is_none())
+    );
+    cache.publish_metadata();
+    let entries = cache.entries.get_mut();
+    assert_eq!(entries.values_mut().count(), 11);
+    for key in generated {
+        assert!(entries.get(&key).is_none());
+    }
+    for key in [Source(3), Source(64), Source(640)] {
+        let state = entries.get(&key).unwrap();
+        assert_eq!(state.layout.box_key, key);
+        assert_eq!(state.overrides, 0);
+    }
+    cache.publish_source();
+    assert!(cache.entries.get_mut().rest.is_empty());
+    cache.local_override_changed(Source(3));
+    assert!(cache.entries.get_mut().rest.is_empty());
+}
