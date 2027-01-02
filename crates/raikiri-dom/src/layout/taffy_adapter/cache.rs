@@ -16,7 +16,9 @@ pub(super) const MAX_WIDTHS: usize = 128;
 /// have under its intrinsic constraints (see [`LayoutCache::width`]).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LayoutCache {
-    cache: taffy::Cache,
+    // Many boxes never store a result. Keep the allocation across clears
+    // so repeated measurements of a table cell can reuse it.
+    cache: Option<Box<taffy::Cache>>,
     // Taffy keeps one full final output; size entries reconstruct zero overflow.
     final_overflow_origin: OverflowOrigin,
     // Taffy's outputs have no flag for a box without a last baseline either.
@@ -32,7 +34,7 @@ impl LayoutCache {
     #[inline]
     pub(crate) const fn new() -> Self {
         Self {
-            cache: taffy::Cache::new(),
+            cache: None,
             final_overflow_origin: OverflowOrigin::ScrollOrigin,
             final_no_last_baseline: false,
             widths: Vec::new(),
@@ -46,25 +48,32 @@ impl LayoutCache {
         if self.final_layout_stale && input.run_mode == RunMode::PerformLayout {
             return None;
         }
-        self.cache.get(&(*input).into_taffy()).map(|cached| {
-            let mut output = LayoutOutput::from_taffy(cached);
-            if input.run_mode == RunMode::PerformLayout {
-                output.overflow_origin = self.final_overflow_origin;
-                output.baselines.no_last = self.final_no_last_baseline;
-            }
-            output
-        })
+        self.cache
+            .as_mut()?
+            .get(&(*input).into_taffy())
+            .map(|cached| {
+                let mut output = LayoutOutput::from_taffy(cached);
+                if input.run_mode == RunMode::PerformLayout {
+                    output.overflow_origin = self.final_overflow_origin;
+                    output.baselines.no_last = self.final_no_last_baseline;
+                }
+                output
+            })
     }
 
     /// Store the `output` computed for `input`.
     #[inline]
     pub(crate) fn store(&mut self, input: &LayoutInput, output: LayoutOutput) {
+        if input.run_mode == RunMode::PerformHiddenLayout {
+            return;
+        }
         if input.run_mode == RunMode::PerformLayout {
             self.final_layout_stale = false;
             self.final_overflow_origin = output.overflow_origin;
             self.final_no_last_baseline = output.baselines.no_last;
         }
         self.cache
+            .get_or_insert_with(Box::default)
             .store(&(*input).into_taffy(), output.into_taffy());
     }
 
@@ -117,10 +126,15 @@ impl LayoutCache {
     /// Drop all entries.
     #[inline]
     pub(crate) fn clear(&mut self) {
-        self.cache.clear();
+        if let Some(cache) = &mut self.cache {
+            cache.clear();
+        }
         self.final_overflow_origin = OverflowOrigin::ScrollOrigin;
         self.final_no_last_baseline = false;
         self.widths.clear();
         self.final_layout_stale = false;
     }
 }
+
+#[cfg(test)]
+mod tests;

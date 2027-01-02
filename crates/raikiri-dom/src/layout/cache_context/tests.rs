@@ -672,3 +672,28 @@ fn sparse_publication_preserves_source_keys_and_drops_all_generated_kinds() {
     cache.local_override_changed(Source(3));
     assert!(cache.entries.get_mut().rest.is_empty());
 }
+
+#[test]
+fn snapshots_copy_only_entries_that_can_be_restored() {
+    let mut doc = Document::new();
+    let cascade = crate::layout::test_support::cascaded(&doc);
+    let mut tree = LayoutSession::bridged(&mut doc, &cascade);
+    let id = protocol::NodeId::from(0usize);
+    let input = layout_input(10.0);
+    tree.with_cache_frame(0, ViewContext::default(), |tree| {
+        tree.cache_store(id, &input, LayoutOutput::HIDDEN);
+        let mut valid = tree.clone_layout_cache(0);
+        assert!(valid.cache.get(&input).is_some());
+        tree.nodes[0].cache.clear();
+        tree.restore_layout_cache(0, valid);
+        assert!(tree.cache_get(id, &input).is_some());
+    });
+    tree.layout_cache_context.invalidate();
+    let mut stale = tree.clone_layout_cache(0);
+    assert!(stale.cache.get(&input).is_none());
+    tree.with_cache_frame(0, ViewContext::default(), |tree| {
+        tree.cache_store(id, &input, LayoutOutput::HIDDEN);
+        tree.restore_layout_cache(0, stale);
+        assert!(tree.cache_get(id, &input).is_none());
+    });
+}
