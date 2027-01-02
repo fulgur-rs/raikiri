@@ -60,7 +60,7 @@ fn decoration_preparation_checks_budget_and_cancellation_before_publication() {
             page_name: None,
         }];
         let control = crate::PageLayoutControl::default();
-        let (pages, roots, _, _, cache, _) =
+        let (pages, (roots, _), _, _, cache, _) =
             project_slices_with_control(&doc, &cascade, page, &slices, &[], &control).unwrap();
         for abort_at in 0..=12 {
             let checks = Cell::new(0);
@@ -612,7 +612,7 @@ fn generated_image_projection_work_stays_linear_in_page_count() {
             })
             .collect();
         let control = crate::PageLayoutControl::default();
-        let (pages, roots, _, _, cache, _) =
+        let (pages, (roots, _), _, _, cache, _) =
             project_slices_with_control(&doc, &cascade, page, &slices, &[], &control).unwrap();
         let budget = usize::MAX / 2;
         let mut work = ProjectionWork::new(&control, budget);

@@ -317,6 +317,28 @@ impl FlowAxis {
     }
 }
 
+/// Fragment clips for the text placements of a single projection. Most
+/// paragraphs have no clip. Consecutive placements in a column often share one.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct TextRootClips(Vec<raikiri_traits::PaintClip>);
+
+impl TextRootClips {
+    pub(crate) fn store(
+        &mut self,
+        clip: Option<raikiri_traits::PaintClip>,
+    ) -> Option<std::num::NonZeroUsize> {
+        let clip = clip?;
+        if self.0.last() != Some(&clip) {
+            self.0.push(clip);
+        }
+        std::num::NonZeroUsize::new(self.0.len())
+    }
+
+    pub(crate) fn get(&self, id: std::num::NonZeroUsize) -> raikiri_traits::PaintClip {
+        self.0[id.get() - 1]
+    }
+}
+
 /// A paragraph or standalone list marker, at its origin in
 /// the shared flow space (the space of [`PageFragment::content_origin_y`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -335,8 +357,8 @@ pub(crate) struct ProjectedTextRoot {
     pub(crate) is_repeat: bool,
     /// Restrict this placement to its committed column, when reached through a fragment.
     pub(crate) fragmentainer: Option<usize>,
-    /// Intersection of explicit fragment clips in shared flow coordinates.
-    pub(crate) fragment_clip: Option<raikiri_traits::PaintClip>,
+    /// One-based index of the intersected fragment clip in shared flow coordinates.
+    pub(crate) fragment_clip: Option<std::num::NonZeroUsize>,
     /// Placement-specific overflow ancestors, including this paragraph's local clip.
     pub(crate) overflow_chain: Option<usize>,
     /// How far down the painter moves the paragraph by the relative offsets

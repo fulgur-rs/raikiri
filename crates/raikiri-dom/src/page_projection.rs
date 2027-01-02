@@ -20,7 +20,7 @@ use raikiri_traits::{NodeId, PageBox, PaintRect, PaintTransform};
 use records::{
     OverflowClipSource, PageFragment, PageFragmentEvent, PageFragmentInsets,
     PageFragmentOrientation, PageFragmentPageGeometry, PageFragmentRect,
-    PlacementOverflowClipSource, ProjectedTextRoot,
+    PlacementOverflowClipSource, ProjectedTextRoot, TextRootClips,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -34,6 +34,7 @@ pub(crate) struct PageProjection {
     links: Vec<Vec<PageLink>>,
     /// Paragraphs and standalone markers, in document order.
     text_roots: Vec<ProjectedTextRoot>,
+    text_clips: TextRootClips,
     /// For each page fragment, the indices of the text roots that can draw
     /// on it, so a page's runs do not walk every paragraph of the document.
     text_roots_by_page: Vec<Vec<usize>>,
@@ -82,6 +83,7 @@ impl PageProjection {
         self.pages.clear();
         self.links.clear();
         self.text_roots.clear();
+        self.text_clips = TextRootClips::default();
         self.text_roots_by_page.clear();
         self.text_index = text_index::PageTextIndex::default();
         self.run_context = text_runs::RunContext::default();
@@ -371,15 +373,21 @@ impl Document {
                 )
             })
             .collect();
-        let (pages, text_roots, overflow_clips, placement_overflow_clips, paragraphs, remaining) =
-            crate::layout::project_slices_with_control(
-                self,
-                cascade,
-                fallback_page_box,
-                slices,
-                &geometries,
-                control,
-            )?;
+        let (
+            pages,
+            (text_roots, text_clips),
+            overflow_clips,
+            placement_overflow_clips,
+            paragraphs,
+            remaining,
+        ) = crate::layout::project_slices_with_control(
+            self,
+            cascade,
+            fallback_page_box,
+            slices,
+            &geometries,
+            control,
+        )?;
         let markers = text_runs::prepare_markers(self, cascade, &text_roots, &pages)?;
         let mut work = crate::layout::ProjectionWork::with_remaining(
             control,
@@ -476,6 +484,7 @@ impl Document {
             pages,
             links,
             text_roots,
+            text_clips,
             text_roots_by_page,
             text_index,
             continuation_lines,

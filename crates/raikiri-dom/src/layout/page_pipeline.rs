@@ -49,7 +49,7 @@ use super::table::headers::HeaderRepeats;
 use super::taffy_adapter::CollapsibleMarginSet;
 use super::*;
 use crate::node::FormattingContext;
-use crate::page_projection::records::OverflowClipSource;
+use crate::page_projection::records::{OverflowClipSource, TextRootClips};
 use raikiri_layout_style::values::{BoxSizing, MaybeResolve, Position, ResolveOrZero};
 use raikiri_traits::{PaintInsets, PaintRect};
 use std::cell::{Cell, RefCell};
@@ -57,7 +57,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type ProjectedSlices = (
     Vec<PageFragment>,
-    Vec<ProjectedTextRoot>,
+    (Vec<ProjectedTextRoot>, TextRootClips),
     BTreeMap<NodeId, OverflowClipSource>,
     Vec<PlacementOverflowClipSource>,
     ParagraphCache,
@@ -3587,7 +3587,7 @@ pub(crate) fn project_slices(
     BTreeMap<NodeId, OverflowClipSource>,
     Vec<PlacementOverflowClipSource>,
 ) {
-    let (pages, roots, clips, placements, _, _) = project_slices_with_control(
+    let (pages, (roots, _), clips, placements, _, _) = project_slices_with_control(
         document,
         cascade,
         page_box,
@@ -3747,7 +3747,6 @@ pub(crate) fn project_slices_with_control(
         document.fragment_tree.work_limit(document.nodes.len()),
     );
     work.check()?;
-    let text_roots = Vec::new();
     // A root with `display: none` generates no boxes, so its pages carry no
     // fragments, text, or links.
     let root_generates_box = BoxPropertiesRef::from_computed(cascade.root_element_computed())
@@ -3756,7 +3755,7 @@ pub(crate) fn project_slices_with_control(
     let Some(body_id) = find_body(document).filter(|_| root_generates_box) else {
         return Ok((
             pages,
-            text_roots,
+            Default::default(),
             BTreeMap::new(),
             Vec::new(),
             ParagraphCache::default(),
@@ -3767,6 +3766,7 @@ pub(crate) fn project_slices_with_control(
     let WalkedSources {
         mut nodes,
         mut text_roots,
+        text_clips,
         placement_overflow_clips,
         paragraph_cache,
         repeated_placement_nodes,
@@ -3783,7 +3783,7 @@ pub(crate) fn project_slices_with_control(
 
     Ok((
         pages,
-        text_roots,
+        (text_roots, text_clips),
         clip_sources,
         placement_overflow_clips,
         paragraph_cache,

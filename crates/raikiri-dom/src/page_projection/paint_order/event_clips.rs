@@ -71,9 +71,10 @@ impl LineClips {
                     );
                 }
             }
-            let Some(mut clip) = root.fragment_clip else {
+            let Some(id) = root.fragment_clip else {
                 continue;
             };
+            let mut clip = document.page_projection.text_clips.get(id);
             let source = crate::generated_content::generated_origin(root.node)
                 .map_or_else(|| document.ifc_source_owner(root.node), |(owner, _)| owner);
             let mut repeat = root.is_repeat;

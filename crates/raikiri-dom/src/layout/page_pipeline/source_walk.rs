@@ -12,6 +12,7 @@ use super::{
 };
 use crate::fragment::LayoutFragment;
 use crate::node::Node;
+use crate::page_projection::records::TextRootClips;
 use raikiri_traits::PaintClip;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use std::sync::Arc;
 pub(super) struct WalkedSources {
     pub(super) nodes: Vec<PageFragmentSource>,
     pub(super) text_roots: Vec<ProjectedTextRoot>,
+    pub(super) text_clips: TextRootClips,
     pub(super) placement_overflow_clips: Vec<PlacementOverflowClipSource>,
     pub(super) paragraph_cache: ParagraphCache,
     /// The nodes placed more than once, and everything below them.
@@ -44,6 +46,7 @@ pub(super) fn walk_sources(
         paragraphs: Paragraphs::default(),
         sources: Vec::new(),
         text_roots: Vec::new(),
+        text_clips: TextRootClips::default(),
         placement_overflow_clips: Vec::new(),
     };
     while let Some(visit) = walk.stack.pop() {
@@ -56,6 +59,7 @@ pub(super) fn walk_sources(
     Ok(WalkedSources {
         nodes: walk.sources,
         text_roots: walk.text_roots,
+        text_clips: walk.text_clips,
         placement_overflow_clips: walk.placement_overflow_clips,
         paragraph_cache: walk.paragraphs.cache,
         repeated_placement_nodes: walk.fragments.repeated,
@@ -249,6 +253,7 @@ struct SourceWalk<'a> {
     paragraphs: Paragraphs,
     sources: Vec<PageFragmentSource>,
     text_roots: Vec<ProjectedTextRoot>,
+    text_clips: TextRootClips,
     placement_overflow_clips: Vec<PlacementOverflowClipSource>,
 }
 
@@ -310,8 +315,9 @@ impl<'a> SourceWalk<'a> {
         };
         let own_overflow_source = self.placement_overflow_source(&reached, visit.overflow_chain);
         let content_overflow_chain = own_overflow_source.or(visit.overflow_chain);
-        self.text_roots
-            .extend(self.list_marker_root(&reached, &visit, own_fragment));
+        if let Some(marker) = self.list_marker_root(&reached, &visit, own_fragment) {
+            self.text_roots.push(marker);
+        }
         self.enter_paragraph_roots(&reached, &visit, content_overflow_chain, work)?;
         // An inline element of an inline engine paragraph is where its pieces
         // are on the lines; its recorded location is relative to its nearest
@@ -414,7 +420,7 @@ impl<'a> SourceWalk<'a> {
     /// The text root of the marker of a list item whose marker is not laid
     /// out inside its first paragraph.
     fn list_marker_root(
-        &self,
+        &mut self,
         placed: &PlacedBox<'_>,
         visit: &ProjectionVisit,
         own_fragment: Option<&LayoutFragment>,
@@ -436,7 +442,7 @@ impl<'a> SourceWalk<'a> {
             fragmentainer: None,
             // The marker paints with the box of its item, inside any clip
             // that cuts only that box.
-            fragment_clip: visit.box_clip,
+            fragment_clip: self.text_clips.store(visit.box_clip),
             overflow_chain: visit.overflow_chain,
             painted_shift: visit.painted_shift,
         })
@@ -521,7 +527,7 @@ impl<'a> SourceWalk<'a> {
                     lines_along_x: self.paragraphs.vertical.contains_key(&root_id),
                     is_repeat,
                     fragmentainer: column,
-                    fragment_clip: visit.fragment_clip,
+                    fragment_clip: self.text_clips.store(visit.fragment_clip),
                     overflow_chain,
                     painted_shift: visit.painted_shift,
                 });
