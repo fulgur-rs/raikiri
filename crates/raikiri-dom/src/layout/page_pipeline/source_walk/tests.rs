@@ -158,3 +158,40 @@ fn a_cached_owner_without_an_active_column_remains_suppressed() {
     assert!(hidden.groups().is_none());
     assert!(Arc::ptr_eq(&hidden.data, &paragraphs.cache[&root].combined));
 }
+
+#[test]
+fn source_growth_uses_the_node_count_once_then_resumes_geometric_growth() {
+    let fixture = block_fixture_with_ahem("width:10px", |doc, root| {
+        doc.append_text(root, "X");
+    });
+    let (mut doc, cascade, root) = (fixture.doc, fixture.cascade, fixture.root);
+    crate::layout_single_page(
+        &mut doc,
+        &cascade,
+        crate::layout::test_support::page_box_800x600(),
+    )
+    .unwrap();
+    let control = crate::PageLayoutControl::default();
+    let mut work = ProjectionWork::new(&control, 100_000);
+    let source = walk_sources(&doc, &cascade, root, &mut work)
+        .unwrap()
+        .nodes
+        .remove(0);
+    for nodes in [10, 16, 100_000] {
+        let mut sources = Vec::with_capacity(8);
+        for i in 0..33 {
+            let mut piece = source.clone();
+            piece.line_start_offset = i;
+            push_source(&mut sources, nodes, piece);
+            let expected = match sources.len() {
+                1..=8 => 8,
+                9..=10 if nodes == 10 => 10,
+                9..=16 => 16,
+                17..=32 => 32,
+                _ => 64,
+            };
+            assert_eq!(sources.capacity(), expected);
+        }
+        assert!(sources.iter().map(|s| s.line_start_offset).eq(0..33));
+    }
+}
