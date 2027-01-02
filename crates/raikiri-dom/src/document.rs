@@ -3124,8 +3124,9 @@ impl Document {
     }
 
     pub(crate) fn set_initial_containing_block(&mut self, node: Node) -> usize {
-        self.box_style_data
-            .invalidate_key(crate::node::arena::BoxKey::InitialContainingBlock);
+        let key = crate::node::arena::BoxKey::InitialContainingBlock;
+        self.box_style_data.pending.remove(key);
+        self.box_style_data.invalidate_key(key);
         self.layout_cache_context.publish_metadata();
         self.nodes.set_initial_containing_block(node)
     }
