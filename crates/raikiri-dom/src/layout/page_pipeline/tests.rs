@@ -17763,10 +17763,10 @@ fn a_box_moves_to_the_next_page_for_each_break_it_avoids() {
     // lead is kept for a first row that stays put as well.
     breaks.row_leads.insert(plain, 7.0);
     let row = context(|context| context.is_table_row = true);
-    let overflow = measure(&breaks, plain, row, &fit);
+    let overflow = measure(&breaks, plain, row.clone(), &fit);
     assert!(overflow.table_row);
     assert_eq!(overflow.table_row_lead, 7.0);
-    let overflow = measure(&breaks, plain, row, &offset_down);
+    let overflow = measure(&breaks, plain, row.clone(), &offset_down);
     assert!(!overflow.table_row);
     assert_eq!(overflow.table_row_lead, 7.0);
     assert!(measure(&breaks, plain, row, &offset_up).table_row);
@@ -17788,7 +17788,7 @@ fn a_box_moves_to_the_next_page_for_each_break_it_avoids() {
     // item always moves, judged where it sits, below its block-start
     // margin.
     let flex_item = context(|context| context.is_flex_item = true);
-    let overflow = measure(&breaks, first, flex_item, &fit);
+    let overflow = measure(&breaks, first, flex_item.clone(), &fit);
     assert!(!overflow.flex_item && !overflow.moves_box());
     let margin_top = BoxFit {
         margin_top: 80.0,
@@ -17797,7 +17797,7 @@ fn a_box_moves_to_the_next_page_for_each_break_it_avoids() {
     let overflow = measure(&breaks, last, flex_item, &fit);
     assert!(!overflow.flex_item && !overflow.moves_box());
     let grid_item = context(|context| context.is_grid_item = true);
-    let overflow = measure(&breaks, plain, grid_item, &fit);
+    let overflow = measure(&breaks, plain, grid_item.clone(), &fit);
     assert!(overflow.grid_item && overflow.moves_box());
     assert!(!measure(&breaks, plain, grid_item, &margin_top).grid_item);
 }
@@ -19176,7 +19176,7 @@ fn a_finished_box_reaches_the_pages_it_runs_through_and_joins_its_flex_flow() {
     // A fixed-height direct block that fits on the paper inside the page
     // decoration stays on its page, whereas one on a page with no decoration
     // runs on.
-    assert_eq!(reach_after(&candidate(direct), padded), (0, 0));
+    assert_eq!(reach_after(&candidate(direct.clone()), padded), (0, 0));
     assert_eq!(reach_after(&candidate(direct), Default::default()), (1, 1));
 
     // A flex item is remembered for the box after it in its named flow.

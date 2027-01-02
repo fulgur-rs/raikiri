@@ -306,12 +306,14 @@ pub(super) struct ElementContext {
     pub(super) textless_line: bool,
 }
 
-#[derive(Clone, Copy)]
+// Text dominates many candidate lists. Keep the element-only break
+// constraints out of the space reserved for each text candidate.
+#[derive(Clone)]
 pub(super) enum BoxContext {
     Text(CandidateFlowContext),
     Element {
         flow: CandidateFlowContext,
-        attributes: ElementContext,
+        attributes: Box<ElementContext>,
     },
 }
 
@@ -319,7 +321,7 @@ impl Default for BoxContext {
     fn default() -> Self {
         Self::Element {
             flow: CandidateFlowContext::default(),
-            attributes: ElementContext::default(),
+            attributes: Box::default(),
         }
     }
 }
@@ -330,74 +332,77 @@ impl BoxContext {
     }
 
     pub(super) fn element(flow: CandidateFlowContext, attributes: ElementContext) -> Self {
-        Self::Element { flow, attributes }
-    }
-
-    fn flow(self) -> CandidateFlowContext {
-        match self {
-            Self::Text(flow) | Self::Element { flow, .. } => flow,
+        Self::Element {
+            flow,
+            attributes: Box::new(attributes),
         }
     }
 
-    fn element_attributes(self) -> Option<ElementContext> {
+    fn flow(&self) -> CandidateFlowContext {
+        match self {
+            Self::Text(flow) | Self::Element { flow, .. } => *flow,
+        }
+    }
+
+    fn element_attributes(&self) -> Option<&ElementContext> {
         match self {
             Self::Text(_) => None,
             Self::Element { attributes, .. } => Some(attributes),
         }
     }
 
-    pub(super) fn leading_inline_line(self) -> Option<super::leading_inline::LeadingInlineLine> {
+    pub(super) fn leading_inline_line(&self) -> Option<super::leading_inline::LeadingInlineLine> {
         self.element_attributes()
             .and_then(|attributes| attributes.leading_inline_line)
     }
 
-    pub(super) fn is_text(self) -> bool {
+    pub(super) fn is_text(&self) -> bool {
         matches!(self, Self::Text(_))
     }
 
-    pub(super) fn is_rendered_leaf(self) -> bool {
+    pub(super) fn is_rendered_leaf(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.is_rendered_leaf)
     }
 
-    pub(super) fn clip_box(self) -> Option<usize> {
+    pub(super) fn clip_box(&self) -> Option<usize> {
         self.element_attributes()
             .and_then(|attributes| attributes.clip_box)
     }
 
-    pub(super) fn is_direct_body_element(self) -> bool {
+    pub(super) fn is_direct_body_element(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.is_direct_body_element)
     }
 
-    pub(super) fn is_table_row(self) -> bool {
+    pub(super) fn is_table_row(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.is_table_row)
     }
 
-    pub(super) fn is_table_caption(self) -> bool {
+    pub(super) fn is_table_caption(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.is_table_caption)
     }
 
-    pub(super) fn is_flex_item(self) -> bool {
+    pub(super) fn is_flex_item(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.is_flex_item)
     }
 
-    pub(super) fn first_grid_row(self) -> Option<super::grid_rows::FirstRow> {
+    pub(super) fn first_grid_row(&self) -> Option<super::grid_rows::FirstRow> {
         self.element_attributes()
             .and_then(|attributes| attributes.first_grid_row)
     }
 
-    pub(super) fn is_grid_item(self) -> bool {
+    pub(super) fn is_grid_item(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.is_grid_item)
     }
 
     /// The unplaced line, or the first lines of a paragraph of blank lines,
     /// that keep the box whole (see [`super::unplaced_line`]).
-    pub(super) fn unplaced_line(self) -> Option<UnplacedBlockLine> {
+    pub(super) fn unplaced_line(&self) -> Option<UnplacedBlockLine> {
         self.element_attributes()
             .and_then(|attributes| attributes.unplaced_line)
             .filter(|line| !line.after_block)
@@ -405,7 +410,7 @@ impl BoxContext {
 
     /// The single unplaced line of the paragraph laid out below a block child
     /// of it (see [`super::unplaced_line_after_block`]).
-    pub(super) fn unplaced_line_after_block(self) -> Option<UnplacedBlockLine> {
+    pub(super) fn unplaced_line_after_block(&self) -> Option<UnplacedBlockLine> {
         self.element_attributes()
             .and_then(|attributes| attributes.unplaced_line)
             .filter(|line| line.after_block)
@@ -413,127 +418,127 @@ impl BoxContext {
 
     /// Whether a page break is avoided between the box and content of its
     /// parent's flow before it (see [`ElementContext::avoided_break_before`]).
-    pub(super) fn avoids_break_before(self) -> bool {
+    pub(super) fn avoids_break_before(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.avoided_break_before)
     }
 
-    pub(super) fn is_unbreakable(self) -> bool {
+    pub(super) fn is_unbreakable(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.unbreakable)
     }
 
     /// The block size of an unbreakable box of `height` that decides whether
     /// it crosses the page end (see [`ElementContext::unbreakable_room`]).
-    pub(super) fn unbreakable_extent(self, height: f32) -> f32 {
+    pub(super) fn unbreakable_extent(&self, height: f32) -> f32 {
         self.element_attributes()
             .and_then(|attributes| attributes.unbreakable_room)
             .map_or(height, |room| room.min(height))
     }
 
-    pub(super) fn closing_edges(self) -> f32 {
+    pub(super) fn closing_edges(&self) -> f32 {
         self.element_attributes()
             .map_or(0.0, |attributes| attributes.closing_edges)
     }
 
-    pub(super) fn closing_edges_inside(self) -> f32 {
+    pub(super) fn closing_edges_inside(&self) -> f32 {
         self.element_attributes()
             .map_or(0.0, |attributes| attributes.closing_edges_inside)
     }
 
-    pub(super) fn closing_edges_span(self) -> f32 {
+    pub(super) fn closing_edges_span(&self) -> f32 {
         self.element_attributes()
             .map_or(0.0, |attributes| attributes.closing_edges_span)
     }
 
-    pub(super) fn closing_edges_last_box(self) -> Option<usize> {
+    pub(super) fn closing_edges_last_box(&self) -> Option<usize> {
         self.element_attributes()
             .and_then(|attributes| attributes.closing_edges_last_box)
             .map(|last| last as usize)
     }
 
-    pub(super) fn avoided_unit(self) -> Option<super::RunUnit> {
+    pub(super) fn avoided_unit(&self) -> Option<super::RunUnit> {
         self.element_attributes()
             .and_then(|attributes| attributes.avoided_unit)
     }
 
-    pub(super) fn leading_piece_end(self) -> Option<f32> {
+    pub(super) fn leading_piece_end(&self) -> Option<f32> {
         self.element_attributes()
             .and_then(|attributes| attributes.leading_piece_end)
     }
 
-    pub(super) fn textless_line(self) -> bool {
+    pub(super) fn textless_line(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.textless_line)
     }
 
-    pub(super) fn leading_block_piece_end(self) -> Option<f32> {
+    pub(super) fn leading_block_piece_end(&self) -> Option<f32> {
         self.element_attributes()
             .and_then(|attributes| attributes.leading_block_piece_end)
     }
 
-    pub(super) fn leading_column_replaced_piece_end(self) -> Option<f32> {
+    pub(super) fn leading_column_replaced_piece_end(&self) -> Option<f32> {
         self.element_attributes()
             .and_then(|attributes| attributes.leading_column_replaced_piece_end)
     }
 
-    pub(super) fn run_tail_edges(self) -> f32 {
+    pub(super) fn run_tail_edges(&self) -> f32 {
         self.element_attributes()
             .map_or(0.0, |attributes| attributes.run_tail_edges)
     }
 
-    pub(super) fn item_tail_edges(self) -> f32 {
+    pub(super) fn item_tail_edges(&self) -> f32 {
         self.element_attributes()
             .map_or(0.0, |attributes| attributes.item_tail_edges)
     }
 
-    pub(super) fn lone_run_head_offset(self) -> Option<f32> {
+    pub(super) fn lone_run_head_offset(&self) -> Option<f32> {
         self.element_attributes()
             .and_then(|attributes| attributes.lone_run_head_offset)
     }
 
-    pub(super) fn closing_edges_float_reach(self) -> f32 {
+    pub(super) fn closing_edges_float_reach(&self) -> f32 {
         self.element_attributes()
             .map_or(0.0, |attributes| attributes.closing_edges_float_reach)
     }
 
-    pub(super) fn closing_edges_gap(self) -> f32 {
+    pub(super) fn closing_edges_gap(&self) -> f32 {
         self.element_attributes()
             .map_or(0.0, |attributes| attributes.closing_edges_gap)
     }
 
-    pub(super) fn capped_edges_block(self) -> Option<usize> {
+    pub(super) fn capped_edges_block(&self) -> Option<usize> {
         self.element_attributes()
             .and_then(|attributes| attributes.capped_edges_block)
     }
 
-    pub(super) fn min_height_edges(self) -> Option<(usize, f32)> {
+    pub(super) fn min_height_edges(&self) -> Option<(usize, f32)> {
         self.element_attributes()
             .and_then(|attributes| attributes.min_height_edges)
     }
 
-    pub(super) fn lines_closing_edges(self) -> f32 {
+    pub(super) fn lines_closing_edges(&self) -> f32 {
         self.flow().lines_closing_edges
     }
 
-    pub(super) fn is_named(self) -> bool {
+    pub(super) fn is_named(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.is_named)
     }
 
-    pub(super) fn is_float_descendant(self) -> bool {
+    pub(super) fn is_float_descendant(&self) -> bool {
         self.flow().is_float_descendant
     }
 
-    pub(super) fn is_out_of_flow_descendant(self) -> bool {
+    pub(super) fn is_out_of_flow_descendant(&self) -> bool {
         self.flow().is_out_of_flow_descendant
     }
 
-    pub(super) fn page_name_in_flow(self) -> bool {
+    pub(super) fn page_name_in_flow(&self) -> bool {
         self.flow().page_name_in_flow
     }
 
-    pub(super) fn deferred_named_break_after(self) -> bool {
+    pub(super) fn deferred_named_break_after(&self) -> bool {
         self.element_attributes()
             .is_some_and(|attributes| attributes.deferred_named_break_after)
     }
@@ -3675,3 +3680,6 @@ fn follows_content_in_cell(document: &LayoutSession<'_>, node_id: usize) -> bool
     }
     false
 }
+
+#[cfg(test)]
+mod tests;
