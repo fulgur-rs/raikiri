@@ -2,6 +2,15 @@
 
 All published crates share one version and one changelog.
 
+## 0.0.27
+
+<!-- changelog: since=raikiri-v0.0.26 through=9b0f9d5a54c47c7492594aef3ed5e2e3667d2389 -->
+
+### Performance
+
+- **dom**: skip repeated page-break scans in tables without row spans (#2943)
+- **dom**: reduce layout cache memory for table cells (#2944)
+
 ## 0.0.26
 
 <!-- changelog: since=raikiri-v0.0.25 through=e9b864ba290b59bd3c7faa0f1c71f3c79e01660a -->
