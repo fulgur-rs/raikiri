@@ -1420,7 +1420,7 @@ fn limits_are_resolved_for_block_inline_flex_grid_and_multicol_boxes_that_are_no
     let mut doc = fixture.doc;
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let mut session = LayoutSession::bridged(&mut doc, &session_cascade);
-    let limits = session.nodes[child].content_limits;
+    let limits = session.nodes[child].content_limits();
     assert_ne!(limits, super::ContentLimits::NONE);
     for context in [
         FormattingContext::Block,
@@ -1867,12 +1867,12 @@ fn flex_grid_boxes_do_not_preserve_logical_min_block_size_keywords() {
         let session_cascade = crate::layout::test_support::cascaded(&doc);
         let tree = LayoutSession::bridged(&mut doc, &session_cascade);
         assert_eq!(
-            tree.nodes[fixture.root].content_limits,
+            tree.nodes[fixture.root].content_limits(),
             super::ContentLimits::NONE,
             "{display} container logical min-block-size is outside this feature"
         );
         assert_eq!(
-            tree.nodes[child].content_limits,
+            tree.nodes[child].content_limits(),
             super::ContentLimits::NONE,
             "{display} item logical min-block-size is outside this feature"
         );

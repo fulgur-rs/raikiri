@@ -1707,7 +1707,7 @@ impl LayoutSession<'_> {
                 // Transfer the ratio in measurement only. Taffy's leaf ratio
                 // floor would otherwise override explicit/max heights.
                 apply_local_sizing(&mut style, &[OwnedPropertyOverride::aspect_ratio(None)]);
-                let limits = tree.nodes[idx].content_limits;
+                let limits = tree.nodes[idx].content_limits();
                 // An authored height gives an auto width through the ratio
                 // (CSS 2.1 10.3.2), also when no parent passes the height in
                 // as a known dimension; taffy's leaf then hands it to the
@@ -1798,7 +1798,7 @@ impl LayoutSession<'_> {
                     item_is_replaced || tree.nodes[idx].is_inline_svg_root(),
                 );
                 let leaf_intrinsic = leaf_intrinsic_size(&tree.nodes[idx]);
-                let limits = tree.nodes[idx].content_limits;
+                let limits = tree.nodes[idx].content_limits();
                 // Natural ratios resolve intrinsic limits; without them,
                 // preserve Taffy's ordinary replaced sizing path.
                 if limits != content_limits::ContentLimits::NONE
@@ -4301,7 +4301,7 @@ fn compute_inline_block_shrink_wrap(
                     | DisplayValue::Grid
                     | DisplayValue::InlineGrid
             ));
-    let limits = tree.nodes[idx].content_limits;
+    let limits = tree.nodes[idx].content_limits();
     // Clone what the leaf path needs before any exclusive tree use below.
     let mut leaf_style = block_flow::style_input::physical(tree, idx);
     zero_cyclic_calc_sizes(
@@ -6789,7 +6789,7 @@ fn with_clamped_keyword_width(
                 style.max_size().width.expand(),
                 ExpandedLengthPercentageAuto::Auto
             )
-    } || tree.nodes[idx].content_limits != content_limits::ContentLimits::NONE
+    } || tree.nodes[idx].content_limits() != content_limits::ContentLimits::NONE
         // Taffy reads the `min-content` width of a container that wraps its
         // items onto vertical lines as the sum of the lines.
         || (space == AvailableSpace::MinContent && content_limits::is_wrapping_column_flex(tree, idx));

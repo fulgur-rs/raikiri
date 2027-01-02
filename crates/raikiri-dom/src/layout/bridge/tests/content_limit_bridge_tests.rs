@@ -104,7 +104,7 @@ fn bridge_retains_raw_content_limits_for_table_parts_and_replaced_nodes() {
     ];
 
     for (node, limits) in expected {
-        assert_eq!(doc.nodes[node].content_limits, limits);
+        assert_eq!(doc.nodes[node].content_limits(), limits);
         let style = &bridged_style(&mut doc, &cascade, node);
         assert_eq!(
             style.min_size,

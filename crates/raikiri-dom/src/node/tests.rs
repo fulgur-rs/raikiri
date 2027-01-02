@@ -602,10 +602,10 @@ fn a_copy_of_a_node_keeps_its_own_box_state() {
 #[cfg(target_pointer_width = "64")]
 fn a_node_without_box_state_stays_small() {
     // The tree fields, the node's kind, the laid-out box, which pagination
-    // moves for text as well, and the content limits, whose lengths cannot be
+    // moves for text as well, and a pointer to optional content limits, which cannot be
     // shared between threads as the initial state is; the other layout-side
     // fields are behind one pointer.
-    assert_eq!(std::mem::size_of::<Node>(), 264);
+    assert_eq!(std::mem::size_of::<Node>(), 240);
     assert!(std::mem::size_of::<BoxState>() <= 848);
 }
 
@@ -775,4 +775,29 @@ fn child_projection_follows_order_and_grid_invalidation_independently() {
     *copy.child_projection_mut() = ChildProjection::default();
     copy.invalidate_grid_rows();
     assert!(copy.child_projection.is_none());
+}
+
+#[test]
+fn content_limits_are_sparse_and_independent_across_clones() {
+    use raikiri_layout_style::values::Dimension;
+    let mut node = Node::new_element("div".into(), None);
+    assert!(node.content_limits.is_none());
+    let mut limits = ContentLimits::NONE;
+    limits.min.width = Dimension::min_content();
+    node.set_content_limits(limits);
+    let copy = node.clone();
+    let original = node.content_limits.as_deref().map(std::ptr::from_ref);
+    limits.max.height = Dimension::fit_content_px(18.0);
+    node.set_content_limits(limits);
+    assert_eq!(node.content_limits(), limits);
+    assert_eq!(
+        original,
+        node.content_limits.as_deref().map(std::ptr::from_ref)
+    );
+    node.set_content_limits(ContentLimits::NONE);
+    assert!(node.content_limits.is_none());
+    assert_eq!(node.content_limits(), ContentLimits::NONE);
+    assert_eq!(copy.content_limits().min.width, Dimension::min_content());
+    assert!(copy.content_limits().max.height.is_auto());
+    assert!(!copy.has_box_state());
 }

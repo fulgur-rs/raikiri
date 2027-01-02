@@ -431,7 +431,7 @@ fn single_caption_minimum_inline_size(
     let max_inputs = probe(AvailableSpace::MaxContent);
     let minimum = doc.compute_child_layout(NodeId::from(caption), min_inputs);
     let maximum = doc.compute_child_layout(NodeId::from(caption), max_inputs);
-    let limits = doc.nodes[caption].content_limits;
+    let limits = doc.nodes[caption].content_limits();
     let min_content = if vertical {
         minimum.size.height
     } else {
@@ -1481,7 +1481,7 @@ fn compute_table_layout_checked(
         // container, §17.5.2.2) instead of stretch-to-fill. A specified width
         // keeps the previous basis (`effective_known`, the taffy-resolved outer
         // width — subtracting insets recovers the content box).
-        let wrapper_limits = doc.nodes[table_idx].content_limits;
+        let wrapper_limits = doc.nodes[table_idx].content_limits();
         let (wrapper_minimum, wrapper_maximum, constrained_available_space) = if wrapper_limits
             .min
             .width
@@ -2369,7 +2369,7 @@ fn compute_table_layout_checked(
                         return constrain_cell_intrinsic_widths(
                             doc,
                             cell.node_id,
-                            doc.nodes[cell.node_id].content_limits,
+                            doc.nodes[cell.node_id].content_limits(),
                             min_content,
                             width,
                             &pass.inputs,
@@ -4394,7 +4394,7 @@ fn measure_cell_width(
     constrain_cell_intrinsic_widths(
         doc,
         cell.node_id,
-        doc.nodes[cell.node_id].content_limits,
+        doc.nodes[cell.node_id].content_limits(),
         min_content,
         max_content,
         &inputs,

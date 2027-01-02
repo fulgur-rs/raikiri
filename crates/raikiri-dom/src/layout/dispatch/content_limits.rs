@@ -275,7 +275,7 @@ pub(super) fn with_content_limits(
     dispatch: impl FnOnce(&mut LayoutSession<'_>, NodeId, LayoutInput) -> LayoutOutput,
 ) -> LayoutOutput {
     let idx = usize::from(node_id);
-    let limits = tree.nodes[idx].content_limits;
+    let limits = tree.nodes[idx].content_limits();
     if !applies(tree, idx, &limits) {
         return dispatch(tree, node_id, inputs);
     }
@@ -412,7 +412,7 @@ fn vertical_inline_bounds(
         // the ratio gives its block size, whatever its content holds (CSS
         // Sizing 4 §5.1), as `automatic_height` finds for a horizontal box.
         // The automatic minimum of a flex item keeps the size of its content.
-        let own = tree.nodes[idx].content_limits;
+        let own = tree.nodes[idx].content_limits();
         let authored = |size: Dimension| !size.is_auto() && !is_stretch(size);
         let style = tree.physical_style(idx);
         if (authored(own.min.height) || authored(own.max.height))
@@ -1009,7 +1009,7 @@ pub(crate) fn with_oof_child_content_limits(
     dispatch: impl FnOnce(&mut LayoutSession<'_>, NodeId, LayoutInput) -> LayoutOutput,
 ) -> LayoutOutput {
     let idx = usize::from(node_id);
-    let limits = tree.nodes[idx].content_limits;
+    let limits = tree.nodes[idx].content_limits();
     if limits == ContentLimits::NONE || !is_oof_box(tree, idx) || is_table_content_limits(tree, idx)
     {
         return dispatch(tree, node_id, inputs);
@@ -1121,7 +1121,7 @@ pub(crate) fn with_oof_content_limits<R>(
         })
         .into_iter()
         .filter(|&idx| {
-            tree.nodes[idx].content_limits != ContentLimits::NONE
+            tree.nodes[idx].content_limits() != ContentLimits::NONE
                 && is_oof_box(tree, idx)
                 && !is_table_content_limits(tree, idx)
         })
@@ -1182,7 +1182,7 @@ pub(crate) fn with_oof_content_limits<R>(
                     let Some(positioned_inputs) = constrained_inputs.get(&idx) else {
                         continue;
                     };
-                    let limits = tree.nodes[idx].content_limits;
+                    let limits = tree.nodes[idx].content_limits();
                     let node_id = NodeId::from(idx);
                     let width = if limits.has_width()
                         || (is_replaced_content(tree, idx) && limits.has_height())
@@ -1589,7 +1589,7 @@ fn ratio_stated_size_clamp(
 /// about: not a table, not replaced, not in a vertical writing mode, and with
 /// no limits on its content.
 fn is_plain_ratio_box(tree: &LayoutSession<'_>, idx: usize) -> bool {
-    tree.nodes[idx].content_limits == ContentLimits::NONE
+    tree.nodes[idx].content_limits() == ContentLimits::NONE
         && !is_table_content_limits(tree, idx)
         && !is_replaced_content(tree, idx)
         && !tree.has_vertical_writing_mode(idx)
@@ -2612,7 +2612,7 @@ pub(super) fn resolve_width_in_style(
     let idx = usize::from(child);
     // The parent resolves a `stretch` width itself, in the room it finds for
     // the child.
-    let limits = tree.nodes[idx].content_limits.without_stretch_widths();
+    let limits = tree.nodes[idx].content_limits().without_stretch_widths();
     if !limits.has_width() || !applies(tree, idx, &limits) {
         return;
     }
@@ -2647,7 +2647,7 @@ pub(crate) fn vertical_child_inline_bounds(
     parent_size: Size<Option<f32>>,
     room: f32,
 ) -> InlineBounds {
-    let limits = tree.nodes[node].content_limits;
+    let limits = tree.nodes[node].content_limits();
     if !limits.has_height()
         || !applies(tree, node, &limits)
         || !resolves_on_vertical_axes(tree, node)
@@ -2711,7 +2711,7 @@ pub(crate) fn resolve_stretch_height_limits_in_style(
     basis: f32,
 ) {
     let idx = usize::from(child);
-    let limits = tree.nodes[idx].content_limits;
+    let limits = tree.nodes[idx].content_limits();
     let Some(room) = room else {
         return;
     };
@@ -2746,7 +2746,7 @@ pub(crate) fn with_width_limits<R>(
     room: f32,
     f: impl FnOnce(&mut LayoutSession<'_>) -> R,
 ) -> R {
-    let limits = tree.nodes[node].content_limits;
+    let limits = tree.nodes[node].content_limits();
     if !limits.has_width() || !applies(tree, node, &limits) {
         return f(tree);
     }
@@ -2954,7 +2954,7 @@ fn with_resolved_grid_item_limits(
     let children = tree.child_ids(node_id).collect::<Vec<_>>();
     let has_percentage_limit = children.iter().any(|&child| {
         let idx = usize::from(child);
-        let limits = tree.nodes[idx].content_limits;
+        let limits = tree.nodes[idx].content_limits();
         applies_to_parent_item(tree, idx, &limits) && has_area_relative_limit(&limits)
     });
     if !has_percentage_limit {
@@ -2965,7 +2965,7 @@ fn with_resolved_grid_item_limits(
         .iter()
         .map(|&child| usize::from(child))
         .filter(|&idx| {
-            let limits = tree.nodes[idx].content_limits;
+            let limits = tree.nodes[idx].content_limits();
             applies_to_parent_item(tree, idx, &limits)
         })
         .collect::<Vec<_>>();
@@ -3038,7 +3038,7 @@ pub(super) fn with_flex_line_item_limits(
         .child_ids(node_id)
         .map(usize::from)
         .filter(|&idx| {
-            let limits = tree.nodes[idx].content_limits;
+            let limits = tree.nodes[idx].content_limits();
             let (min, max) = cross_limits(&limits, row);
             tree.nodes[idx].layout_display() != Display::None
                 && !is_oof_box(tree, idx)
@@ -3160,7 +3160,7 @@ fn line_changes_item(
     if container.is_some_and(|cross| (line - cross).abs() <= SAME_EDGE) {
         return false;
     }
-    let limits = tree.nodes[idx].content_limits;
+    let limits = tree.nodes[idx].content_limits();
     let (min, max) = cross_limits(&limits, row);
     let layout = tree.nodes[idx].layout;
     let size = if row {
@@ -3201,7 +3201,7 @@ fn every_line_holds_its_share(
     let held = lines
         .aligned
         .iter()
-        .filter(|&(&idx, _)| is_stretch(cross_limits(&tree.nodes[idx].content_limits, row).0))
+        .filter(|&(&idx, _)| is_stretch(cross_limits(&tree.nodes[idx].content_limits(), row).0))
         .map(|(_, room)| room.line)
         .collect::<HashSet<_>>();
     share > SAME_EDGE && held.len() as f32 == (lines.free_room / share).round()
@@ -3224,7 +3224,7 @@ impl ItemLimits {
         idx: usize,
         parent_size: Size<Option<f32>>,
     ) -> Self {
-        let mut limits = tree.nodes[idx].content_limits;
+        let mut limits = tree.nodes[idx].content_limits();
         let ratio_minimum = (tree.nodes[container].formatting_context == FormattingContext::Flex)
             .then(|| ratio_minimum(tree, container, idx, parent_size, &limits))
             .flatten();
@@ -4776,7 +4776,7 @@ fn automatic_height(
     // that height is set aside. The automatic minimum of a flex item, measured
     // here too, keeps the height of its content. Replaced content resolves
     // its keywords with its natural ratio apart from this.
-    let own = tree.nodes[idx].content_limits;
+    let own = tree.nodes[idx].content_limits();
     let authored = |size: Dimension| !size.is_auto() && !is_stretch(size);
     let style = tree.physical_style(idx);
     if (authored(own.min.height) || authored(own.max.height))
@@ -4997,7 +4997,7 @@ impl HeldMargins {
 /// Whether sizing needs the parent's held-margin context for a stretch
 /// height limit, or for a table's own stretch height before its grid limits.
 pub(crate) fn needs_stretch_height_room(tree: &LayoutSession<'_>, child: usize) -> bool {
-    let limits = tree.nodes[child].content_limits;
+    let limits = tree.nodes[child].content_limits();
     is_stretch(limits.min.height)
         || is_stretch(limits.max.height)
         || (is_table_content_limits(tree, child)
@@ -5008,7 +5008,7 @@ pub(crate) fn needs_stretch_height_room(tree: &LayoutSession<'_>, child: usize) 
 /// `max-width`. A parent that places the box beside floats finds the room it
 /// stretches to there, so it applies these itself (see [`StretchWidths::clamp`]).
 pub(crate) fn stretch_widths(tree: &LayoutSession<'_>, child: usize) -> StretchWidths {
-    let limits = tree.nodes[child].content_limits;
+    let limits = tree.nodes[child].content_limits();
     StretchWidths {
         min: is_stretch(limits.min.width),
         max: is_stretch(limits.max.width),

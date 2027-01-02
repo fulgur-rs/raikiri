@@ -15,6 +15,7 @@ use raikiri_layout_geometry::{BoxLayout, Size};
 use raikiri_layout_style::values::{Display, Position};
 use smol_str::SmolStr;
 
+use crate::layout::dispatch::content_limits::ContentLimits;
 use crate::layout::taffy_adapter::LayoutCache;
 
 use raikiri_style::property::{
@@ -554,7 +555,8 @@ pub struct Node {
     /// The `min-*` and `max-*` sizes of this box that are intrinsic sizing
     /// keywords, which Taffy's style cannot hold; layout resolves them to
     /// lengths when it lays the box out.
-    pub(crate) content_limits: crate::layout::dispatch::content_limits::ContentLimits,
+    /// Absent before layout and whenever all four dimensions are auto.
+    content_limits: Option<Box<ContentLimits>>,
     /// The box this node was last laid out as. Other crates read it through
     /// [`Node::layout`] and cannot write it.
     ///
@@ -983,6 +985,24 @@ impl std::ops::DerefMut for Node {
 }
 
 impl Node {
+    #[inline]
+    pub(crate) fn content_limits(&self) -> ContentLimits {
+        self.content_limits
+            .as_deref()
+            .copied()
+            .unwrap_or(ContentLimits::NONE)
+    }
+
+    pub(crate) fn set_content_limits(&mut self, limits: ContentLimits) {
+        if limits == ContentLimits::NONE {
+            self.content_limits = None;
+        } else if let Some(stored) = self.content_limits.as_deref_mut() {
+            *stored = limits;
+        } else {
+            self.content_limits = Some(Box::new(limits));
+        }
+    }
+
     // The caller checks the actual display after the root has been blockified.
     pub(crate) fn is_non_atomic_inline_element(&self) -> bool {
         use crate::layout::ifc::projection::{ATOMIC_TAGS, REPLACED_BOX_TAGS};
@@ -1098,7 +1118,7 @@ impl Node {
             parent: None,
             flags: NodeFlags::IS_IN_DOCUMENT,
             data,
-            content_limits: crate::layout::dispatch::content_limits::ContentLimits::NONE,
+            content_limits: None,
             layout: BoxLayout::with_order(0),
             state: None,
         }
