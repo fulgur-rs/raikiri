@@ -577,11 +577,12 @@ fn apply_computed_to_style_in_session_inner(
         } else {
             cv
         };
-        doc.nodes[idx].content_limits = bridge_content_limits(
+        let limits = bridge_content_limits(
             content_limit_values,
             &mut calc_values,
             &mut doc.context.layout_warnings,
         );
+        doc.nodes[idx].set_content_limits(limits);
         report_non_finite_rest(cv, &mut doc.context.layout_warnings);
         // The container an `auto` self-alignment borrows from is the nearest
         // ancestor that makes a box: `display: contents` ones are flattened

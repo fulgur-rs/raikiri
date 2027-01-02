@@ -2020,7 +2020,7 @@ fn bridged_content_limits(
         .map(|child| {
             let style = &bridged_style(&mut doc, &cascade, child);
             (
-                doc.nodes[child].content_limits,
+                doc.nodes[child].content_limits(),
                 style.min_size,
                 style.max_size,
             )
@@ -2277,11 +2277,11 @@ fn a_display_contents_parent_passes_its_own_container_to_the_content_limits() {
     apply_computed_to_style(&mut doc, &cascade).expect("bridge Ok");
 
     assert_eq!(
-        doc.nodes[items[0]].content_limits.min.width,
+        doc.nodes[items[0]].content_limits().min.width,
         Dimension::max_content()
     );
     assert_eq!(
-        doc.nodes[items[1]].content_limits.min.width,
+        doc.nodes[items[1]].content_limits().min.width,
         Dimension::max_content()
     );
 }

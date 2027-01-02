@@ -136,7 +136,7 @@ fn height_memo_distinguishes_the_effective_percentage_height_basis() {
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
     tree.sync_layout_cache_mutations();
-    let limits = tree.nodes[child].content_limits;
+    let limits = tree.nodes[child].content_limits();
     let heights = scoped(&mut tree, |tree| {
         [100.0, 200.0].map(|height| {
             height_bounds(
@@ -164,7 +164,7 @@ fn height_memo_distinguishes_preferred_width_kept_by_the_probe() {
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
     tree.sync_layout_cache_mutations();
-    let limits = tree.nodes[child].content_limits;
+    let limits = tree.nodes[child].content_limits();
     let mut inputs = input(200.0, 300.0);
     inputs.known_dimensions = Size::NONE;
     inputs.known_dimensions_are_definite = Size {
@@ -215,7 +215,7 @@ fn height_memo_tracks_current_border_widths() {
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
     tree.sync_layout_cache_mutations();
-    let limits = tree.nodes[child].content_limits;
+    let limits = tree.nodes[child].content_limits();
     let mut inputs = input(100.0, 0.0);
     inputs.known_dimensions.height = None;
     let heights = scoped(&mut tree, |tree| {
@@ -262,7 +262,7 @@ fn paragraph_height_memo_tracks_the_active_flex_edge_basis() {
     let session_cascade = crate::layout::test_support::cascaded(&doc);
     let mut tree = LayoutSession::bridged(&mut doc, &session_cascade);
     tree.sync_layout_cache_mutations();
-    let limits = tree.nodes[child].content_limits;
+    let limits = tree.nodes[child].content_limits();
     let mut inputs = input(100.0, 0.0);
     inputs.known_dimensions.height = None;
     inputs.parent_size.width = None;
