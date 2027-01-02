@@ -18,6 +18,7 @@ use raikiri_style::property::{
 use raikiri_style::resolve::ComputedLengthPercentageOrAuto;
 use raikiri_style::{CascadeResult, ComputedValues, PseudoElem};
 use raikiri_traits::{NodeId, NodeKind, PaintTransform};
+use rustc_hash::FxHashMap;
 use shodo::geometry::WritingMode;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -650,25 +651,48 @@ pub(super) struct RunContext {
     page_areas_vary: bool,
 }
 
+enum Placements {
+    Once(Option<usize>),
+    Many(FxHashMap<Option<usize>, usize>),
+}
+
+fn root_placements(roots: &[ProjectedTextRoot]) -> FxHashMap<usize, Placements> {
+    // Column fragments can repeat the same root many times. Reserve only
+    // for placements outside columns, which usually have distinct roots.
+    let count = roots.iter().filter(|r| r.fragmentainer.is_none()).count();
+    let mut placements = FxHashMap::with_capacity_and_hasher(count, Default::default());
+    for root in roots {
+        placements
+            .entry(root.node)
+            .and_modify(|seen| {
+                let columns = match seen {
+                    Placements::Once(first) => {
+                        let mut columns = FxHashMap::default();
+                        columns.insert(*first, 1);
+                        *columns.entry(root.fragmentainer).or_default() += 1;
+                        *seen = Placements::Many(columns);
+                        return;
+                    }
+                    Placements::Many(columns) => columns,
+                };
+                *columns.entry(root.fragmentainer).or_default() += 1;
+            })
+            .or_insert(Placements::Once(root.fragmentainer));
+    }
+    placements
+}
+
 impl RunContext {
     pub(super) fn new(
         document: &Document,
         roots: &[ProjectedTextRoot],
         pages: &[PageFragment],
     ) -> Self {
-        let mut placements = HashMap::<usize, HashMap<Option<usize>, usize>>::new();
-        for root in roots {
-            *placements
-                .entry(root.node)
-                .or_default()
-                .entry(root.fragmentainer)
-                .or_default() += 1;
-        }
         let mut overlapping = HashSet::new();
-        for (root, columns) in placements {
-            if columns.values().sum::<usize>() < 2 {
+        for (root, placements) in root_placements(roots) {
+            let Placements::Many(columns) = placements else {
                 continue;
-            }
+            };
             let Some(node) = document.ifc_layout_node(root) else {
                 overlapping.insert(generated_origin(root).map_or(root, |(owner, _)| owner));
                 continue;
