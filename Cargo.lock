@@ -2610,7 +2610,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "raikiri"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2633,7 +2633,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-bench"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-cascade-diff"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "bytes",
  "raikiri-html",
@@ -2662,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-dom"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "bitflags",
  "criterion",
@@ -2691,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-html"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "bytes",
  "criterion",
@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-js"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -2762,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-layout-diff"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "raikiri-dom",
  "raikiri-html",
@@ -2775,11 +2775,11 @@ dependencies = [
 
 [[package]]
 name = "raikiri-layout-geometry"
-version = "0.0.25"
+version = "0.0.26"
 
 [[package]]
 name = "raikiri-layout-style"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "cssparser",
  "raikiri-layout-geometry",
@@ -2789,7 +2789,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-net"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "bytes",
  "data-url",
@@ -2807,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-paint"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2829,7 +2829,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-style"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "criterion",
  "cssparser",
@@ -2843,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-svg"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "cssparser",
  "data-url",
@@ -2859,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-traits"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "bytes",
  "libc",
@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-vrt"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2888,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "raikiri-wpt"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
