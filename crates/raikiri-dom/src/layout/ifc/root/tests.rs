@@ -6,10 +6,22 @@ use crate::layout::test_support::with_ahem;
 #[test]
 fn debug_reports_fragment_box_placement_count() {
     let lines = IfcLines {
+        extras: Some(Box::new(IfcLinesExtras {
+            fragment_box_placements: vec![IfcBoxFragment {
+                node_id: 1,
+                fragmentainer: 0,
+                rect: crate::fragment::FragmentRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 20.0,
+                },
+            }],
+            ..Default::default()
+        })),
         width: 100.0,
         lines: std::sync::Arc::new(Vec::new()),
         object_text_prefixes: Default::default(),
-        oof_candidates: OofCandidates::new(),
         height: 0.0,
         beside_floats: false,
         below_floats: false,
@@ -18,31 +30,11 @@ fn debug_reports_fragment_box_placement_count() {
         escaping_margin: CollapsibleMarginSet::ZERO,
         leading_block_margin: None,
         leading_block_baseline: None,
-        block_line_starts: Vec::new(),
-        generated_block_starts: Vec::new(),
-        generated_block_lines: Vec::new(),
         first_block_start: None,
-        block_starts: Vec::new(),
         flow_end: 0.0,
         clamp_height_cap: None,
-        block_ends: Vec::new(),
-        block_boxes: Vec::new(),
         shifts: Default::default(),
-        fragment_box_placements: vec![IfcBoxFragment {
-            node_id: 1,
-            fragmentainer: 0,
-            rect: crate::fragment::FragmentRect {
-                x: 0.0,
-                y: 0.0,
-                width: 10.0,
-                height: 20.0,
-            },
-        }],
-        fragmentainer_line_ranges: None,
         unfragmented_tail_column: None,
-        placed_blocks: Vec::new(),
-        forced_breaks: Vec::new(),
-        line_floats: None,
     };
 
     assert!(format!("{lines:?}").contains("fragment_box_placements: 1"));
@@ -484,4 +476,61 @@ fn plain_paragraphs_only_keep_extras_while_placed_in_columns() {
     root.set_column_placement(None, Vec::new());
     assert!(root.extras.is_none());
     assert_eq!(copy.multicol_piece_extents, [Some((0.0, 12.0))]);
+}
+
+#[test]
+fn lines_keep_committed_empty_ranges_and_only_store_actual_candidates() {
+    use crate::layout::protocol::{AxisStaticEdge, AxisStaticPosition, OofCandidate, OofPosition};
+    use raikiri_layout_geometry::Point;
+
+    let (mut doc, cascade, root) =
+        crate::layout::test_support::ahem_paragraph("abc", "width:100px");
+    crate::layout_single_page(
+        with_ahem(&mut doc),
+        &cascade,
+        crate::layout::test_support::page_box_800x600(),
+    )
+    .unwrap();
+    let lines = doc.nodes[root]
+        .ifc
+        .as_mut()
+        .unwrap()
+        .lines
+        .as_mut()
+        .unwrap();
+    assert!(lines.extras.is_none());
+    assert!(lines.block_boxes.is_empty());
+    assert!(lines.fragmentainer_line_ranges.is_none());
+    let mut candidates = OofCandidates::new();
+    lines.append_candidates(&mut candidates);
+    assert!(lines.extras.is_none());
+
+    let axis = AxisStaticPosition::from_edge(0.0, AxisStaticEdge::Start);
+    let candidate = OofCandidate {
+        node: 1usize.into(),
+        order: 0,
+        position: OofPosition::Absolute,
+        static_position: Point { x: axis, y: axis },
+    };
+    candidates.push(candidate);
+    lines.append_candidates(&mut candidates);
+    assert!(candidates.is_empty());
+    let mut copy = lines.clone();
+    assert_eq!(copy.oof_candidates.take().to_vec(), [candidate]);
+    assert_eq!(lines.oof_candidates.to_vec(), [candidate]);
+    assert!(copy.extras.take().unwrap().into_storage().is_none());
+
+    let extras = IfcLinesExtras {
+        fragmentainer_line_ranges: Some(Vec::new()),
+        ..Default::default()
+    };
+    assert_eq!(
+        extras
+            .into_storage()
+            .unwrap()
+            .fragmentainer_line_ranges
+            .unwrap()
+            .len(),
+        0
+    );
 }

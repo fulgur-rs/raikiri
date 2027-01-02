@@ -289,9 +289,97 @@ pub(crate) struct BlockBox {
     pub(crate) start: f32,
 }
 
+/// Placement records needed only by paragraphs with boxes, floats or
+/// fragmentation. Plain lines share the empty state.
+#[derive(Clone, Default)]
+pub(crate) struct IfcLinesExtras {
+    /// Out-of-flow candidates bubbled from in-flow child layouts.
+    pub(crate) oof_candidates: OofCandidates,
+    /// Each block child of the root with the index of the first line after
+    /// it.
+    pub(crate) block_line_starts: Vec<(usize, usize)>,
+    /// Each block-level `::before` and `::after` of the root, in document
+    /// order, with the number of block children laid out before it and the
+    /// index of its first line. A fragmenting layout records none.
+    pub(crate) generated_block_starts: Vec<(usize, usize)>,
+    /// The lines of each block-level `::before` and `::after` laid out in
+    /// the paragraph, as the index of its first line and of the first line
+    /// after it, a block split between fragmentainers once in each.
+    pub(crate) generated_block_lines: Vec<(usize, usize)>,
+    /// Each block child and each block-level `::before` and `::after` laid
+    /// out in the paragraph, in document order: the index of its first line
+    /// (the first line after it for a block child), of the first line after
+    /// it, and the block offset where it starts, as
+    /// [`IfcLines::first_block_start`] gives it for the first. The root's own
+    /// `::before`, which comes before every box, is left out. A fragmenting
+    /// layout records none.
+    pub(crate) block_starts: Vec<(usize, usize, f32)>,
+    /// Each block child of the root with the index of the first line after it
+    /// and the block offset, from the content-box block-start edge, where the
+    /// content after it starts: below its border box and the margins that
+    /// follow it. A fragmenting layout records none.
+    pub(crate) block_ends: Vec<(usize, usize, f32)>,
+    /// Each block child of the root laid out with the lines, in document
+    /// order.
+    pub(crate) block_boxes: Vec<BlockBox>,
+    /// Accepted float placements recorded by a fragmenting IFC layout.
+    pub(crate) fragment_box_placements: Vec<IfcBoxFragment>,
+    /// Line ranges already assigned to fragmentainers by a fragmenting IFC layout.
+    pub(crate) fragmentainer_line_ranges: Option<Vec<crate::node::MulticolTextFragment>>,
+    /// The block-level `::before` and `::after` boxes the lines were laid
+    /// out in, in document order. A fragmenting layout records none.
+    pub(crate) placed_blocks: Vec<super::generated_blocks::PlacedBlock>,
+    /// The forced page breaks the generated blocks ask for, in the order their
+    /// end tokens were met. A fragmenting layout records none.
+    pub(crate) forced_breaks: Vec<super::generated_blocks::ForcedBreak>,
+    /// The floats beside the lines of a horizontal paragraph laid out in one
+    /// piece, when there are any: the room of a line that holds nothing but
+    /// out-of-flow boxes, which is not among the lines, is asked of them.
+    pub(crate) line_floats: Option<std::sync::Arc<super::flow::LineFloats>>,
+}
+
+impl IfcLinesExtras {
+    pub(super) fn into_storage(self) -> Option<Box<Self>> {
+        // Even an empty set of committed ranges marks a fragmented layout.
+        let empty = self.fragmentainer_line_ranges.is_none()
+            && self.line_floats.is_none()
+            && self.oof_candidates.is_empty()
+            && self.block_line_starts.is_empty()
+            && self.generated_block_starts.is_empty()
+            && self.generated_block_lines.is_empty()
+            && self.block_starts.is_empty()
+            && self.block_ends.is_empty()
+            && self.block_boxes.is_empty()
+            && self.fragment_box_placements.is_empty()
+            && self.placed_blocks.is_empty()
+            && self.forced_breaks.is_empty();
+        (!empty).then(|| Box::new(self))
+    }
+}
+
+impl std::ops::Deref for IfcLines {
+    type Target = IfcLinesExtras;
+
+    fn deref(&self) -> &IfcLinesExtras {
+        static EMPTY: std::sync::LazyLock<IfcLinesExtras> =
+            std::sync::LazyLock::new(IfcLinesExtras::default);
+        match &self.extras {
+            Some(extras) => extras,
+            None => &EMPTY,
+        }
+    }
+}
+
+impl std::ops::DerefMut for IfcLines {
+    fn deref_mut(&mut self) -> &mut IfcLinesExtras {
+        self.extras.get_or_insert_default()
+    }
+}
+
 /// Lines broken for one content-box width.
 #[derive(Clone)]
 pub(crate) struct IfcLines {
+    pub(super) extras: Option<Box<IfcLinesExtras>>,
     /// Content-box width the lines were broken at.
     pub(crate) width: f32,
     /// Shared, so cloning a root or a document does not copy them.
@@ -299,8 +387,6 @@ pub(crate) struct IfcLines {
     /// Lazily prepared bidi states for these retained text datasets. Warm
     /// clones share the states; cold clones initialize independently.
     pub(crate) object_text_prefixes: OnceLock<Arc<ObjectTextPrefixes>>,
-    /// Out-of-flow candidates bubbled from in-flow child layouts.
-    pub(crate) oof_candidates: OofCandidates,
     /// Sum of the line advances.
     pub(crate) height: f32,
     /// True when some line was laid out beside a float (its space was
@@ -328,17 +414,6 @@ pub(crate) struct IfcLines {
     /// first child with one (CSS Box Alignment 3 §9.1). `None` when a line comes
     /// first or no such block exists.
     pub(crate) leading_block_baseline: Option<f32>,
-    /// Each block child of the root with the index of the first line after
-    /// it.
-    pub(crate) block_line_starts: Vec<(usize, usize)>,
-    /// Each block-level `::before` and `::after` of the root, in document
-    /// order, with the number of block children laid out before it and the
-    /// index of its first line. A fragmenting layout records none.
-    pub(crate) generated_block_starts: Vec<(usize, usize)>,
-    /// The lines of each block-level `::before` and `::after` laid out in
-    /// the paragraph, as the index of its first line and of the first line
-    /// after it, a block split between fragmentainers once in each.
-    pub(crate) generated_block_lines: Vec<(usize, usize)>,
     /// Where the first block child or the root's own block-level `::after`
     /// starts: the index of the first line after it and the block offset,
     /// from the content-box block-start edge, below the lines and the
@@ -347,14 +422,6 @@ pub(crate) struct IfcLines {
     /// block-level `::before` or `::after` of a descendant comes before it.
     /// A fragmenting layout records none.
     pub(crate) first_block_start: Option<(usize, f32)>,
-    /// Each block child and each block-level `::before` and `::after` laid
-    /// out in the paragraph, in document order: the index of its first line
-    /// (the first line after it for a block child), of the first line after
-    /// it, and the block offset where it starts, as
-    /// [`Self::first_block_start`] gives it for the first. The root's own
-    /// `::before`, which comes before every box, is left out. A fragmenting
-    /// layout records none.
-    pub(crate) block_starts: Vec<(usize, usize, f32)>,
     /// The block offset, from the content-box block-start edge, where the
     /// content of the paragraph ends: below its last line or block and the
     /// margins after them, as an empty block after the content would start.
@@ -363,34 +430,12 @@ pub(crate) struct IfcLines {
     /// at, kept so that breaking them again for another width clamps at the
     /// same height.
     pub(crate) clamp_height_cap: Option<f32>,
-    /// Each block child of the root with the index of the first line after it
-    /// and the block offset, from the content-box block-start edge, where the
-    /// content after it starts: below its border box and the margins that
-    /// follow it. A fragmenting layout records none.
-    pub(crate) block_ends: Vec<(usize, usize, f32)>,
-    /// Each block child of the root laid out with the lines, in document
-    /// order.
-    pub(crate) block_boxes: Vec<BlockBox>,
     /// Block offsets added to the lines by pagination: `(first line, delta)`
     /// moves that line and every later one down by `delta`, when a box of the
     /// paragraph was moved to a later page.
     pub(crate) shifts: LineShifts,
-    /// Accepted float placements recorded by a fragmenting IFC layout.
-    pub(crate) fragment_box_placements: Vec<IfcBoxFragment>,
-    /// Line ranges already assigned to fragmentainers by a fragmenting IFC layout.
-    pub(crate) fragmentainer_line_ranges: Option<Vec<crate::node::MulticolTextFragment>>,
     /// Column whose final line range overflowed the fragmentainer budget.
     pub(crate) unfragmented_tail_column: Option<usize>,
-    /// The block-level `::before` and `::after` boxes the lines were laid
-    /// out in, in document order. A fragmenting layout records none.
-    pub(crate) placed_blocks: Vec<super::generated_blocks::PlacedBlock>,
-    /// The forced page breaks the generated blocks ask for, in the order their
-    /// end tokens were met. A fragmenting layout records none.
-    pub(crate) forced_breaks: Vec<super::generated_blocks::ForcedBreak>,
-    /// The floats beside the lines of a horizontal paragraph laid out in one
-    /// piece, when there are any: the room of a line that holds nothing but
-    /// out-of-flow boxes, which is not among the lines, is asked of them.
-    pub(crate) line_floats: Option<std::sync::Arc<super::flow::LineFloats>>,
 }
 
 /// Placement of an IFC-owned box accepted in one fragmentainer.
@@ -499,6 +544,12 @@ impl IntoIterator for LineShifts {
 }
 
 impl IfcLines {
+    pub(super) fn append_candidates(&mut self, candidates: &mut OofCandidates) {
+        if !candidates.is_empty() {
+            self.oof_candidates.append(candidates);
+        }
+    }
+
     /// How far pagination and the content alignment moved line `index` down.
     pub(crate) fn shift_of(&self, index: usize) -> f32 {
         self.shifts.of(index)
